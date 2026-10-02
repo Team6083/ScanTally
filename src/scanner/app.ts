@@ -14,6 +14,7 @@ import type { EventResult, JobStatus, QueuedEvent, Resolution, StateResponse } f
 const REJECTED_MESSAGE = 'This scanner session is no longer valid. Please scan a new QR code to continue.';
 const UNDO_CONFIRM_WINDOW_MS = 4000;
 const RECENT_MAP_LIMIT = 50;
+const SCAN_DEBOUNCE_MS = 100;
 
 interface LocalRecentEntry {
   id: string;
@@ -45,6 +46,7 @@ function parseToken(): string | null {
 class ScannerApp {
   private readonly scanInput = el<HTMLInputElement>('scan-input');
   private readonly qtyButton = el<HTMLButtonElement>('qty-button');
+  private readonly editQtyButton = el<HTMLButtonElement>('edit-qty-button');
   private readonly undoButton = el<HTMLButtonElement>('undo-button');
   private readonly menuButton = el<HTMLButtonElement>('menu-button');
   private readonly qtyPendingCancel = el<HTMLButtonElement>('qty-pending-cancel');
@@ -67,12 +69,14 @@ class ScannerApp {
   private overlayOpen = false;
   private terminated = false;
   private pendingQuantity: number | null = null;
+  private qtyOverlayMode: 'pending' | 'editLast' = 'pending';
   private lastFeedbackEventId: string | null = null;
   private pendingCount = 0;
   private online = typeof navigator === 'undefined' || navigator.onLine;
 
   private undoConfirming = false;
   private undoConfirmTimer: ReturnType<typeof setTimeout> | null = null;
+  private scanDebounceTimer: ReturnType<typeof setTimeout> | null = null;
   private nameJoinResolve: (() => void) | null = null;
   private nameOverlayForJoin = false;
 
@@ -158,13 +162,16 @@ class ScannerApp {
     });
 
     this.scanInput.addEventListener('keydown', (e) => {
-      if (e.key !== 'Enter') return;
-      e.preventDefault();
-      const raw = this.scanInput.value;
-      this.scanInput.value = '';
-      const barcode = raw.trim();
-      if (!barcode) return;
-      this.submitScan(barcode);
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        this.flushScanInput();
+        return;
+      }
+      // Fallback for wedge scanners not configured to send an Enter/CR suffix: treat a pause in
+      // keystrokes as end-of-scan. This input is never hand-typed (inputmode="none", no visible
+      // keyboard), so a short debounce can't misfire on human typing.
+      if (this.scanDebounceTimer !== null) clearTimeout(this.scanDebounceTimer);
+      this.scanDebounceTimer = setTimeout(() => this.flushScanInput(), SCAN_DEBOUNCE_MS);
     });
     this.scanInput.addEventListener('blur', () => {
       if (this.overlayOpen || this.terminated) return;
@@ -179,7 +186,21 @@ class ScannerApp {
     this.qtyButton.addEventListener('click', () => {
       if (this.terminated) return;
       this.overlayOpen = true;
+      this.qtyOverlayMode = 'pending';
+      ui.setQtyOverlayTitle('Quantity for next scan');
       this.qtyInput.value = this.pendingQuantity !== null ? String(this.pendingQuantity) : '';
+      ui.showOverlay('qty-overlay');
+      this.qtyInput.focus();
+    });
+    this.editQtyButton.addEventListener('click', () => {
+      if (this.terminated) return;
+      const target = this.findLastUndoableScan();
+      if (!target) return;
+      if (this.rejectIfJobLocked(target.barcode ?? '')) return;
+      this.overlayOpen = true;
+      this.qtyOverlayMode = 'editLast';
+      ui.setQtyOverlayTitle(`Edit quantity for "${target.barcode ?? ''}"`);
+      this.qtyInput.value = String(target.quantity ?? 1);
       ui.showOverlay('qty-overlay');
       this.qtyInput.focus();
     });
@@ -253,8 +274,12 @@ class ScannerApp {
   private confirmQty(): void {
     const n = parseInt(this.qtyInput.value, 10);
     if (Number.isFinite(n) && n >= 1 && n <= 9999) {
-      this.pendingQuantity = n;
-      ui.setQtyPending(n);
+      if (this.qtyOverlayMode === 'editLast') {
+        this.editLastQuantity(n);
+      } else {
+        this.pendingQuantity = n;
+        ui.setQtyPending(n);
+      }
     }
     this.closeQtyOverlay();
   }
@@ -265,17 +290,34 @@ class ScannerApp {
     ui.focusScanInput();
   }
 
+  private flushScanInput(): void {
+    if (this.scanDebounceTimer !== null) {
+      clearTimeout(this.scanDebounceTimer);
+      this.scanDebounceTimer = null;
+    }
+    const raw = this.scanInput.value;
+    this.scanInput.value = '';
+    const barcode = raw.trim();
+    if (!barcode) return;
+    this.submitScan(barcode);
+  }
+
+  /** Scans, undo, and qty edits are all blocked once a job is paused/closed — if new scans can't
+   * land, history shouldn't be editable from the scanner page either; past that point corrections
+   * belong in the console's audited, admin-only Corrections flow. */
+  private rejectIfJobLocked(barcodeForFeedback: string): boolean {
+    if (this.jobStatus !== 'paused' && this.jobStatus !== 'closed') return false;
+    ui.showFeedback('rejected', this.jobStatus === 'paused' ? 'Job is paused' : 'Job is closed', barcodeForFeedback, '');
+    playRejectedSound();
+    vibrateRejected();
+    ui.focusScanInput();
+    return true;
+  }
+
   private submitScan(barcode: string): void {
     if (this.terminated || !this.queue || !this.syncLoop) return;
     unlockAudio();
-
-    if (this.jobStatus === 'paused' || this.jobStatus === 'closed') {
-      ui.showFeedback('rejected', this.jobStatus === 'paused' ? 'Job is paused' : 'Job is closed', barcode, '');
-      playRejectedSound();
-      vibrateRejected();
-      ui.focusScanInput();
-      return;
-    }
+    if (this.rejectIfJobLocked(barcode)) return;
 
     const id = uuidV4();
     const now = new Date().toISOString();
@@ -308,7 +350,9 @@ class ScannerApp {
   private onUndoClick(): void {
     if (this.terminated) return;
     if (!this.undoConfirming) {
-      if (!this.findLastUndoableScan()) return;
+      const target = this.findLastUndoableScan();
+      if (!target) return;
+      if (this.rejectIfJobLocked(target.barcode ?? '')) return;
       this.undoConfirming = true;
       ui.setUndoButtonState(true, true);
       this.undoConfirmTimer = setTimeout(() => {
@@ -335,6 +379,7 @@ class ScannerApp {
     const target = this.findLastUndoableScan();
     ui.setUndoButtonState(false, false);
     if (!target || !this.queue || !this.syncLoop) return;
+    if (this.rejectIfJobLocked(target.barcode ?? '')) return;
     unlockAudio();
     target.voided = true;
 
@@ -366,8 +411,79 @@ class ScannerApp {
     this.updateUndoButton();
   }
 
+  /** Edits the last scan's quantity by voiding it and re-submitting the same barcode with the
+   * new quantity — scan_events are append-only, so this is how a correction becomes visible in
+   * the event history instead of silently rewriting a row. */
+  private editLastQuantity(newQty: number): void {
+    const target = this.findLastUndoableScan();
+    if (!target || !this.queue || !this.syncLoop) return;
+    if (this.rejectIfJobLocked(target.barcode ?? '')) return;
+    unlockAudio();
+    target.voided = true;
+
+    const voidId = uuidV4();
+    const voidNow = new Date().toISOString();
+    this.recentMap.set(voidId, {
+      id: voidId,
+      kind: 'void',
+      barcode: target.barcode,
+      quantity: null,
+      clientScannedAt: voidNow,
+      status: 'queued',
+      resolution: null,
+      skuTotal: null,
+      voided: false,
+    });
+
+    const scanId = uuidV4();
+    const scanNow = new Date().toISOString();
+    this.recentMap.set(scanId, {
+      id: scanId,
+      kind: 'scan',
+      barcode: target.barcode,
+      quantity: newQty,
+      clientScannedAt: scanNow,
+      status: 'queued',
+      resolution: null,
+      skuTotal: null,
+      voided: false,
+    });
+    this.lastFeedbackEventId = scanId;
+
+    this.trimRecentMap();
+    ui.showFeedback('queued', 'Queued', target.barcode ?? '', '');
+    this.renderRecent();
+    this.updateUndoButton();
+
+    const voidEvent: QueuedEvent = {
+      id: voidId,
+      token: this.token,
+      kind: 'void',
+      voidsEventId: target.id,
+      clientScannedAt: voidNow,
+      enqueuedAt: voidNow,
+    };
+    const scanEvent: QueuedEvent = {
+      id: scanId,
+      token: this.token,
+      kind: 'scan',
+      barcode: target.barcode ?? '',
+      quantity: newQty,
+      clientScannedAt: scanNow,
+      enqueuedAt: scanNow,
+    };
+    const queue = this.queue;
+    void queue
+      .enqueue(voidEvent)
+      .then(() => queue.enqueue(scanEvent))
+      .then(() => this.syncLoop?.notifyNewItem());
+  }
+
   private updateUndoButton(): void {
-    ui.setUndoButtonState(this.undoConfirming, !!this.findLastUndoableScan());
+    const jobLocked = this.jobStatus === 'paused' || this.jobStatus === 'closed';
+    const canUndo = !jobLocked && !!this.findLastUndoableScan();
+    ui.setUndoButtonState(this.undoConfirming, canUndo);
+    ui.setEditQtyButtonEnabled(canUndo);
   }
 
   private onEventResult(event: QueuedEvent, result: EventResult): void {

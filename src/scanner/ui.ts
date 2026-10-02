@@ -26,6 +26,8 @@ const qtyPendingEl = () => el('qty-pending');
 const qtyPendingValueEl = () => el('qty-pending-value');
 const recentListEl = () => el<HTMLOListElement>('recent-list');
 const undoButtonEl = () => el<HTMLButtonElement>('undo-button');
+const editQtyButtonEl = () => el<HTMLButtonElement>('edit-qty-button');
+const qtyOverlayTitleEl = () => el('qty-overlay-title');
 const scanInputEl = () => el<HTMLInputElement>('scan-input');
 const fullscreenMessageEl = () => el('fullscreen-message');
 const fullscreenMessageTextEl = () => el('fullscreen-message-text');
@@ -83,10 +85,25 @@ export function setUndoButtonState(confirming: boolean, enabled: boolean): void 
   btn.textContent = confirming ? 'Tap to confirm' : 'Undo last';
 }
 
+export function setEditQtyButtonEnabled(enabled: boolean): void {
+  editQtyButtonEl().disabled = !enabled;
+}
+
+export function setQtyOverlayTitle(text: string): void {
+  qtyOverlayTitleEl().textContent = text;
+}
+
 export function focusScanInput(): void {
   const input = scanInputEl();
   input.value = '';
+  // readonly-then-release trick: Android decides whether to show the soft keyboard at focus
+  // time, so a field that's readonly when focus() is called stays keyboard-free even after we
+  // remove readonly a moment later. inputmode="none" also suppresses the soft keyboard, but on
+  // some Android Chrome builds it silently blocks hardware/wedge-scanner keystrokes too, so we
+  // don't use it.
+  input.setAttribute('readonly', 'readonly');
   input.focus();
+  setTimeout(() => input.removeAttribute('readonly'), 100);
 }
 
 export function showOverlay(id: string): void {

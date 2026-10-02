@@ -220,7 +220,7 @@ button {
   border: 1px solid var(--color-border);
   background: var(--color-panel);
   color: var(--color-text);
-  font-size: 1em;
+  font-size: 0.9em;
   font-weight: 600;
 }
 
@@ -230,6 +230,10 @@ button {
   color: var(--color-rejected);
 }
 
+.toolbar-button:disabled {
+  opacity: 0.4;
+}
+
 .toolbar-button-icon {
   flex: 0 0 var(--tap-min);
   font-size: 1.4em;
@@ -237,8 +241,11 @@ button {
 }
 
 .scan-input {
+  /* Kept inside the viewport (just transparent/tiny): some Android Chrome builds silently refuse
+     to focus an element positioned entirely outside the visual viewport, which would make the
+     hardware scanner's keystrokes go nowhere. */
   position: fixed;
-  top: -1000px;
+  top: 0;
   left: 0;
   width: 1px;
   height: 1px;

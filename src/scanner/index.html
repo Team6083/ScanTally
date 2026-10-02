@@ -29,22 +29,25 @@
         <button type="button" id="qty-pending-cancel" class="link-button">cancel</button>
       </div>
 
+      <div class="toolbar">
+        <button type="button" id="qty-button" class="toolbar-button">Qty</button>
+        <button type="button" id="edit-qty-button" class="toolbar-button">Edit qty</button>
+        <button type="button" id="undo-button" class="toolbar-button">Undo last</button>
+        <button type="button" id="menu-button" class="toolbar-button toolbar-button-icon">&#8942;</button>
+      </div>
+
       <section class="recent" aria-label="Recent scans">
         <ol id="recent-list" class="recent-list"></ol>
       </section>
 
-      <footer class="toolbar">
-        <button type="button" id="qty-button" class="toolbar-button">Qty</button>
-        <button type="button" id="undo-button" class="toolbar-button">Undo last</button>
-        <button type="button" id="menu-button" class="toolbar-button toolbar-button-icon">&#8942;</button>
-      </footer>
-
-      <!-- Always-focused scan input; inputmode="none" keeps the soft keyboard from opening. -->
+      <!-- Always-focused scan input. No inputmode="none" here: on some Android Chrome builds it
+           silently blocks hardware/wedge-scanner keystrokes, not just the soft keyboard. The
+           soft keyboard is instead suppressed by focusScanInput()'s readonly-then-release trick
+           (see ui.ts). -->
       <input
         id="scan-input"
         class="scan-input"
         type="text"
-        inputmode="none"
         autocomplete="off"
         autocapitalize="off"
         autocorrect="off"
@@ -55,7 +58,7 @@
 
     <div id="qty-overlay" class="overlay hidden">
       <div class="overlay-card">
-        <div class="overlay-title">Quantity for next scan</div>
+        <div class="overlay-title" id="qty-overlay-title">Quantity for next scan</div>
         <input
           id="qty-input"
           class="qty-display"
