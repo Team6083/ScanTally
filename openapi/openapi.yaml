@@ -1,0 +1,625 @@
+openapi: 3.1.0
+info:
+  title: ScanTally external API
+  version: 1.0.0
+  description: Read-only API for external systems to sync ScanTally job results.
+    See docs/api.md for the sync loop.
+servers:
+  - url: /api/v1
+components:
+  schemas:
+    Job:
+      type: object
+      properties:
+        id:
+          type: string
+        name:
+          type: string
+        description:
+          type:
+            - string
+            - "null"
+        status:
+          type: string
+          enum:
+            - open
+            - paused
+            - closed
+        normalizeUpcEan:
+          type: boolean
+        archived:
+          type: boolean
+        createdAt:
+          type: string
+        updatedAt:
+          type: string
+        closedAt:
+          type:
+            - string
+            - "null"
+      required:
+        - id
+        - name
+        - description
+        - status
+        - normalizeUpcEan
+        - archived
+        - createdAt
+        - updatedAt
+        - closedAt
+    Error:
+      type: object
+      properties:
+        error:
+          type: object
+          properties:
+            code:
+              type: string
+            message:
+              type: string
+          required:
+            - code
+            - message
+      required:
+        - error
+    SummaryLine:
+      type: object
+      properties:
+        lineKey:
+          type: string
+        lineType:
+          type: string
+          enum:
+            - sku
+            - unknown
+        sku:
+          type:
+            - string
+            - "null"
+        displayName:
+          type: string
+        quantity:
+          type: number
+        barcodes:
+          type: array
+          items:
+            type: string
+        unknownReason:
+          type:
+            - string
+            - "null"
+          enum:
+            - unmapped
+            - ambiguous
+            - null
+      required:
+        - lineKey
+        - lineType
+        - sku
+        - displayName
+        - quantity
+        - barcodes
+        - unknownReason
+    ScanEvent:
+      type: object
+      properties:
+        id:
+          type: string
+        kind:
+          type: string
+          enum:
+            - scan
+            - void
+            - correction
+        barcodeRaw:
+          type: string
+        barcodeNorm:
+          type: string
+        barcodeEan:
+          type: string
+        quantity:
+          type:
+            - number
+            - "null"
+        voidsEventId:
+          type:
+            - string
+            - "null"
+        deviceId:
+          type:
+            - string
+            - "null"
+        scannerName:
+          type:
+            - string
+            - "null"
+        actorSub:
+          type:
+            - string
+            - "null"
+        actorName:
+          type:
+            - string
+            - "null"
+        reason:
+          type:
+            - string
+            - "null"
+        clientScannedAt:
+          type: string
+        serverReceivedAt:
+          type: string
+        late:
+          type: boolean
+        lateDecision:
+          type:
+            - string
+            - "null"
+          enum:
+            - accepted
+            - rejected
+            - null
+      required:
+        - id
+        - kind
+        - barcodeRaw
+        - barcodeNorm
+        - barcodeEan
+        - quantity
+        - voidsEventId
+        - deviceId
+        - scannerName
+        - actorSub
+        - actorName
+        - reason
+        - clientScannedAt
+        - serverReceivedAt
+        - late
+        - lateDecision
+    Deletion:
+      type: object
+      properties:
+        jobId:
+          type: string
+        name:
+          type: string
+        deletedAt:
+          type: string
+        deletedBySub:
+          type: string
+      required:
+        - jobId
+        - name
+        - deletedAt
+        - deletedBySub
+    Mapping:
+      type: object
+      properties:
+        id:
+          type: string
+        barcodeNorm:
+          type: string
+        barcodeEan:
+          type: string
+        sku:
+          type: string
+        note:
+          type:
+            - string
+            - "null"
+        createdAt:
+          type: string
+        updatedAt:
+          type: string
+      required:
+        - id
+        - barcodeNorm
+        - barcodeEan
+        - sku
+        - note
+        - createdAt
+        - updatedAt
+    Sku:
+      type: object
+      properties:
+        sku:
+          type: string
+        name:
+          type: string
+        importedAt:
+          type: string
+      required:
+        - sku
+        - name
+        - importedAt
+    Change:
+      type: object
+      properties:
+        seq:
+          type: number
+        entityType:
+          type: string
+          enum:
+            - job
+            - mapping
+            - sku_ref
+        entityId:
+          type: string
+        change:
+          type: string
+          enum:
+            - created
+            - updated
+            - status_changed
+            - events_appended
+            - corrected
+            - refrozen
+            - archived
+            - unarchived
+            - deleted
+        actor:
+          type: string
+        at:
+          type: string
+      required:
+        - seq
+        - entityType
+        - entityId
+        - change
+        - actor
+        - at
+  parameters: {}
+paths:
+  /jobs:
+    get:
+      parameters:
+        - schema:
+            type: string
+            enum:
+              - open
+              - paused
+              - closed
+          required: false
+          name: status
+          in: query
+        - schema:
+            type: string
+          required: false
+          name: updated_since
+          in: query
+        - schema:
+            type: string
+            enum:
+              - "true"
+              - "false"
+          required: false
+          name: include_archived
+          in: query
+        - schema:
+            type: string
+          required: false
+          name: cursor
+          in: query
+        - schema:
+            type: string
+          required: false
+          name: limit
+          in: query
+      responses:
+        "200":
+          description: Jobs ordered by updated_at
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  jobs:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/Job"
+                  nextCursor:
+                    type:
+                      - string
+                      - "null"
+                required:
+                  - jobs
+                  - nextCursor
+        "401":
+          description: Missing or invalid bearer token
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "403":
+          description: Missing the required API role
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+  /jobs/{id}:
+    get:
+      parameters:
+        - schema:
+            type: string
+          required: true
+          name: id
+          in: path
+      responses:
+        "200":
+          description: Job metadata
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  job:
+                    $ref: "#/components/schemas/Job"
+                required:
+                  - job
+        "401":
+          description: Missing or invalid bearer token
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "403":
+          description: Missing the required API role
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "404":
+          description: Job not found
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+  /jobs/{id}/summary:
+    get:
+      parameters:
+        - schema:
+            type: string
+          required: true
+          name: id
+          in: path
+      responses:
+        "200":
+          description: Per-SKU and unknown lines
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  frozen:
+                    type: boolean
+                  lines:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/SummaryLine"
+                required:
+                  - frozen
+                  - lines
+        "401":
+          description: Missing or invalid bearer token
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "403":
+          description: Missing the required API role
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "404":
+          description: Job not found
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+  /jobs/{id}/events:
+    get:
+      parameters:
+        - schema:
+            type: string
+          required: true
+          name: id
+          in: path
+        - schema:
+            type: string
+          required: false
+          name: cursor
+          in: query
+        - schema:
+            type: string
+          required: false
+          name: limit
+          in: query
+      responses:
+        "200":
+          description: Raw events in server_received_at order
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  events:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/ScanEvent"
+                  nextCursor:
+                    type:
+                      - string
+                      - "null"
+                required:
+                  - events
+                  - nextCursor
+        "401":
+          description: Missing or invalid bearer token
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "403":
+          description: Missing the required API role
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "404":
+          description: Job not found
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+  /deletions:
+    get:
+      parameters:
+        - schema:
+            type: string
+          required: false
+          name: since
+          in: query
+      responses:
+        "200":
+          description: Tombstones
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  deletions:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/Deletion"
+                required:
+                  - deletions
+        "401":
+          description: Missing or invalid bearer token
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "403":
+          description: Missing the required API role
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+  /mappings:
+    get:
+      parameters:
+        - schema:
+            type: string
+          required: false
+          name: updated_since
+          in: query
+        - schema:
+            type: string
+          required: false
+          name: cursor
+          in: query
+        - schema:
+            type: string
+          required: false
+          name: limit
+          in: query
+      responses:
+        "200":
+          description: Barcode mappings
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  mappings:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/Mapping"
+                  nextCursor:
+                    type:
+                      - string
+                      - "null"
+                required:
+                  - mappings
+                  - nextCursor
+        "401":
+          description: Missing or invalid bearer token
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "403":
+          description: Missing the required API role
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+  /skus:
+    get:
+      responses:
+        "200":
+          description: SKU reference list
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  skus:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/Sku"
+                required:
+                  - skus
+        "401":
+          description: Missing or invalid bearer token
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "403":
+          description: Missing the required API role
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+  /changes:
+    get:
+      parameters:
+        - schema:
+            type: string
+          required: false
+          name: after_seq
+          in: query
+        - schema:
+            type: string
+          required: false
+          name: limit
+          in: query
+      responses:
+        "200":
+          description: Raw change_log feed
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  changes:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/Change"
+                required:
+                  - changes
+        "401":
+          description: Missing or invalid bearer token
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "403":
+          description: Missing the required API role
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+webhooks: {}

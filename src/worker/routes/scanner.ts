@@ -1,0 +1,287 @@
+import { Hono, type Context } from 'hono';
+import type { AppBindings } from '../app-context';
+import { badRequest, forbidden, notFound } from '../errors';
+import { enforceBadTokenRateLimit } from '../rate-limit';
+import { hashToken } from '../../auth/scannerToken';
+import { getJobByTokenHash } from '../../db/jobs';
+import { getDevice, touchDeviceLastSeen, upsertDeviceOnJoin } from '../../db/jobDevices';
+import { insertScanEvents, lastEventsForDevice, lastNonVoidedScanForDevice, listAllEvents } from '../../db/scanEvents';
+import { computeLiveSummary } from '../../db/summary';
+import { normalizeBarcode } from '../../domain/normalization';
+import { isLateArrival } from '../../domain/lifecycle';
+import { resolutionKey, resolutionMode } from '../../domain/resolution';
+import { eventsBody, sessionBody, MAX_BODY_BYTES, MAX_QUANTITY, MIN_QUANTITY, type ScanEventInput } from '../../shared/schemas/scanner';
+import type { JobsTable } from '../../db/schema';
+import type { Db } from '../../db/client';
+
+async function resolveJobOrFail(c: Context<AppBindings>, token: string): Promise<JobsTable> {
+  const tokenHash = await hashToken(token);
+  const job = await getJobByTokenHash(c.get('db'), tokenHash);
+  if (!job) {
+    await enforceBadTokenRateLimit(c.env, c.req.raw);
+    throw notFound('Invalid token');
+  }
+  return job;
+}
+
+export const scannerRoutes = new Hono<AppBindings>()
+  .post('/session', async (c) => {
+    const body = sessionBody.parse(await c.req.json());
+    const job = await resolveJobOrFail(c, body.token);
+    c.set('logJobId', job.id);
+
+    const db = c.get('db');
+    const existingDevice = await getDevice(db, job.id, body.deviceId);
+    if (existingDevice?.revoked_at) throw forbidden('device_revoked');
+
+    const now = new Date().toISOString();
+    await upsertDeviceOnJoin(db, {
+      jobId: job.id,
+      deviceId: body.deviceId,
+      scannerName: body.scannerName,
+      userAgent: body.userAgent ?? null,
+      now,
+    });
+
+    return c.json({
+      jobId: job.id,
+      jobName: job.name,
+      status: job.status,
+      normalizeUpcEan: job.normalize_upc_ean === 1,
+      serverTime: now,
+    });
+  })
+  .post('/events', async (c) => {
+    const rawText = await c.req.text();
+    if (new TextEncoder().encode(rawText).length > MAX_BODY_BYTES) {
+      throw badRequest('payload_too_large', 'Request body exceeds 64 KB');
+    }
+    const body = eventsBody.parse(JSON.parse(rawText));
+    const job = await resolveJobOrFail(c, body.token);
+    c.set('logJobId', job.id);
+
+    const db = c.get('db');
+    const device = await getDevice(db, job.id, body.deviceId);
+    if (device?.revoked_at) throw forbidden('device_revoked');
+
+    const now = new Date().toISOString();
+    const late = isLateArrival(job.status);
+
+    const toInsert: { input: ScanEventInput; row: Parameters<typeof insertScanEvents>[3][number] }[] = [];
+    const rejected: { id: string; reason: string }[] = [];
+
+    for (const input of body.events) {
+      if (input.kind === 'scan') {
+        if (!input.barcode) {
+          rejected.push({ id: input.id, reason: 'missing_barcode' });
+          continue;
+        }
+        const normalized = normalizeBarcode(input.barcode);
+        if (!normalized.ok) {
+          rejected.push({ id: input.id, reason: normalized.reason });
+          continue;
+        }
+        const quantity = input.quantity ?? 1;
+        if (quantity < MIN_QUANTITY || quantity > MAX_QUANTITY) {
+          rejected.push({ id: input.id, reason: 'invalid_quantity' });
+          continue;
+        }
+        toInsert.push({
+          input,
+          row: {
+            id: input.id,
+            kind: 'scan',
+            barcodeRaw: input.barcode,
+            barcodeNorm: normalized.norm,
+            barcodeEan: normalized.ean,
+            quantity,
+            voidsEventId: null,
+            deviceId: body.deviceId,
+            scannerName: device?.scanner_name ?? null,
+            actorSub: null,
+            actorName: null,
+            reason: null,
+            clientScannedAt: input.clientScannedAt,
+            serverReceivedAt: now,
+            late,
+          },
+        });
+      } else {
+        if (!input.voidsEventId) {
+          rejected.push({ id: input.id, reason: 'missing_voids_event_id' });
+          continue;
+        }
+        const target = await getEventOwnedByDevice(db, job.id, input.voidsEventId, body.deviceId);
+        if (!target) {
+          rejected.push({ id: input.id, reason: 'void_target_not_found' });
+          continue;
+        }
+        toInsert.push({
+          input,
+          row: {
+            id: input.id,
+            kind: 'void',
+            barcodeRaw: target.barcode_raw,
+            barcodeNorm: target.barcode_norm,
+            barcodeEan: target.barcode_ean,
+            quantity: null,
+            voidsEventId: input.voidsEventId,
+            deviceId: body.deviceId,
+            scannerName: device?.scanner_name ?? null,
+            actorSub: null,
+            actorName: null,
+            reason: null,
+            clientScannedAt: input.clientScannedAt,
+            serverReceivedAt: now,
+            late,
+          },
+        });
+      }
+    }
+
+    const inserted = await insertScanEvents(
+      c.env.DB,
+      db,
+      job.id,
+      toInsert.map((t) => t.row),
+      'scanner',
+      now,
+    );
+    await touchDeviceLastSeen(db, job.id, body.deviceId, now);
+
+    const insertedById = new Map(inserted.map((r) => [r.id, r.inserted]));
+    const mode = resolutionMode(job.normalize_upc_ean === 1);
+    const summary = toInsert.length > 0 ? await computeLiveSummary(db, job.id, job.normalize_upc_ean === 1) : [];
+    const summaryByLineKey = new Map(summary.map((l) => [l.lineKey, l]));
+
+    const results = body.events.map((input) => {
+      const rejection = rejected.find((r) => r.id === input.id);
+      if (rejection) return { id: input.id, result: 'rejected' as const, reason: rejection.reason };
+
+      const entry = toInsert.find((t) => t.input.id === input.id);
+      if (!entry) return { id: input.id, result: 'rejected' as const, reason: 'unknown' };
+
+      const wasInserted = insertedById.get(input.id) ?? false;
+      if (input.kind === 'void') {
+        return { id: input.id, result: wasInserted ? ('inserted' as const) : ('duplicate' as const), late };
+      }
+
+      const key = resolutionKey(mode, entry.row.barcodeNorm, entry.row.barcodeEan);
+      const resolvedLine = [...summaryByLineKey.values()].find((l) => l.barcodes.includes(key));
+
+      return {
+        id: input.id,
+        result: wasInserted ? ('inserted' as const) : ('duplicate' as const),
+        late,
+        resolution: resolvedLine
+          ? {
+              sku: resolvedLine.sku,
+              name: resolvedLine.displayName,
+              unknownReason: resolvedLine.unknownReason,
+            }
+          : null,
+        skuTotal: resolvedLine ? resolvedLine.quantity : null,
+      };
+    });
+
+    return c.json({ results });
+  })
+  .get('/state', async (c) => {
+    const token = c.req.query('token');
+    const deviceId = c.req.query('deviceId');
+    if (!token || !deviceId) throw badRequest('missing_params', 'token and deviceId are required');
+
+    const job = await resolveJobOrFail(c, token);
+    c.set('logJobId', job.id);
+    const db = c.get('db');
+
+    const device = await getDevice(db, job.id, deviceId);
+    if (device?.revoked_at) throw forbidden('device_revoked');
+
+    const recent = await lastEventsForDevice(db, job.id, deviceId, 10);
+    const allVoids = (await listAllEvents(db, job.id)).filter((e) => e.kind === 'void');
+    const voidedIds = new Set(allVoids.map((e) => e.voids_event_id).filter((v): v is string => v !== null));
+
+    const mode = resolutionMode(job.normalize_upc_ean === 1);
+    const summary = await computeLiveSummary(db, job.id, job.normalize_upc_ean === 1);
+
+    const recentEvents = recent.map((e) => {
+      const key = resolutionKey(mode, e.barcode_norm, e.barcode_ean);
+      const line = summary.find((l) => l.barcodes.includes(key));
+      return {
+        id: e.id,
+        kind: e.kind,
+        barcode: e.barcode_raw,
+        quantity: e.quantity,
+        voided: voidedIds.has(e.id),
+        late: e.late === 1,
+        lateDecision: e.late_decision,
+        clientScannedAt: e.client_scanned_at,
+        resolution: line ? { sku: line.sku, name: line.displayName, unknownReason: line.unknownReason } : null,
+        skuTotal: line ? line.quantity : null,
+      };
+    });
+
+    return c.json({
+      jobId: job.id,
+      jobName: job.name,
+      status: job.status,
+      normalizeUpcEan: job.normalize_upc_ean === 1,
+      serverTime: new Date().toISOString(),
+      recentEvents,
+    });
+  })
+  .post('/undo-last', async (c) => {
+    const body = sessionBody.pick({ token: true, deviceId: true }).parse(await c.req.json());
+    const job = await resolveJobOrFail(c, body.token);
+    c.set('logJobId', job.id);
+    const db = c.get('db');
+
+    const device = await getDevice(db, job.id, body.deviceId);
+    if (device?.revoked_at) throw forbidden('device_revoked');
+
+    const target = await lastNonVoidedScanForDevice(db, job.id, body.deviceId);
+    if (!target) throw notFound('No scan to undo');
+
+    const now = new Date().toISOString();
+    const voidId = crypto.randomUUID();
+    await insertScanEvents(
+      c.env.DB,
+      db,
+      job.id,
+      [
+        {
+          id: voidId,
+          kind: 'void',
+          barcodeRaw: target.barcode_raw,
+          barcodeNorm: target.barcode_norm,
+          barcodeEan: target.barcode_ean,
+          quantity: null,
+          voidsEventId: target.id,
+          deviceId: body.deviceId,
+          scannerName: device?.scanner_name ?? null,
+          actorSub: null,
+          actorName: null,
+          reason: null,
+          clientScannedAt: now,
+          serverReceivedAt: now,
+          late: isLateArrival(job.status),
+        },
+      ],
+      'scanner',
+      now,
+    );
+
+    return c.json({ voidedEventId: target.id, voidId });
+  });
+
+async function getEventOwnedByDevice(db: Db, jobId: string, eventId: string, deviceId: string) {
+  const event = await db
+    .selectFrom('scan_events')
+    .selectAll()
+    .where('job_id', '=', jobId)
+    .where('id', '=', eventId)
+    .where('device_id', '=', deviceId)
+    .executeTakeFirst();
+  return event;
+}

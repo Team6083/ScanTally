@@ -1,0 +1,264 @@
+/**
+ * CSV parsing and dry-run diffing for barcode mapping and SKU reference imports.
+ * Pure, no I/O — see spec.md "Admin console" CSV formats and "Barcode normalization" location
+ * prefix rule.
+ */
+
+import { normalizeBarcode } from './normalization';
+
+/** Minimal RFC4180 parser: quoted fields, doubled-quote escaping, CRLF/CR/LF line endings. */
+export function parseCsv(text: string): string[][] {
+  const input = text.charCodeAt(0) === 0xfeff ? text.slice(1) : text;
+  const rows: string[][] = [];
+  let row: string[] = [];
+  let field = '';
+  let inQuotes = false;
+  let i = 0;
+
+  const endField = () => {
+    row.push(field);
+    field = '';
+  };
+  const endRow = () => {
+    endField();
+    rows.push(row);
+    row = [];
+  };
+
+  while (i < input.length) {
+    const c = input[i];
+    if (inQuotes) {
+      if (c === '"') {
+        if (input[i + 1] === '"') {
+          field += '"';
+          i += 2;
+          continue;
+        }
+        inQuotes = false;
+        i += 1;
+        continue;
+      }
+      field += c;
+      i += 1;
+      continue;
+    }
+    if (c === '"') {
+      inQuotes = true;
+      i += 1;
+      continue;
+    }
+    if (c === ',') {
+      endField();
+      i += 1;
+      continue;
+    }
+    if (c === '\r') {
+      if (input[i + 1] === '\n') i += 1;
+      endRow();
+      i += 1;
+      continue;
+    }
+    if (c === '\n') {
+      endRow();
+      i += 1;
+      continue;
+    }
+    field += c;
+    i += 1;
+  }
+
+  if (field.length > 0 || row.length > 0) endRow();
+  return rows.filter((r) => !(r.length === 1 && r[0] === ''));
+}
+
+function col(header: string[], name: string): number {
+  return header.findIndex((h) => h.trim().toLowerCase() === name);
+}
+
+// --- Serialization (CSV exports) ------------------------------------------------------------
+
+function toCsvField(value: string): string {
+  return /["\n\r,]/.test(value) ? `"${value.replace(/"/g, '""')}"` : value;
+}
+
+export function toCsv(rows: string[][]): string {
+  return rows.map((row) => row.map(toCsvField).join(',')).join('\r\n') + '\r\n';
+}
+
+export function withBom(csv: string): string {
+  return String.fromCharCode(0xfeff) + csv;
+}
+
+// --- Barcode mapping import ---------------------------------------------------------------
+
+export interface MappingCsvRow {
+  rowNumber: number;
+  barcode: string;
+  sku: string;
+  note: string | null;
+}
+
+export interface MappingCsvParseResult {
+  rows: MappingCsvRow[];
+  error?: 'missing_header';
+}
+
+export function parseMappingCsv(text: string): MappingCsvParseResult {
+  const records = parseCsv(text);
+  const header = records[0];
+  if (!header) return { rows: [], error: 'missing_header' };
+  const barcodeCol = col(header, 'barcode');
+  const skuCol = col(header, 'sku');
+  const noteCol = col(header, 'note');
+  if (barcodeCol === -1 || skuCol === -1) return { rows: [], error: 'missing_header' };
+
+  const rows: MappingCsvRow[] = records.slice(1).map((r, idx) => ({
+    rowNumber: idx + 2,
+    barcode: (r[barcodeCol] ?? '').trim(),
+    sku: (r[skuCol] ?? '').trim(),
+    note: noteCol === -1 ? null : (r[noteCol]?.trim() ?? null) || null,
+  }));
+  return { rows };
+}
+
+export interface ExistingMapping {
+  barcodeNorm: string;
+  sku: string;
+  note: string | null;
+}
+
+export type MappingCsvDiffRow =
+  | { status: 'add'; rowNumber: number; barcodeNorm: string; sku: string; note: string | null }
+  | {
+      status: 'change';
+      rowNumber: number;
+      barcodeNorm: string;
+      sku: string;
+      note: string | null;
+      previousSku: string;
+      previousNote: string | null;
+    }
+  | { status: 'unchanged'; rowNumber: number; barcodeNorm: string; sku: string; note: string | null }
+  | {
+      status: 'rejected';
+      rowNumber: number;
+      barcode: string;
+      reason: 'invalid_barcode' | 'missing_sku' | 'location_prefix';
+    };
+
+export function diffMappingCsv(
+  rows: MappingCsvRow[],
+  existing: ExistingMapping[],
+  locationPrefix: string,
+): MappingCsvDiffRow[] {
+  const existingByNorm = new Map(existing.map((m) => [m.barcodeNorm, m]));
+
+  return rows.map((r): MappingCsvDiffRow => {
+    if (r.sku.length === 0) {
+      return { status: 'rejected', rowNumber: r.rowNumber, barcode: r.barcode, reason: 'missing_sku' };
+    }
+    const normalized = normalizeBarcode(r.barcode);
+    if (!normalized.ok) {
+      return { status: 'rejected', rowNumber: r.rowNumber, barcode: r.barcode, reason: 'invalid_barcode' };
+    }
+    if (locationPrefix.length > 0 && normalized.norm.startsWith(locationPrefix)) {
+      return { status: 'rejected', rowNumber: r.rowNumber, barcode: r.barcode, reason: 'location_prefix' };
+    }
+
+    const prior = existingByNorm.get(normalized.norm);
+    if (!prior) {
+      return { status: 'add', rowNumber: r.rowNumber, barcodeNorm: normalized.norm, sku: r.sku, note: r.note };
+    }
+    if (prior.sku !== r.sku || prior.note !== r.note) {
+      return {
+        status: 'change',
+        rowNumber: r.rowNumber,
+        barcodeNorm: normalized.norm,
+        sku: r.sku,
+        note: r.note,
+        previousSku: prior.sku,
+        previousNote: prior.note,
+      };
+    }
+    return { status: 'unchanged', rowNumber: r.rowNumber, barcodeNorm: normalized.norm, sku: r.sku, note: r.note };
+  });
+}
+
+// --- SKU reference import (wholesale replace) ----------------------------------------------
+
+export interface SkuCsvRow {
+  rowNumber: number;
+  sku: string;
+  name: string;
+}
+
+export interface SkuCsvParseResult {
+  rows: SkuCsvRow[];
+  error?: 'missing_header';
+}
+
+export function parseSkuCsv(text: string): SkuCsvParseResult {
+  const records = parseCsv(text);
+  const header = records[0];
+  if (!header) return { rows: [], error: 'missing_header' };
+  const skuCol = col(header, 'sku');
+  const nameCol = col(header, 'name');
+  if (skuCol === -1 || nameCol === -1) return { rows: [], error: 'missing_header' };
+
+  const rows: SkuCsvRow[] = records.slice(1).map((r, idx) => ({
+    rowNumber: idx + 2,
+    sku: (r[skuCol] ?? '').trim(),
+    name: (r[nameCol] ?? '').trim(),
+  }));
+  return { rows };
+}
+
+export interface ExistingSkuRef {
+  sku: string;
+  name: string;
+}
+
+export type SkuCsvDiffRow =
+  | { status: 'add'; rowNumber: number; sku: string; name: string }
+  | { status: 'change'; rowNumber: number; sku: string; name: string; previousName: string }
+  | { status: 'unchanged'; rowNumber: number; sku: string; name: string }
+  | { status: 'rejected'; rowNumber: number; sku: string; reason: 'missing_sku' | 'missing_name' }
+  | { status: 'remove'; sku: string; name: string };
+
+export function diffSkuCsv(rows: SkuCsvRow[], existing: ExistingSkuRef[]): SkuCsvDiffRow[] {
+  const existingBySku = new Map(existing.map((s) => [s.sku, s]));
+  const seen = new Set<string>();
+  const diff: SkuCsvDiffRow[] = [];
+
+  for (const r of rows) {
+    if (r.sku.length === 0) {
+      diff.push({ status: 'rejected', rowNumber: r.rowNumber, sku: r.sku, reason: 'missing_sku' });
+      continue;
+    }
+    if (r.name.length === 0) {
+      diff.push({ status: 'rejected', rowNumber: r.rowNumber, sku: r.sku, reason: 'missing_name' });
+      continue;
+    }
+    seen.add(r.sku);
+    const prior = existingBySku.get(r.sku);
+    if (!prior) {
+      diff.push({ status: 'add', rowNumber: r.rowNumber, sku: r.sku, name: r.name });
+    } else if (prior.name !== r.name) {
+      diff.push({
+        status: 'change',
+        rowNumber: r.rowNumber,
+        sku: r.sku,
+        name: r.name,
+        previousName: prior.name,
+      });
+    } else {
+      diff.push({ status: 'unchanged', rowNumber: r.rowNumber, sku: r.sku, name: r.name });
+    }
+  }
+
+  for (const s of existing) {
+    if (!seen.has(s.sku)) diff.push({ status: 'remove', sku: s.sku, name: s.name });
+  }
+
+  return diff;
+}

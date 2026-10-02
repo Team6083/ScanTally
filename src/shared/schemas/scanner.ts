@@ -1,0 +1,30 @@
+import { z } from 'zod';
+
+export const MAX_EVENTS_PER_BATCH = 50;
+export const MAX_BODY_BYTES = 64 * 1024;
+export const MIN_QUANTITY = 1;
+export const MAX_QUANTITY = 9999;
+
+export const sessionBody = z.object({
+  token: z.string().min(1),
+  deviceId: z.string().min(1).max(100),
+  scannerName: z.string().min(1).max(40),
+  userAgent: z.string().max(500).optional(),
+});
+
+export const scanEventInput = z.object({
+  id: z.string().uuid(),
+  kind: z.enum(['scan', 'void']),
+  barcode: z.string().max(200).optional(),
+  quantity: z.number().int().optional(),
+  voidsEventId: z.string().optional(),
+  clientScannedAt: z.string().min(1),
+});
+
+export const eventsBody = z.object({
+  token: z.string().min(1),
+  deviceId: z.string().min(1).max(100),
+  events: z.array(scanEventInput).min(1).max(MAX_EVENTS_PER_BATCH),
+});
+
+export type ScanEventInput = z.infer<typeof scanEventInput>;

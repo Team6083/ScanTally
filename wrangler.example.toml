@@ -1,0 +1,48 @@
+#:schema node_modules/wrangler/config-schema.json
+name = "scantally"
+main = "src/worker/index.ts"
+compatibility_date = "2026-01-01"
+compatibility_flags = ["nodejs_compat"]
+
+# Copy this file to wrangler.toml and fill in the values below.
+# Never commit real account IDs, database IDs, domains, or IdP details.
+
+[[d1_databases]]
+binding = "DB"
+database_name = "scantally"
+database_id = "REPLACE_WITH_YOUR_D1_DATABASE_ID"
+migrations_dir = "migrations"
+
+# Workers Rate Limiting bindings (see docs/deploy-cloudflare.md).
+# namespace_id only needs to be unique within this Worker.
+[[ratelimits]]
+name = "RATE_LIMIT_SCAN"
+namespace_id = "1001"
+simple = { limit = 120, period = 60 }
+
+[[ratelimits]]
+name = "RATE_LIMIT_BAD_TOKEN"
+namespace_id = "1002"
+simple = { limit = 10, period = 60 }
+
+[vars]
+# Base URL this Worker is deployed at; used to build scanner join URLs and the OIDC redirect URI.
+PUBLIC_BASE_URL = "https://scantally.example.workers.dev"
+
+# OIDC discovery issuer base URL (e.g. "https://idp.example.com/realms/scantally").
+OIDC_ISSUER = "https://change-me.example.com/realms/scantally"
+OIDC_CLIENT_ID = "scantally-console"
+
+# Claim path for roles in the ID/access token. "{client_id}" is substituted with OIDC_CLIENT_ID.
+OIDC_ROLES_CLAIM = "resource_access.{client_id}.roles"
+ROLE_MEMBER = "inventory-member"
+ROLE_ADMIN = "inventory-admin"
+ROLE_API_READ = "inventory-api-read"
+
+# Expected "aud" claim for external API bearer tokens.
+API_AUDIENCE = "scantally-api"
+
+# Secrets (set with `wrangler secret put <NAME>`, never store these as [vars]):
+#   OIDC_CLIENT_SECRET  - console OIDC confidential client secret
+#   SESSION_SECRET      - console session cookie signing/encryption key
+#   TOKEN_ENC_KEY       - AES-GCM key used to re-display scanner join tokens

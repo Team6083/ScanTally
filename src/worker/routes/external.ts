@@ -1,0 +1,333 @@
+import { OpenAPIHono, createRoute, z } from '@hono/zod-openapi';
+import type { AppBindings } from '../app-context';
+import { requireApiRole } from '../externalAuth';
+import { notFound } from '../errors';
+import { getJob, listJobsForExternalApi } from '../../db/jobs';
+import { computeLiveSummary } from '../../db/summary';
+import { frozenLineToSummary, getFrozenLines } from '../../db/jobResultLines';
+import { listEventsPaged } from '../../db/scanEvents';
+import { listTombstonesSince } from '../../db/jobTombstones';
+import { listMappingsUpdatedSince } from '../../db/barcodeMappings';
+import { listSkuRefs } from '../../db/skuRefs';
+import { listChangesAfter } from '../../db/changeLogQueries';
+import type { JobsTable } from '../../db/schema';
+
+const errorSchema = z
+  .object({ error: z.object({ code: z.string(), message: z.string() }) })
+  .openapi('Error');
+
+const jobSchema = z
+  .object({
+    id: z.string(),
+    name: z.string(),
+    description: z.string().nullable(),
+    status: z.enum(['open', 'paused', 'closed']),
+    normalizeUpcEan: z.boolean(),
+    archived: z.boolean(),
+    createdAt: z.string(),
+    updatedAt: z.string(),
+    closedAt: z.string().nullable(),
+  })
+  .openapi('Job');
+
+const summaryLineSchema = z
+  .object({
+    lineKey: z.string(),
+    lineType: z.enum(['sku', 'unknown']),
+    sku: z.string().nullable(),
+    displayName: z.string(),
+    quantity: z.number(),
+    barcodes: z.array(z.string()),
+    unknownReason: z.enum(['unmapped', 'ambiguous']).nullable(),
+  })
+  .openapi('SummaryLine');
+
+const eventSchema = z
+  .object({
+    id: z.string(),
+    kind: z.enum(['scan', 'void', 'correction']),
+    barcodeRaw: z.string(),
+    barcodeNorm: z.string(),
+    barcodeEan: z.string(),
+    quantity: z.number().nullable(),
+    voidsEventId: z.string().nullable(),
+    deviceId: z.string().nullable(),
+    scannerName: z.string().nullable(),
+    actorSub: z.string().nullable(),
+    actorName: z.string().nullable(),
+    reason: z.string().nullable(),
+    clientScannedAt: z.string(),
+    serverReceivedAt: z.string(),
+    late: z.boolean(),
+    lateDecision: z.enum(['accepted', 'rejected']).nullable(),
+  })
+  .openapi('ScanEvent');
+
+const mappingSchema = z
+  .object({
+    id: z.string(),
+    barcodeNorm: z.string(),
+    barcodeEan: z.string(),
+    sku: z.string(),
+    note: z.string().nullable(),
+    createdAt: z.string(),
+    updatedAt: z.string(),
+  })
+  .openapi('Mapping');
+
+const skuSchema = z.object({ sku: z.string(), name: z.string(), importedAt: z.string() }).openapi('Sku');
+
+const changeSchema = z
+  .object({
+    seq: z.number(),
+    entityType: z.enum(['job', 'mapping', 'sku_ref']),
+    entityId: z.string(),
+    change: z.enum([
+      'created',
+      'updated',
+      'status_changed',
+      'events_appended',
+      'corrected',
+      'refrozen',
+      'archived',
+      'unarchived',
+      'deleted',
+    ]),
+    actor: z.string(),
+    at: z.string(),
+  })
+  .openapi('Change');
+
+const deletionSchema = z.object({ jobId: z.string(), name: z.string(), deletedAt: z.string(), deletedBySub: z.string() }).openapi('Deletion');
+
+function jobDto(job: JobsTable) {
+  return {
+    id: job.id,
+    name: job.name,
+    description: job.description,
+    status: job.status,
+    normalizeUpcEan: job.normalize_upc_ean === 1,
+    archived: job.archived === 1,
+    createdAt: job.created_at,
+    updatedAt: job.updated_at,
+    closedAt: job.closed_at,
+  };
+}
+
+const authResponses = {
+  401: { content: { 'application/json': { schema: errorSchema } }, description: 'Missing or invalid bearer token' },
+  403: { content: { 'application/json': { schema: errorSchema } }, description: 'Missing the required API role' },
+};
+
+const listJobsRoute = createRoute({
+  method: 'get',
+  path: '/jobs',
+  request: {
+    query: z.object({
+      status: z.enum(['open', 'paused', 'closed']).optional(),
+      updated_since: z.string().optional(),
+      include_archived: z.enum(['true', 'false']).optional(),
+      cursor: z.string().optional(),
+      limit: z.string().optional(),
+    }),
+  },
+  responses: {
+    200: {
+      content: { 'application/json': { schema: z.object({ jobs: z.array(jobSchema), nextCursor: z.string().nullable() }) } },
+      description: 'Jobs ordered by updated_at',
+    },
+    ...authResponses,
+  },
+});
+
+const getJobRoute = createRoute({
+  method: 'get',
+  path: '/jobs/{id}',
+  request: { params: z.object({ id: z.string() }) },
+  responses: {
+    200: { content: { 'application/json': { schema: z.object({ job: jobSchema }) } }, description: 'Job metadata' },
+    404: { content: { 'application/json': { schema: errorSchema } }, description: 'Job not found' },
+    ...authResponses,
+  },
+});
+
+const getSummaryRoute = createRoute({
+  method: 'get',
+  path: '/jobs/{id}/summary',
+  request: { params: z.object({ id: z.string() }) },
+  responses: {
+    200: {
+      content: { 'application/json': { schema: z.object({ frozen: z.boolean(), lines: z.array(summaryLineSchema) }) } },
+      description: 'Per-SKU and unknown lines',
+    },
+    404: { content: { 'application/json': { schema: errorSchema } }, description: 'Job not found' },
+    ...authResponses,
+  },
+});
+
+const getEventsRoute = createRoute({
+  method: 'get',
+  path: '/jobs/{id}/events',
+  request: {
+    params: z.object({ id: z.string() }),
+    query: z.object({ cursor: z.string().optional(), limit: z.string().optional() }),
+  },
+  responses: {
+    200: {
+      content: { 'application/json': { schema: z.object({ events: z.array(eventSchema), nextCursor: z.string().nullable() }) } },
+      description: 'Raw events in server_received_at order',
+    },
+    404: { content: { 'application/json': { schema: errorSchema } }, description: 'Job not found' },
+    ...authResponses,
+  },
+});
+
+const getDeletionsRoute = createRoute({
+  method: 'get',
+  path: '/deletions',
+  request: { query: z.object({ since: z.string().optional() }) },
+  responses: {
+    200: { content: { 'application/json': { schema: z.object({ deletions: z.array(deletionSchema) }) } }, description: 'Tombstones' },
+    ...authResponses,
+  },
+});
+
+const getMappingsRoute = createRoute({
+  method: 'get',
+  path: '/mappings',
+  request: { query: z.object({ updated_since: z.string().optional(), cursor: z.string().optional(), limit: z.string().optional() }) },
+  responses: {
+    200: {
+      content: { 'application/json': { schema: z.object({ mappings: z.array(mappingSchema), nextCursor: z.string().nullable() }) } },
+      description: 'Barcode mappings',
+    },
+    ...authResponses,
+  },
+});
+
+const getSkusRoute = createRoute({
+  method: 'get',
+  path: '/skus',
+  responses: {
+    200: { content: { 'application/json': { schema: z.object({ skus: z.array(skuSchema) }) } }, description: 'SKU reference list' },
+    ...authResponses,
+  },
+});
+
+const getChangesRoute = createRoute({
+  method: 'get',
+  path: '/changes',
+  request: { query: z.object({ after_seq: z.string().optional(), limit: z.string().optional() }) },
+  responses: {
+    200: { content: { 'application/json': { schema: z.object({ changes: z.array(changeSchema) }) } }, description: 'Raw change_log feed' },
+    ...authResponses,
+  },
+});
+
+const externalApp = new OpenAPIHono<AppBindings>();
+externalApp.use('*', requireApiRole);
+
+export const externalRoutes = externalApp
+  .openapi(listJobsRoute, async (c) => {
+    const q = c.req.valid('query');
+    const limit = Math.min(Number(q.limit ?? '200') || 200, 200);
+    const { rows, nextCursor } = await listJobsForExternalApi(c.get('db'), {
+      status: q.status,
+      updatedSince: q.updated_since,
+      includeArchived: q.include_archived === 'true',
+      cursor: q.cursor,
+      limit,
+    });
+    return c.json({ jobs: rows.map(jobDto), nextCursor }, 200);
+  })
+  .openapi(getJobRoute, async (c) => {
+    const { id } = c.req.valid('param');
+    const job = await getJob(c.get('db'), id);
+    if (!job) throw notFound('Job not found');
+    return c.json({ job: jobDto(job) }, 200);
+  })
+  .openapi(getSummaryRoute, async (c) => {
+    const { id } = c.req.valid('param');
+    const db = c.get('db');
+    const job = await getJob(db, id);
+    if (!job) throw notFound('Job not found');
+    const lines =
+      job.status === 'closed'
+        ? (await getFrozenLines(db, job.id)).map(frozenLineToSummary)
+        : await computeLiveSummary(db, job.id, job.normalize_upc_ean === 1);
+    return c.json({ frozen: job.status === 'closed', lines }, 200);
+  })
+  .openapi(getEventsRoute, async (c) => {
+    const { id } = c.req.valid('param');
+    const q = c.req.valid('query');
+    const db = c.get('db');
+    const job = await getJob(db, id);
+    if (!job) throw notFound('Job not found');
+    const limit = Math.min(Number(q.limit ?? '1000') || 1000, 1000);
+    const { events, nextCursor } = await listEventsPaged(db, job.id, { cursor: q.cursor, limit });
+    return c.json({
+      events: events.map((e) => ({
+        id: e.id,
+        kind: e.kind,
+        barcodeRaw: e.barcode_raw,
+        barcodeNorm: e.barcode_norm,
+        barcodeEan: e.barcode_ean,
+        quantity: e.quantity,
+        voidsEventId: e.voids_event_id,
+        deviceId: e.device_id,
+        scannerName: e.scanner_name,
+        actorSub: e.actor_sub,
+        actorName: e.actor_name,
+        reason: e.reason,
+        clientScannedAt: e.client_scanned_at,
+        serverReceivedAt: e.server_received_at,
+        late: e.late === 1,
+        lateDecision: e.late_decision,
+      })),
+      nextCursor,
+    }, 200);
+  })
+  .openapi(getDeletionsRoute, async (c) => {
+    const { since } = c.req.valid('query');
+    const rows = await listTombstonesSince(c.get('db'), since);
+    return c.json({
+      deletions: rows.map((r) => ({ jobId: r.job_id, name: r.name, deletedAt: r.deleted_at, deletedBySub: r.deleted_by_sub })),
+    }, 200);
+  })
+  .openapi(getMappingsRoute, async (c) => {
+    const q = c.req.valid('query');
+    const limit = Math.min(Number(q.limit ?? '200') || 200, 200);
+    const { rows, nextCursor } = await listMappingsUpdatedSince(c.get('db'), q.updated_since, q.cursor, limit);
+    return c.json({
+      mappings: rows.map((m) => ({
+        id: m.id,
+        barcodeNorm: m.barcode_norm,
+        barcodeEan: m.barcode_ean,
+        sku: m.sku,
+        note: m.note,
+        createdAt: m.created_at,
+        updatedAt: m.updated_at,
+      })),
+      nextCursor,
+    }, 200);
+  })
+  .openapi(getSkusRoute, async (c) => {
+    const rows = await listSkuRefs(c.get('db'));
+    return c.json({ skus: rows.map((r) => ({ sku: r.sku, name: r.name, importedAt: r.imported_at })) }, 200);
+  })
+  .openapi(getChangesRoute, async (c) => {
+    const q = c.req.valid('query');
+    const afterSeq = Number(q.after_seq ?? '0') || 0;
+    const limit = Math.min(Number(q.limit ?? '200') || 200, 1000);
+    const rows = await listChangesAfter(c.get('db'), afterSeq, limit);
+    return c.json({
+      changes: rows.map((r) => ({
+        seq: r.seq,
+        entityType: r.entity_type,
+        entityId: r.entity_id,
+        change: r.change,
+        actor: r.actor,
+        at: r.at,
+      })),
+    }, 200);
+  });

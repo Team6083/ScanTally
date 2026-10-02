@@ -1,0 +1,410 @@
+import { Hono, type Context } from 'hono';
+import type { AppBindings } from '../../app-context';
+import { badRequest, forbidden, invalidTransition, notFound } from '../../errors';
+import { requireRole } from '../../roleGuard';
+import {
+  createJob,
+  deleteJobCascade,
+  getJob,
+  listJobs,
+  regenerateToken,
+  setJobArchived,
+  setJobStatus,
+  updateJobMeta,
+} from '../../../db/jobs';
+import { listDevices, revokeDevice } from '../../../db/jobDevices';
+import {
+  applyLateDecisions,
+  insertScanEvents,
+  listAllEvents,
+  listEventsPaged,
+  listLateUndecidedEvents,
+} from '../../../db/scanEvents';
+import { computeLiveSummary } from '../../../db/summary';
+import { frozenLineToSummary, getFrozenLines } from '../../../db/jobResultLines';
+import { closeAndFreeze, refreeze } from '../../../db/freeze';
+import { listChangesAfter } from '../../../db/changeLogQueries';
+import { decryptToken } from '../../../auth/scannerToken';
+import { checkStatusTransition, lateDecisionRequiredRole } from '../../../domain/lifecycle';
+import { normalizeBarcode } from '../../../domain/normalization';
+import { toCsv, withBom } from '../../../domain/csv';
+import { createJobBody, patchJobBody, lateDecisionsBody, correctionBody, deleteJobBody } from '../../../shared/schemas/console';
+import type { JobsTable } from '../../../db/schema';
+import type { Db } from '../../../db/client';
+
+async function requireJob(db: Db, id: string | undefined): Promise<JobsTable> {
+  const job = id ? await getJob(db, id) : undefined;
+  if (!job) throw notFound('Job not found');
+  return job;
+}
+
+function jobDto(job: JobsTable) {
+  return {
+    id: job.id,
+    name: job.name,
+    description: job.description,
+    status: job.status,
+    normalizeUpcEan: job.normalize_upc_ean === 1,
+    archived: job.archived === 1,
+    createdBySub: job.created_by_sub,
+    createdByName: job.created_by_name,
+    createdAt: job.created_at,
+    updatedAt: job.updated_at,
+    closedAt: job.closed_at,
+    closedBySub: job.closed_by_sub,
+  };
+}
+
+export const jobsRoutes = new Hono<AppBindings>()
+  .get('/', requireRole('member'), async (c) => {
+    const status = c.req.query('status');
+    const archived = c.req.query('archived');
+    const search = c.req.query('search');
+    const jobs = await listJobs(c.get('db'), {
+      status: status === 'open' || status === 'paused' || status === 'closed' ? status : undefined,
+      archived: archived === 'true',
+      search: search || undefined,
+    });
+
+    const db = c.get('db');
+    const withTotals = await Promise.all(
+      jobs.map(async (job) => {
+        const lines =
+          job.status === 'closed'
+            ? (await getFrozenLines(db, job.id)).map(frozenLineToSummary)
+            : await computeLiveSummary(db, job.id, job.normalize_upc_ean === 1);
+        const totalUnits = lines.reduce((sum, l) => sum + l.quantity, 0);
+        const unknownCount = lines.filter((l) => l.lineType === 'unknown').length;
+        return { ...jobDto(job), totalUnits, unknownCount };
+      }),
+    );
+    return c.json({ jobs: withTotals });
+  })
+  .post('/', requireRole('member'), async (c) => {
+    const body = createJobBody.parse(await c.req.json());
+    const session = c.get('session');
+    if (!session) throw forbidden();
+    const now = new Date().toISOString();
+    const { job, token } = await createJob(c.env.DB, c.get('db'), {
+      name: body.name,
+      description: body.description ?? null,
+      normalizeUpcEan: body.normalizeUpcEan,
+      createdBySub: session.sub,
+      createdByName: session.name,
+      tokenEncKey: c.env.TOKEN_ENC_KEY,
+      now,
+    });
+    const joinUrl = new URL(`/s/${token}`, c.env.PUBLIC_BASE_URL).toString();
+    return c.json({ job: jobDto(job), joinUrl }, 201);
+  })
+  .get('/:id', requireRole('member'), async (c) => {
+    const job = await requireJob(c.get('db'), c.req.param('id'));
+    return c.json({ job: jobDto(job) });
+  })
+  .patch('/:id', requireRole('member'), async (c) => {
+    const db = c.get('db');
+    const job = await requireJob(db, c.req.param('id'));
+    const body = patchJobBody.parse(await c.req.json());
+    if (body.normalizeUpcEan !== undefined && job.status === 'closed') {
+      throw invalidTransition('Cannot change normalization switch on a closed job');
+    }
+    const session = c.get('session');
+    if (!session) throw forbidden();
+    await updateJobMeta(
+      c.env.DB,
+      db,
+      job.id,
+      { name: body.name, description: body.description, normalizeUpcEan: body.normalizeUpcEan },
+      session.sub,
+      new Date().toISOString(),
+    );
+    return c.json({ job: jobDto(await requireJob(db, job.id)) });
+  })
+  .post('/:id/pause', requireRole('member'), (c) => transitionStatus(c, 'pause', 'paused'))
+  .post('/:id/resume', requireRole('member'), (c) => transitionStatus(c, 'resume', 'open'))
+  .post('/:id/close', requireRole('member'), async (c) => {
+    const db = c.get('db');
+    const job = await requireJob(db, c.req.param('id'));
+    const check = checkStatusTransition('close', job.status);
+    if (!check.ok) throw invalidTransition();
+    const session = c.get('session');
+    if (!session) throw forbidden();
+
+    const lines = await computeLiveSummary(db, job.id, job.normalize_upc_ean === 1);
+    const now = new Date().toISOString();
+    await closeAndFreeze(c.env.DB, db, job.id, lines, session.sub, now);
+    return c.json({ job: jobDto(await requireJob(db, job.id)) });
+  })
+  .post('/:id/regenerate-token', requireRole('member'), async (c) => {
+    const db = c.get('db');
+    const job = await requireJob(db, c.req.param('id'));
+    const check = checkStatusTransition('regenerateToken', job.status);
+    if (!check.ok) throw invalidTransition();
+    const session = c.get('session');
+    if (!session) throw forbidden();
+
+    const { token } = await regenerateToken(c.env.DB, db, job, c.env.TOKEN_ENC_KEY, session.sub, new Date().toISOString());
+    const joinUrl = new URL(`/s/${token}`, c.env.PUBLIC_BASE_URL).toString();
+    return c.json({ joinUrl });
+  })
+  .get('/:id/qr', requireRole('member'), async (c) => {
+    const job = await requireJob(c.get('db'), c.req.param('id'));
+    const token = await decryptToken(job.token_enc, c.env.TOKEN_ENC_KEY);
+    const joinUrl = new URL(`/s/${token}`, c.env.PUBLIC_BASE_URL).toString();
+    return c.json({ joinUrl });
+  })
+  .get('/:id/summary', requireRole('member'), async (c) => {
+    const db = c.get('db');
+    const job = await requireJob(db, c.req.param('id'));
+    const lines =
+      job.status === 'closed'
+        ? (await getFrozenLines(db, job.id)).map(frozenLineToSummary)
+        : await computeLiveSummary(db, job.id, job.normalize_upc_ean === 1);
+    const lateEvents = await listLateUndecidedEvents(db, job.id);
+    return c.json({
+      frozen: job.status === 'closed',
+      lines,
+      unknowns: lines.filter((l) => l.lineType === 'unknown'),
+      lateEvents,
+    });
+  })
+  .get('/:id/changes', requireRole('member'), async (c) => {
+    const job = await requireJob(c.get('db'), c.req.param('id'));
+    const cursor = Number(c.req.query('cursor') ?? '0');
+    const all = await listChangesAfter(c.get('db'), Number.isFinite(cursor) ? cursor : 0, 200);
+    const scoped = all.filter((row) => row.entity_type === 'job' && row.entity_id === job.id);
+    const last = scoped[scoped.length - 1];
+    return c.json({ changes: scoped, nextCursor: last ? last.seq : cursor });
+  })
+  .get('/:id/events', requireRole('member'), async (c) => {
+    const job = await requireJob(c.get('db'), c.req.param('id'));
+    const limit = Math.min(Number(c.req.query('limit') ?? '200') || 200, 1000);
+    const { events, nextCursor } = await listEventsPaged(c.get('db'), job.id, {
+      deviceId: c.req.query('device') || undefined,
+      scannerName: c.req.query('scannerName') || undefined,
+      barcode: c.req.query('barcode') || undefined,
+      kind: (c.req.query('kind') as 'scan' | 'void' | 'correction' | undefined) || undefined,
+      late: c.req.query('late') === undefined ? undefined : c.req.query('late') === 'true',
+      cursor: c.req.query('cursor') || undefined,
+      limit,
+    });
+    return c.json({ events, nextCursor });
+  })
+  .get('/:id/devices', requireRole('member'), async (c) => {
+    const job = await requireJob(c.get('db'), c.req.param('id'));
+    const devices = await listDevices(c.get('db'), job.id);
+    return c.json({ devices });
+  })
+  .post('/:id/devices/:deviceId/revoke', requireRole('member'), async (c) => {
+    const job = await requireJob(c.get('db'), c.req.param('id'));
+    await revokeDevice(c.get('db'), job.id, c.req.param('deviceId'), new Date().toISOString());
+    return c.json({ ok: true });
+  })
+  .post('/:id/late-decisions', async (c) => {
+    const db = c.get('db');
+    const job = await requireJob(db, c.req.param('id'));
+    const session = c.get('session');
+    if (!session) throw forbidden();
+    const requiredRole = lateDecisionRequiredRole(job.status);
+    const allowed =
+      requiredRole === 'member'
+        ? session.roles.includes(c.env.ROLE_MEMBER) || session.roles.includes(c.env.ROLE_ADMIN)
+        : session.roles.includes(c.env.ROLE_ADMIN);
+    if (!allowed) throw forbidden(`Requires the ${requiredRole} role`);
+
+    const body = lateDecisionsBody.parse(await c.req.json());
+    const now = new Date().toISOString();
+    await applyLateDecisions(c.env.DB, db, job.id, body.eventIds, body.decision, session.sub, now);
+
+    if (job.status === 'closed') {
+      const lines = await computeLiveSummary(db, job.id, job.normalize_upc_ean === 1);
+      await refreeze(c.env.DB, db, job.id, lines, session.sub, now);
+    }
+    return c.json({ ok: true });
+  })
+  .post('/:id/corrections', requireRole('admin'), async (c) => {
+    const db = c.get('db');
+    const job = await requireJob(db, c.req.param('id'));
+    const check = checkStatusTransition('correctionOrVoid', job.status);
+    if (!check.ok) throw invalidTransition('Corrections are only allowed on closed jobs');
+    const session = c.get('session');
+    if (!session) throw forbidden();
+
+    const body = correctionBody.parse(await c.req.json());
+    const now = new Date().toISOString();
+    const id = crypto.randomUUID();
+
+    if (body.kind === 'correction') {
+      const normalized = normalizeBarcode(body.barcode);
+      if (!normalized.ok) throw badRequest('invalid_barcode', 'Barcode failed normalization');
+      await insertScanEvents(
+        c.env.DB,
+        db,
+        job.id,
+        [
+          {
+            id,
+            kind: 'correction',
+            barcodeRaw: body.barcode,
+            barcodeNorm: normalized.norm,
+            barcodeEan: normalized.ean,
+            quantity: body.quantity,
+            voidsEventId: null,
+            deviceId: null,
+            scannerName: null,
+            actorSub: session.sub,
+            actorName: session.name,
+            reason: body.reason,
+            clientScannedAt: now,
+            serverReceivedAt: now,
+            // Admin corrections are authoritative, not subject to the late-acceptance gate.
+            late: false,
+          },
+        ],
+        session.sub,
+        now,
+        'corrected',
+      );
+    } else {
+      const target = await db.selectFrom('scan_events').selectAll().where('job_id', '=', job.id).where('id', '=', body.eventId).executeTakeFirst();
+      if (!target) throw notFound('Event not found');
+      await insertScanEvents(
+        c.env.DB,
+        db,
+        job.id,
+        [
+          {
+            id,
+            kind: 'void',
+            barcodeRaw: target.barcode_raw,
+            barcodeNorm: target.barcode_norm,
+            barcodeEan: target.barcode_ean,
+            quantity: null,
+            voidsEventId: body.eventId,
+            deviceId: null,
+            scannerName: null,
+            actorSub: session.sub,
+            actorName: session.name,
+            reason: body.reason,
+            clientScannedAt: now,
+            serverReceivedAt: now,
+            late: false,
+          },
+        ],
+        session.sub,
+        now,
+        'corrected',
+      );
+    }
+
+    const lines = await computeLiveSummary(db, job.id, job.normalize_upc_ean === 1);
+    await refreeze(c.env.DB, db, job.id, lines, session.sub, now);
+    return c.json({ ok: true });
+  })
+  .post('/:id/refreeze', requireRole('admin'), async (c) => {
+    const db = c.get('db');
+    const job = await requireJob(db, c.req.param('id'));
+    const check = checkStatusTransition('refreeze', job.status);
+    if (!check.ok) throw invalidTransition('Re-freeze is only allowed on closed jobs');
+    const session = c.get('session');
+    if (!session) throw forbidden();
+    const lines = await computeLiveSummary(db, job.id, job.normalize_upc_ean === 1);
+    await refreeze(c.env.DB, db, job.id, lines, session.sub, new Date().toISOString());
+    return c.json({ ok: true });
+  })
+  .post('/:id/archive', requireRole('admin'), (c) => setArchived(c, true))
+  .post('/:id/unarchive', requireRole('admin'), (c) => setArchived(c, false))
+  .delete('/:id', requireRole('admin'), async (c) => {
+    const db = c.get('db');
+    const job = await requireJob(db, c.req.param('id'));
+    const body = deleteJobBody.parse(await c.req.json());
+    if (body.confirmName !== job.name) throw badRequest('name_mismatch', 'confirmName does not match the job name');
+    const session = c.get('session');
+    if (!session) throw forbidden();
+    await deleteJobCascade(c.env.DB, db, job, session.sub, new Date().toISOString());
+    return c.json({ ok: true });
+  })
+  .get('/:id/export/summary.csv', requireRole('member'), async (c) => {
+    const db = c.get('db');
+    const job = await requireJob(db, c.req.param('id'));
+    const lines =
+      job.status === 'closed'
+        ? (await getFrozenLines(db, job.id)).map(frozenLineToSummary)
+        : await computeLiveSummary(db, job.id, job.normalize_upc_ean === 1);
+    const rows = [
+      ['line_type', 'sku', 'name', 'quantity', 'barcodes'],
+      ...lines.map((l) => [l.lineType, l.sku ?? '', l.displayName, String(l.quantity), l.barcodes.join('|')]),
+    ];
+    return csvResponse(c, `job-${job.id}-summary.csv`, withBom(toCsv(rows)));
+  })
+  .get('/:id/export/events.csv', requireRole('member'), async (c) => {
+    const db = c.get('db');
+    const job = await requireJob(db, c.req.param('id'));
+    const events = await listAllEvents(db, job.id);
+    const header = [
+      'id',
+      'kind',
+      'barcode_raw',
+      'barcode_norm',
+      'barcode_ean',
+      'quantity',
+      'voids_event_id',
+      'device_id',
+      'scanner_name',
+      'actor_sub',
+      'actor_name',
+      'reason',
+      'client_scanned_at',
+      'server_received_at',
+      'late',
+      'late_decision',
+    ];
+    const rows = [
+      header,
+      ...events.map((e) => [
+        e.id,
+        e.kind,
+        e.barcode_raw,
+        e.barcode_norm,
+        e.barcode_ean,
+        e.quantity === null ? '' : String(e.quantity),
+        e.voids_event_id ?? '',
+        e.device_id ?? '',
+        e.scanner_name ?? '',
+        e.actor_sub ?? '',
+        e.actor_name ?? '',
+        e.reason ?? '',
+        e.client_scanned_at,
+        e.server_received_at,
+        String(e.late),
+        e.late_decision ?? '',
+      ]),
+    ];
+    return csvResponse(c, `job-${job.id}-events.csv`, withBom(toCsv(rows)));
+  });
+
+function csvResponse(c: Context<AppBindings>, filename: string, csv: string) {
+  c.header('Content-Type', 'text/csv; charset=utf-8');
+  c.header('Content-Disposition', `attachment; filename="${filename}"`);
+  return c.body(csv);
+}
+
+async function transitionStatus(c: Context<AppBindings>, action: 'pause' | 'resume', newStatus: 'open' | 'paused') {
+  const db = c.get('db');
+  const job = await requireJob(db, c.req.param('id'));
+  const check = checkStatusTransition(action, job.status);
+  if (!check.ok) throw invalidTransition();
+  const session = c.get('session');
+  if (!session) throw forbidden();
+  await setJobStatus(c.env.DB, db, job.id, newStatus, session.sub, new Date().toISOString());
+  return c.json({ job: jobDto(await requireJob(db, job.id)) });
+}
+
+async function setArchived(c: Context<AppBindings>, archived: boolean) {
+  const db = c.get('db');
+  const job = await requireJob(db, c.req.param('id'));
+  const session = c.get('session');
+  if (!session) throw forbidden();
+  await setJobArchived(c.env.DB, db, job.id, archived, session.sub, new Date().toISOString());
+  return c.json({ ok: true });
+}

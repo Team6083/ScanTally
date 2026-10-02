@@ -1,0 +1,18 @@
+import { Hono } from 'hono';
+import type { AppBindings } from '../../app-context';
+import { requireConsoleSession } from '../../consoleAuth';
+import { csrfCheck } from '../../csrf';
+import { jobsRoutes } from './jobs';
+import { mappingsRoutes } from './mappings';
+import { skusRoutes } from './skus';
+import { settingsRoutes } from './settings';
+import { meRoutes } from './me';
+
+export const consoleRoutes = new Hono<AppBindings>()
+  .use('*', requireConsoleSession)
+  .use('*', csrfCheck)
+  .route('/jobs', jobsRoutes)
+  .route('/mappings', mappingsRoutes)
+  .route('/skus', skusRoutes)
+  .route('/settings', settingsRoutes)
+  .route('/me', meRoutes);

@@ -1,0 +1,45 @@
+{
+  "name": "scantally",
+  "version": "0.1.0",
+  "private": true,
+  "license": "Apache-2.0",
+  "type": "module",
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "dev": "wrangler dev",
+    "typecheck": "tsc --noEmit",
+    "lint": "eslint .",
+    "test": "vitest run --project unit",
+    "test:integration": "vitest run --project integration",
+    "test:watch": "vitest",
+    "migrations:apply:local": "wrangler d1 migrations apply DB --local",
+    "migrations:apply:remote": "wrangler d1 migrations apply DB --remote",
+    "openapi:generate": "tsx scripts/generate-openapi.ts",
+    "wrangler:types": "wrangler types --config wrangler.example.toml"
+  },
+  "dependencies": {
+    "@hono/zod-openapi": "^1.6.3",
+    "hono": "^4.13.12",
+    "jose": "^6.2.12",
+    "kysely": "^0.29.6",
+    "kysely-d1": "^0.4.0",
+    "ulid": "^3.0.2",
+    "zod": "^4.6.5"
+  },
+  "devDependencies": {
+    "@cloudflare/vitest-pool-workers": "^0.22.0",
+    "@cloudflare/workers-types": "^5.20261002.1",
+    "@eslint/js": "^10.0.1",
+    "@types/node": "^26.6.4",
+    "eslint": "^10.11.0",
+    "globals": "^17.13.0",
+    "tsx": "^4.20.0",
+    "typescript": "^5.9.3",
+    "typescript-eslint": "^8.71.0",
+    "vitest": "^4.1.11",
+    "wrangler": "^4.146.0",
+    "yaml": "^2.9.1"
+  }
+}
