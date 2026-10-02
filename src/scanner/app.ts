@@ -1,0 +1,484 @@
+import { ApiError, postSession } from './api';
+import { getOrCreateDeviceId, getScannerName, setScannerName } from './lib/device';
+import { getQueue } from './lib/queue';
+import type { Queue } from './lib/queue';
+import { uuidV4 } from './lib/uuid';
+import { playKnownSound, playRejectedSound, playUnknownSound, unlockAudio } from './lib/audio';
+import { vibrateKnown, vibrateRejected, vibrateUnknown } from './lib/vibrate';
+import { SyncLoop } from './sync';
+import { StatePoller } from './poll';
+import * as ui from './ui';
+import type { RecentDisplayItem } from './ui';
+import type { EventResult, JobStatus, QueuedEvent, Resolution, StateResponse } from './types';
+
+const REJECTED_MESSAGE = 'This scanner session is no longer valid. Please scan a new QR code to continue.';
+const UNDO_CONFIRM_WINDOW_MS = 4000;
+const RECENT_MAP_LIMIT = 50;
+
+interface LocalRecentEntry {
+  id: string;
+  kind: 'scan' | 'void';
+  barcode: string | null;
+  quantity: number | null;
+  clientScannedAt: string;
+  status: 'queued' | 'inserted' | 'duplicate' | 'rejected';
+  resolution: Resolution | null;
+  skuTotal: number | null;
+  voided: boolean;
+}
+
+function el<T extends HTMLElement = HTMLElement>(id: string): T {
+  const found = document.getElementById(id);
+  if (!found) throw new Error(`Missing element #${id}`);
+  return found as T;
+}
+
+function delay(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+function parseToken(): string | null {
+  const match = /^\/s\/([^/]+)\/?$/.exec(window.location.pathname);
+  return match ? decodeURIComponent(match[1]!) : null;
+}
+
+class ScannerApp {
+  private readonly scanInput = el<HTMLInputElement>('scan-input');
+  private readonly qtyButton = el<HTMLButtonElement>('qty-button');
+  private readonly undoButton = el<HTMLButtonElement>('undo-button');
+  private readonly menuButton = el<HTMLButtonElement>('menu-button');
+  private readonly qtyPendingCancel = el<HTMLButtonElement>('qty-pending-cancel');
+  private readonly qtyInput = el<HTMLInputElement>('qty-input');
+  private readonly qtyConfirm = el<HTMLButtonElement>('qty-confirm');
+  private readonly qtyCancel = el<HTMLButtonElement>('qty-cancel');
+  private readonly nameInput = el<HTMLInputElement>('name-input');
+  private readonly nameConfirm = el<HTMLButtonElement>('name-confirm');
+  private readonly menuChangeName = el<HTMLButtonElement>('menu-change-name');
+  private readonly menuClose = el<HTMLButtonElement>('menu-close');
+
+  private token = '';
+  private deviceId = '';
+  private scannerName = '';
+  private jobStatus: JobStatus = 'open';
+  private queue: Queue | null = null;
+  private syncLoop: SyncLoop | null = null;
+  private poller: StatePoller | null = null;
+
+  private overlayOpen = false;
+  private terminated = false;
+  private pendingQuantity: number | null = null;
+  private lastFeedbackEventId: string | null = null;
+  private pendingCount = 0;
+  private online = typeof navigator === 'undefined' || navigator.onLine;
+
+  private undoConfirming = false;
+  private undoConfirmTimer: ReturnType<typeof setTimeout> | null = null;
+  private nameJoinResolve: (() => void) | null = null;
+  private nameOverlayForJoin = false;
+
+  private readonly recentMap = new Map<string, LocalRecentEntry>();
+
+  async init(): Promise<void> {
+    const token = parseToken();
+    if (!token) {
+      ui.showFullScreenMessage(REJECTED_MESSAGE);
+      return;
+    }
+    this.token = token;
+    this.deviceId = getOrCreateDeviceId();
+    this.wireStaticControls();
+
+    const storedName = getScannerName();
+    if (storedName) {
+      this.scannerName = storedName;
+    } else {
+      await new Promise<void>((resolve) => {
+        this.nameJoinResolve = resolve;
+        this.openNameOverlay('', true);
+      });
+    }
+
+    await this.startSession();
+  }
+
+  private async startSession(): Promise<void> {
+    try {
+      const session = await this.joinWithRetry();
+      this.jobStatus = session.status;
+      ui.setBanner(session.jobName, session.status);
+    } catch {
+      ui.showFullScreenMessage(REJECTED_MESSAGE);
+      return;
+    }
+
+    this.queue = await getQueue();
+    this.syncLoop = new SyncLoop(this.token, this.deviceId, this.queue, {
+      onEventResult: (event, result) => this.onEventResult(event, result),
+      onPendingCountChange: (count) => {
+        this.pendingCount = count;
+        ui.setSyncIndicator(this.pendingCount, this.online);
+      },
+      onOnlineStateChange: (online) => {
+        this.online = online;
+        ui.setSyncIndicator(this.pendingCount, this.online);
+      },
+      onJobRejected: () => this.onJobRejected(),
+    });
+    this.poller = new StatePoller(this.token, this.deviceId, {
+      onState: (state) => this.onState(state),
+      onJobRejected: () => this.onJobRejected(),
+    });
+    this.syncLoop.start();
+    this.poller.start();
+    ui.focusScanInput();
+  }
+
+  private async joinWithRetry() {
+    let backoffMs = 1000;
+    for (;;) {
+      try {
+        return await postSession(this.token, this.deviceId, this.scannerName);
+      } catch (err) {
+        if (err instanceof ApiError && (err.status === 403 || err.status === 404)) throw err;
+        ui.showFeedback('queued', 'Connecting…', '', '');
+        await delay(backoffMs);
+        backoffMs = Math.min(backoffMs * 2, 30000);
+      }
+    }
+  }
+
+  private wireStaticControls(): void {
+    window.addEventListener('online', () => {
+      this.online = true;
+      ui.setSyncIndicator(this.pendingCount, this.online);
+    });
+    window.addEventListener('offline', () => {
+      this.online = false;
+      ui.setSyncIndicator(this.pendingCount, this.online);
+    });
+
+    this.scanInput.addEventListener('keydown', (e) => {
+      if (e.key !== 'Enter') return;
+      e.preventDefault();
+      const raw = this.scanInput.value;
+      this.scanInput.value = '';
+      const barcode = raw.trim();
+      if (!barcode) return;
+      this.submitScan(barcode);
+    });
+    this.scanInput.addEventListener('blur', () => {
+      if (this.overlayOpen || this.terminated) return;
+      setTimeout(() => {
+        if (!this.overlayOpen && !this.terminated) ui.focusScanInput();
+      }, 0);
+    });
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'visible' && !this.overlayOpen && !this.terminated) ui.focusScanInput();
+    });
+
+    this.qtyButton.addEventListener('click', () => {
+      if (this.terminated) return;
+      this.overlayOpen = true;
+      this.qtyInput.value = this.pendingQuantity !== null ? String(this.pendingQuantity) : '';
+      ui.showOverlay('qty-overlay');
+      this.qtyInput.focus();
+    });
+    this.qtyInput.addEventListener('input', () => {
+      this.qtyInput.value = this.qtyInput.value.replace(/[^0-9]/g, '').slice(0, 4);
+    });
+    this.qtyInput.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        this.confirmQty();
+      }
+    });
+    this.qtyConfirm.addEventListener('click', () => this.confirmQty());
+    this.qtyCancel.addEventListener('click', () => this.closeQtyOverlay());
+    this.qtyPendingCancel.addEventListener('click', () => {
+      this.pendingQuantity = null;
+      ui.setQtyPending(null);
+      ui.focusScanInput();
+    });
+
+    this.nameConfirm.addEventListener('click', () => this.confirmNameOverlay());
+    this.nameInput.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        this.confirmNameOverlay();
+      }
+    });
+
+    this.menuButton.addEventListener('click', () => {
+      if (this.terminated) return;
+      this.overlayOpen = true;
+      ui.showOverlay('menu-overlay');
+    });
+    this.menuClose.addEventListener('click', () => {
+      ui.hideOverlay('menu-overlay');
+      this.overlayOpen = false;
+      ui.focusScanInput();
+    });
+    this.menuChangeName.addEventListener('click', () => {
+      ui.hideOverlay('menu-overlay');
+      this.openNameOverlay(this.scannerName, false);
+    });
+
+    this.undoButton.addEventListener('click', () => this.onUndoClick());
+  }
+
+  private openNameOverlay(prefill: string, forJoin: boolean): void {
+    this.overlayOpen = true;
+    this.nameOverlayForJoin = forJoin;
+    this.nameInput.value = prefill;
+    ui.showOverlay('name-overlay');
+    this.nameInput.focus();
+  }
+
+  private confirmNameOverlay(): void {
+    const name = this.nameInput.value.trim();
+    if (name.length < 1 || name.length > 40) return;
+    setScannerName(name);
+    this.scannerName = name;
+    ui.hideOverlay('name-overlay');
+    this.overlayOpen = false;
+    if (this.nameOverlayForJoin && this.nameJoinResolve) {
+      const resolve = this.nameJoinResolve;
+      this.nameJoinResolve = null;
+      resolve();
+    } else {
+      ui.focusScanInput();
+    }
+  }
+
+  private confirmQty(): void {
+    const n = parseInt(this.qtyInput.value, 10);
+    if (Number.isFinite(n) && n >= 1 && n <= 9999) {
+      this.pendingQuantity = n;
+      ui.setQtyPending(n);
+    }
+    this.closeQtyOverlay();
+  }
+
+  private closeQtyOverlay(): void {
+    ui.hideOverlay('qty-overlay');
+    this.overlayOpen = false;
+    ui.focusScanInput();
+  }
+
+  private submitScan(barcode: string): void {
+    if (this.terminated || !this.queue || !this.syncLoop) return;
+    unlockAudio();
+
+    if (this.jobStatus === 'paused' || this.jobStatus === 'closed') {
+      ui.showFeedback('rejected', this.jobStatus === 'paused' ? 'Job is paused' : 'Job is closed', barcode, '');
+      playRejectedSound();
+      vibrateRejected();
+      ui.focusScanInput();
+      return;
+    }
+
+    const id = uuidV4();
+    const now = new Date().toISOString();
+    const quantity = this.pendingQuantity ?? 1;
+
+    this.recentMap.set(id, {
+      id,
+      kind: 'scan',
+      barcode,
+      quantity,
+      clientScannedAt: now,
+      status: 'queued',
+      resolution: null,
+      skuTotal: null,
+      voided: false,
+    });
+    this.trimRecentMap();
+    this.lastFeedbackEventId = id;
+    this.pendingQuantity = null;
+    ui.setQtyPending(null);
+    ui.showFeedback('queued', 'Queued', barcode, '');
+    this.renderRecent();
+    this.updateUndoButton();
+
+    const queued: QueuedEvent = { id, token: this.token, kind: 'scan', barcode, quantity, clientScannedAt: now, enqueuedAt: now };
+    void this.queue.enqueue(queued).then(() => this.syncLoop?.notifyNewItem());
+    ui.focusScanInput();
+  }
+
+  private onUndoClick(): void {
+    if (this.terminated) return;
+    if (!this.undoConfirming) {
+      if (!this.findLastUndoableScan()) return;
+      this.undoConfirming = true;
+      ui.setUndoButtonState(true, true);
+      this.undoConfirmTimer = setTimeout(() => {
+        this.undoConfirming = false;
+        ui.setUndoButtonState(false, !!this.findLastUndoableScan());
+      }, UNDO_CONFIRM_WINDOW_MS);
+      return;
+    }
+    if (this.undoConfirmTimer !== null) clearTimeout(this.undoConfirmTimer);
+    this.undoConfirming = false;
+    this.performUndo();
+  }
+
+  private findLastUndoableScan(): LocalRecentEntry | null {
+    let best: LocalRecentEntry | null = null;
+    for (const entry of this.recentMap.values()) {
+      if (entry.kind !== 'scan' || entry.voided) continue;
+      if (!best || entry.clientScannedAt > best.clientScannedAt) best = entry;
+    }
+    return best;
+  }
+
+  private performUndo(): void {
+    const target = this.findLastUndoableScan();
+    ui.setUndoButtonState(false, false);
+    if (!target || !this.queue || !this.syncLoop) return;
+    unlockAudio();
+    target.voided = true;
+
+    const id = uuidV4();
+    const now = new Date().toISOString();
+    this.recentMap.set(id, {
+      id,
+      kind: 'void',
+      barcode: target.barcode,
+      quantity: null,
+      clientScannedAt: now,
+      status: 'queued',
+      resolution: null,
+      skuTotal: null,
+      voided: false,
+    });
+    this.trimRecentMap();
+    this.renderRecent();
+
+    const queued: QueuedEvent = {
+      id,
+      token: this.token,
+      kind: 'void',
+      voidsEventId: target.id,
+      clientScannedAt: now,
+      enqueuedAt: now,
+    };
+    void this.queue.enqueue(queued).then(() => this.syncLoop?.notifyNewItem());
+    this.updateUndoButton();
+  }
+
+  private updateUndoButton(): void {
+    ui.setUndoButtonState(this.undoConfirming, !!this.findLastUndoableScan());
+  }
+
+  private onEventResult(event: QueuedEvent, result: EventResult): void {
+    const entry = this.recentMap.get(event.id);
+    if (entry) {
+      entry.status = result.result;
+      entry.resolution = result.resolution ?? null;
+      entry.skuTotal = result.skuTotal ?? null;
+    }
+    if (event.id === this.lastFeedbackEventId && entry) {
+      this.applyFeedback(entry);
+      this.lastFeedbackEventId = null;
+    }
+    this.renderRecent();
+    this.updateUndoButton();
+  }
+
+  private onState(state: StateResponse): void {
+    this.jobStatus = state.status;
+    ui.setBanner(state.jobName, state.status);
+
+    for (const e of state.recentEvents) {
+      this.recentMap.set(e.id, {
+        id: e.id,
+        kind: e.kind,
+        barcode: e.barcode,
+        quantity: e.quantity,
+        clientScannedAt: e.clientScannedAt,
+        status: 'inserted',
+        resolution: e.resolution,
+        skuTotal: e.skuTotal,
+        voided: e.voided,
+      });
+      if (e.id === this.lastFeedbackEventId) {
+        this.applyFeedback(this.recentMap.get(e.id)!);
+        this.lastFeedbackEventId = null;
+      }
+    }
+    this.trimRecentMap();
+    this.renderRecent();
+    this.updateUndoButton();
+  }
+
+  private onJobRejected(): void {
+    this.terminated = true;
+    ui.hideOverlay('qty-overlay');
+    ui.hideOverlay('name-overlay');
+    ui.hideOverlay('menu-overlay');
+    ui.showFullScreenMessage(REJECTED_MESSAGE);
+  }
+
+  private applyFeedback(entry: LocalRecentEntry): void {
+    if (entry.kind === 'void') return;
+    if (entry.status === 'rejected') {
+      ui.showFeedback('rejected', 'Rejected', entry.barcode ?? '', '');
+      playRejectedSound();
+      vibrateRejected();
+      return;
+    }
+    const r = entry.resolution;
+    if (!r || !r.sku) {
+      ui.showFeedback(
+        'unknown',
+        'Unknown barcode',
+        entry.barcode ?? '',
+        entry.skuTotal != null ? `Total ${entry.skuTotal}` : '',
+      );
+      playUnknownSound();
+      vibrateUnknown();
+      return;
+    }
+    ui.showFeedback('known', r.name || r.sku, r.sku, `Qty +${entry.quantity ?? 1} · Total ${entry.skuTotal ?? 0}`);
+    playKnownSound();
+    vibrateKnown();
+  }
+
+  private trimRecentMap(): void {
+    if (this.recentMap.size <= RECENT_MAP_LIMIT) return;
+    const sorted = [...this.recentMap.values()].sort((a, b) => a.clientScannedAt.localeCompare(b.clientScannedAt));
+    for (const entry of sorted.slice(0, this.recentMap.size - RECENT_MAP_LIMIT)) {
+      this.recentMap.delete(entry.id);
+    }
+  }
+
+  private renderRecent(): void {
+    const items: RecentDisplayItem[] = [...this.recentMap.values()]
+      .sort((a, b) => b.clientScannedAt.localeCompare(a.clientScannedAt))
+      .slice(0, 10)
+      .map((e) => this.formatDisplayItem(e));
+    ui.renderRecentList(items);
+  }
+
+  private formatDisplayItem(e: LocalRecentEntry): RecentDisplayItem {
+    let label: string;
+    if (e.kind === 'void') {
+      label = `Void — ${e.barcode ?? ''}`;
+    } else if (e.status === 'queued') {
+      label = `${e.barcode ?? ''} (queued)`;
+    } else if (e.status === 'rejected') {
+      label = `${e.barcode ?? ''} (rejected)`;
+    } else if (e.resolution && e.resolution.sku) {
+      label = e.resolution.name ? `${e.resolution.sku} ${e.resolution.name}` : e.resolution.sku;
+    } else {
+      label = `${e.barcode ?? ''} (unknown)`;
+    }
+    const qtyLabel = e.kind === 'scan' && e.quantity ? `×${e.quantity}` : '';
+    return { id: e.id, label, qtyLabel, voided: e.voided };
+  }
+}
+
+export function startScannerApp(): void {
+  const app = new ScannerApp();
+  void app.init();
+}

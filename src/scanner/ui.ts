@@ -1,0 +1,103 @@
+import type { FeedbackKind, JobStatus } from './types';
+
+function el<T extends HTMLElement = HTMLElement>(id: string): T {
+  const found = document.getElementById(id);
+  if (!found) throw new Error(`Missing element #${id}`);
+  return found as T;
+}
+
+export interface RecentDisplayItem {
+  id: string;
+  label: string;
+  qtyLabel: string;
+  voided: boolean;
+}
+
+const banner = () => el('banner');
+const jobNameEl = () => el('job-name');
+const jobStatusEl = () => el('job-status');
+const syncTextEl = () => el('sync-text');
+const offlineBadgeEl = () => el('offline-badge');
+const feedbackPanelEl = () => el('feedback-panel');
+const feedbackLabelEl = () => el('feedback-label');
+const feedbackSkuEl = () => el('feedback-sku');
+const feedbackDetailEl = () => el('feedback-detail');
+const qtyPendingEl = () => el('qty-pending');
+const qtyPendingValueEl = () => el('qty-pending-value');
+const recentListEl = () => el<HTMLOListElement>('recent-list');
+const undoButtonEl = () => el<HTMLButtonElement>('undo-button');
+const scanInputEl = () => el<HTMLInputElement>('scan-input');
+const fullscreenMessageEl = () => el('fullscreen-message');
+const fullscreenMessageTextEl = () => el('fullscreen-message-text');
+
+export function setBanner(jobName: string, status: JobStatus): void {
+  jobNameEl().textContent = jobName;
+  jobStatusEl().textContent = status;
+  const b = banner();
+  b.classList.remove('status-open', 'status-paused', 'status-closed');
+  b.classList.add(`status-${status}`);
+}
+
+export function setSyncIndicator(pendingCount: number, online: boolean): void {
+  syncTextEl().textContent = pendingCount > 0 ? `${pendingCount} pending` : 'All synced';
+  offlineBadgeEl().classList.toggle('hidden', online);
+}
+
+const FEEDBACK_CLASSES = ['neutral', 'known', 'unknown', 'rejected'];
+
+export function showFeedback(kind: FeedbackKind, label: string, sku: string, detail: string): void {
+  const panel = feedbackPanelEl();
+  panel.classList.remove(...FEEDBACK_CLASSES);
+  panel.classList.add(kind === 'queued' ? 'neutral' : kind);
+  feedbackLabelEl().textContent = label;
+  feedbackSkuEl().textContent = sku;
+  feedbackDetailEl().textContent = detail;
+}
+
+export function setQtyPending(value: number | null): void {
+  qtyPendingEl().classList.toggle('hidden', value === null);
+  qtyPendingValueEl().textContent = value === null ? '' : String(value);
+}
+
+export function renderRecentList(items: RecentDisplayItem[]): void {
+  const list = recentListEl();
+  list.textContent = '';
+  for (const item of items) {
+    const li = document.createElement('li');
+    li.className = item.voided ? 'voided' : '';
+    const label = document.createElement('span');
+    label.className = 'recent-item-barcode';
+    label.textContent = item.label;
+    const qty = document.createElement('span');
+    qty.className = 'recent-item-qty';
+    qty.textContent = item.qtyLabel;
+    li.append(label, qty);
+    list.append(li);
+  }
+}
+
+export function setUndoButtonState(confirming: boolean, enabled: boolean): void {
+  const btn = undoButtonEl();
+  btn.disabled = !enabled;
+  btn.classList.toggle('confirming', confirming);
+  btn.textContent = confirming ? 'Tap to confirm' : 'Undo last';
+}
+
+export function focusScanInput(): void {
+  const input = scanInputEl();
+  input.value = '';
+  input.focus();
+}
+
+export function showOverlay(id: string): void {
+  el(id).classList.remove('hidden');
+}
+
+export function hideOverlay(id: string): void {
+  el(id).classList.add('hidden');
+}
+
+export function showFullScreenMessage(text: string): void {
+  fullscreenMessageTextEl().textContent = text;
+  fullscreenMessageEl().classList.remove('hidden');
+}

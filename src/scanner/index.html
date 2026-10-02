@@ -1,0 +1,108 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no" />
+    <title>ScanTally</title>
+    <link rel="stylesheet" href="/assets/scanner/styles.css" />
+  </head>
+  <body>
+    <div id="app" class="app">
+      <header class="banner" id="banner">
+        <div class="banner-job-name" id="job-name">ScanTally</div>
+        <div class="banner-status" id="job-status"></div>
+      </header>
+
+      <div class="sync-bar" id="sync-bar">
+        <span id="sync-text">All synced</span>
+        <span id="offline-badge" class="offline-badge hidden">Offline</span>
+      </div>
+
+      <main class="feedback-panel neutral" id="feedback-panel">
+        <div class="feedback-label" id="feedback-label">Scan a barcode to begin</div>
+        <div class="feedback-sku" id="feedback-sku"></div>
+        <div class="feedback-detail" id="feedback-detail"></div>
+      </main>
+
+      <div class="qty-pending hidden" id="qty-pending">
+        Qty <span id="qty-pending-value"></span> for next scan
+        <button type="button" id="qty-pending-cancel" class="link-button">cancel</button>
+      </div>
+
+      <section class="recent" aria-label="Recent scans">
+        <ol id="recent-list" class="recent-list"></ol>
+      </section>
+
+      <footer class="toolbar">
+        <button type="button" id="qty-button" class="toolbar-button">Qty</button>
+        <button type="button" id="undo-button" class="toolbar-button">Undo last</button>
+        <button type="button" id="menu-button" class="toolbar-button toolbar-button-icon">&#8942;</button>
+      </footer>
+
+      <!-- Always-focused scan input; inputmode="none" keeps the soft keyboard from opening. -->
+      <input
+        id="scan-input"
+        class="scan-input"
+        type="text"
+        inputmode="none"
+        autocomplete="off"
+        autocapitalize="off"
+        autocorrect="off"
+        spellcheck="false"
+        aria-label="Barcode input"
+      />
+    </div>
+
+    <div id="qty-overlay" class="overlay hidden">
+      <div class="overlay-card">
+        <div class="overlay-title">Quantity for next scan</div>
+        <input
+          id="qty-input"
+          class="qty-display"
+          type="text"
+          inputmode="numeric"
+          pattern="[0-9]*"
+          autocomplete="off"
+          maxlength="4"
+        />
+        <div class="overlay-actions">
+          <button type="button" id="qty-cancel" class="overlay-button">Cancel</button>
+          <button type="button" id="qty-confirm" class="overlay-button overlay-button-primary">Set</button>
+        </div>
+      </div>
+    </div>
+
+    <div id="name-overlay" class="overlay hidden">
+      <div class="overlay-card">
+        <div class="overlay-title">Scanner name</div>
+        <input
+          id="name-input"
+          class="name-input"
+          type="text"
+          maxlength="40"
+          autocomplete="off"
+          placeholder="e.g. Alice"
+        />
+        <div class="overlay-actions">
+          <button type="button" id="name-confirm" class="overlay-button overlay-button-primary">Continue</button>
+        </div>
+      </div>
+    </div>
+
+    <div id="menu-overlay" class="overlay hidden">
+      <div class="overlay-card">
+        <div class="overlay-title">Menu</div>
+        <button type="button" id="menu-change-name" class="overlay-button overlay-button-block">Change scanner name</button>
+        <div class="overlay-actions">
+          <button type="button" id="menu-close" class="overlay-button">Close</button>
+        </div>
+      </div>
+    </div>
+
+    <div id="fullscreen-message" class="fullscreen-message hidden">
+      <div class="fullscreen-message-text" id="fullscreen-message-text"></div>
+    </div>
+
+    <script src="/assets/scanner/app.js" defer></script>
+  </body>
+</html>

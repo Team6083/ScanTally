@@ -1,0 +1,115 @@
+import type { QueuedEvent } from '../types';
+
+export interface Queue {
+  enqueue(item: QueuedEvent): Promise<void>;
+  listPending(token: string): Promise<QueuedEvent[]>;
+  remove(ids: string[]): Promise<void>;
+  countPending(token: string): Promise<number>;
+}
+
+const DB_NAME = 'scantally';
+const STORE_NAME = 'queue';
+const DB_VERSION = 1;
+const LOCAL_STORAGE_KEY = 'st_queue';
+
+function sortByEnqueuedAt(items: QueuedEvent[]): QueuedEvent[] {
+  return items.slice().sort((a, b) => a.enqueuedAt.localeCompare(b.enqueuedAt));
+}
+
+class IndexedDbQueue implements Queue {
+  constructor(private readonly db: IDBDatabase) {}
+
+  private store(mode: IDBTransactionMode): IDBObjectStore {
+    return this.db.transaction(STORE_NAME, mode).objectStore(STORE_NAME);
+  }
+
+  private requestToPromise<T>(request: IDBRequest<T>): Promise<T> {
+    return new Promise((resolve, reject) => {
+      request.onsuccess = () => resolve(request.result);
+      request.onerror = () => reject(request.error);
+    });
+  }
+
+  async enqueue(item: QueuedEvent): Promise<void> {
+    await this.requestToPromise(this.store('readwrite').put(item));
+  }
+
+  async listPending(token: string): Promise<QueuedEvent[]> {
+    const all = await this.requestToPromise(this.store('readonly').getAll());
+    return sortByEnqueuedAt((all as QueuedEvent[]).filter((e) => e.token === token));
+  }
+
+  async remove(ids: string[]): Promise<void> {
+    const store = this.store('readwrite');
+    await Promise.all(ids.map((id) => this.requestToPromise(store.delete(id))));
+  }
+
+  async countPending(token: string): Promise<number> {
+    return (await this.listPending(token)).length;
+  }
+}
+
+class LocalStorageQueue implements Queue {
+  private read(): QueuedEvent[] {
+    try {
+      const raw = localStorage.getItem(LOCAL_STORAGE_KEY);
+      return raw ? (JSON.parse(raw) as QueuedEvent[]) : [];
+    } catch {
+      return [];
+    }
+  }
+
+  private write(items: QueuedEvent[]): void {
+    localStorage.setItem(LOCAL_STORAGE_KEY, JSON.stringify(items));
+  }
+
+  async enqueue(item: QueuedEvent): Promise<void> {
+    const items = this.read().filter((e) => e.id !== item.id);
+    items.push(item);
+    this.write(items);
+  }
+
+  async listPending(token: string): Promise<QueuedEvent[]> {
+    return sortByEnqueuedAt(this.read().filter((e) => e.token === token));
+  }
+
+  async remove(ids: string[]): Promise<void> {
+    const idSet = new Set(ids);
+    this.write(this.read().filter((e) => !idSet.has(e.id)));
+  }
+
+  async countPending(token: string): Promise<number> {
+    return (await this.listPending(token)).length;
+  }
+}
+
+function openIndexedDb(): Promise<IDBDatabase> {
+  return new Promise((resolve, reject) => {
+    if (typeof indexedDB === 'undefined') {
+      reject(new Error('indexedDB unavailable'));
+      return;
+    }
+    const request = indexedDB.open(DB_NAME, DB_VERSION);
+    request.onupgradeneeded = () => {
+      const db = request.result;
+      if (!db.objectStoreNames.contains(STORE_NAME)) {
+        db.createObjectStore(STORE_NAME, { keyPath: 'id' });
+      }
+    };
+    request.onsuccess = () => resolve(request.result);
+    request.onerror = () => reject(request.error ?? new Error('indexedDB open failed'));
+    request.onblocked = () => reject(new Error('indexedDB open blocked'));
+  });
+}
+
+let queuePromise: Promise<Queue> | null = null;
+
+/** Picks IndexedDB when available, falling back to localStorage (spec: "Offline queue"). */
+export function getQueue(): Promise<Queue> {
+  if (!queuePromise) {
+    queuePromise = openIndexedDb()
+      .then((db): Queue => new IndexedDbQueue(db))
+      .catch((): Queue => new LocalStorageQueue());
+  }
+  return queuePromise;
+}

@@ -29,6 +29,11 @@ app.route('/api/scan', scannerRoutes);
 app.route('/api/console', consoleRoutes);
 app.route('/api/v1', externalRoutes);
 
+// The scanner page itself: same HTML for any token (the token is only validated client-side via
+// /api/scan/session). run_worker_first in wrangler.toml routes /s/* here so these headers apply;
+// the bundled JS/CSS under /assets/scanner/* bypass the Worker and are served directly from edge.
+app.get('/s/:token', scannerRouteHeaders, (c) => c.env.ASSETS.fetch(new URL('/s/index.html', c.req.url)));
+
 app.onError((err, c) => handleError(err, c));
 
 export default app;

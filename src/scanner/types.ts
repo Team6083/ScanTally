@@ -1,0 +1,70 @@
+/** Shapes returned by src/worker/routes/scanner.ts. Kept separate from shared/schemas since those are input schemas. */
+
+export type JobStatus = 'open' | 'paused' | 'closed';
+
+export interface SessionResponse {
+  jobId: string;
+  jobName: string;
+  status: JobStatus;
+  normalizeUpcEan: boolean;
+  serverTime: string;
+}
+
+export interface Resolution {
+  sku: string | null;
+  name: string | null;
+  unknownReason: 'unmapped' | 'ambiguous' | null;
+}
+
+export interface EventResult {
+  id: string;
+  result: 'inserted' | 'duplicate' | 'rejected';
+  reason?: string;
+  late?: boolean;
+  resolution?: Resolution | null;
+  skuTotal?: number | null;
+}
+
+export interface EventsResponse {
+  results: EventResult[];
+}
+
+export interface RecentEvent {
+  id: string;
+  kind: 'scan' | 'void';
+  barcode: string | null;
+  quantity: number | null;
+  voided: boolean;
+  late: boolean;
+  lateDecision: 'accepted' | 'rejected' | null;
+  clientScannedAt: string;
+  resolution: Resolution | null;
+  skuTotal: number | null;
+}
+
+export interface StateResponse {
+  jobId: string;
+  jobName: string;
+  status: JobStatus;
+  normalizeUpcEan: boolean;
+  serverTime: string;
+  recentEvents: RecentEvent[];
+}
+
+export interface ApiErrorBody {
+  error: { code: string; message: string };
+}
+
+/** A scan/void event as kept in the local offline queue, before the server has acknowledged it. */
+export interface QueuedEvent {
+  id: string;
+  token: string;
+  kind: 'scan' | 'void';
+  barcode?: string;
+  quantity?: number;
+  voidsEventId?: string;
+  clientScannedAt: string;
+  enqueuedAt: string;
+}
+
+export type FeedbackKind = 'known' | 'unknown' | 'rejected' | 'queued';
