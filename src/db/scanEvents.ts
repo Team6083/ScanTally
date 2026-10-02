@@ -85,6 +85,18 @@ export async function listAllEvents(db: Db, jobId: string): Promise<ScanEventsTa
   return db.selectFrom('scan_events').selectAll().where('job_id', '=', jobId).execute();
 }
 
+/** Per-device event counts for the console's Devices screen. */
+export async function countEventsByDevice(db: Db, jobId: string): Promise<Map<string, number>> {
+  const rows = await db
+    .selectFrom('scan_events')
+    .select(({ fn }) => ['device_id', fn.countAll().as('count')])
+    .where('job_id', '=', jobId)
+    .where('device_id', 'is not', null)
+    .groupBy('device_id')
+    .execute();
+  return new Map(rows.filter((r): r is typeof r & { device_id: string } => r.device_id !== null).map((r) => [r.device_id, Number(r.count)]));
+}
+
 export async function lastEventsForDevice(db: Db, jobId: string, deviceId: string, limit: number): Promise<ScanEventsTable[]> {
   return db
     .selectFrom('scan_events')

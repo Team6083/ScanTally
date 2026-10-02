@@ -15,6 +15,7 @@ import {
 import { listDevices, revokeDevice } from '../../../db/jobDevices';
 import {
   applyLateDecisions,
+  countEventsByDevice,
   insertScanEvents,
   listAllEvents,
   listEventsPaged,
@@ -191,9 +192,12 @@ export const jobsRoutes = new Hono<AppBindings>()
     return c.json({ events, nextCursor });
   })
   .get('/:id/devices', requireRole('member'), async (c) => {
-    const job = await requireJob(c.get('db'), c.req.param('id'));
-    const devices = await listDevices(c.get('db'), job.id);
-    return c.json({ devices });
+    const db = c.get('db');
+    const job = await requireJob(db, c.req.param('id'));
+    const [devices, eventCounts] = await Promise.all([listDevices(db, job.id), countEventsByDevice(db, job.id)]);
+    return c.json({
+      devices: devices.map((d) => ({ ...d, event_count: eventCounts.get(d.device_id) ?? 0 })),
+    });
   })
   .post('/:id/devices/:deviceId/revoke', requireRole('member'), async (c) => {
     const job = await requireJob(c.get('db'), c.req.param('id'));

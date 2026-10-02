@@ -20,5 +20,5 @@
     }
   },
   "include": ["src", "test", "scripts", "vitest.config.ts", "worker-configuration.d.ts"],
-  "exclude": ["src/scanner"]
+  "exclude": ["src/scanner", "src/console"]
 }

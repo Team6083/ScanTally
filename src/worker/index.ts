@@ -1,10 +1,10 @@
-import { Hono } from 'hono';
+import { Hono, type Context } from 'hono';
 import type { AppBindings } from './app-context';
 import { createDb } from '../db/client';
 import { assertEnv } from '../shared/env';
 import { handleError } from './errors';
 import { requestLogging } from './logging';
-import { securityHeaders, scannerRouteHeaders } from './security-headers';
+import { securityHeaders, scannerRouteHeaders, consoleRouteHeaders } from './security-headers';
 import { scanRateLimit } from './rate-limit';
 import { authRoutes } from './routes/auth';
 import { scannerRoutes } from './routes/scanner';
@@ -33,6 +33,16 @@ app.route('/api/v1', externalRoutes);
 // /api/scan/session). run_worker_first in wrangler.toml routes /s/* here so these headers apply;
 // the bundled JS/CSS under /assets/scanner/* bypass the Worker and are served directly from edge.
 app.get('/s/:token', scannerRouteHeaders, (c) => c.env.ASSETS.fetch(new URL('/s/index.html', c.req.url)));
+
+// Admin console SPA: real built files (JS/CSS) under /app/assets/* are served as-is; any other
+// /app or /app/* path (client-side routes like /app/jobs/123) falls back to the SPA shell.
+const serveConsoleShell = async (c: Context<AppBindings>) => {
+  const assetResponse = await c.env.ASSETS.fetch(c.req.raw);
+  if (assetResponse.status !== 404) return assetResponse;
+  return c.env.ASSETS.fetch(new URL('/app/index.html', c.req.url));
+};
+app.get('/app', consoleRouteHeaders, serveConsoleShell);
+app.get('/app/*', consoleRouteHeaders, serveConsoleShell);
 
 app.onError((err, c) => handleError(err, c));
 
