@@ -58,13 +58,13 @@ npx wrangler deploy
 
 ### Automatic deployment
 
-`.github/workflows/deploy.yml` deploys on every push to `main` (and on manual dispatch): it builds both UIs, applies D1 migrations, then runs `wrangler deploy`. Because `wrangler.toml` is not committed, the workflow writes it from a secret. In the repo's Settings → Secrets, add:
+`.github/workflows/deploy.yml` deploys on every push to `main` (and on manual dispatch): it builds both UIs, applies D1 migrations, then runs `wrangler deploy`. Because `wrangler.toml` is not committed, the workflow writes it from an environment variable (it holds no secrets). In the `cf-production` environment (Settings → Environments), add:
 
-| Secret | Value |
-| --- | --- |
-| `CLOUDFLARE_API_TOKEN` | API token with "Edit Cloudflare Workers" plus D1 Edit permissions |
-| `CLOUDFLARE_ACCOUNT_ID` | Your Cloudflare account ID |
-| `WRANGLER_TOML` | The full contents of your filled-in `wrangler.toml` |
+| Name | Type | Value |
+| --- | --- | --- |
+| `CLOUDFLARE_API_TOKEN` | Secret | API token with "Edit Cloudflare Workers" plus D1 Edit permissions |
+| `CLOUDFLARE_ACCOUNT_ID` | Secret | Your Cloudflare account ID |
+| `WRANGLER_TOML` | Variable | The full contents of your filled-in `wrangler.toml` |
 
 The runtime secrets (`OIDC_CLIENT_SECRET`, `SESSION_SECRET`, `TOKEN_ENC_KEY`) are set once with `wrangler secret put` and persist on the Worker, so CI doesn't need them. The job uses a `cf-production` environment, so you can require reviewer approval for each deploy. Since migrations run before the new code goes live, keep them backward compatible with the previous Worker version.
 
