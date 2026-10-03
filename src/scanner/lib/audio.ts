@@ -20,19 +20,25 @@ export function unlockAudio(): void {
   ctx = new Ctor();
 }
 
-function tone(freq: number, startOffsetMs: number, durationMs: number): void {
+function tone(freq: number, startOffsetMs: number, durationMs: number, volume: number = 0.9): void {
   if (!ctx) return;
   const osc = ctx.createOscillator();
   const gain = ctx.createGain();
+
   osc.frequency.value = freq;
-  osc.type = 'sine';
+  osc.type = 'triangle';
+
   const start = ctx.currentTime + startOffsetMs / 1000;
   const duration = durationMs / 1000;
-  gain.gain.setValueAtTime(0, start);
-  gain.gain.linearRampToValueAtTime(0.4, start + 0.01);
-  gain.gain.linearRampToValueAtTime(0, start + duration);
+
+  gain.gain.setValueAtTime(0.0001, start);
+
+  gain.gain.linearRampToValueAtTime(volume, start + 0.01);
+  gain.gain.linearRampToValueAtTime(0.0001, start + duration);
+
   osc.connect(gain);
   gain.connect(ctx.destination);
+
   osc.start(start);
   osc.stop(start + duration + 0.02);
 }
