@@ -78,13 +78,15 @@ export default function AppShell() {
                   <Portal>
                     <Menu.Positioner>
                       <Menu.Content>
-                        <Menu.ItemGroupLabel>{session.name}</Menu.ItemGroupLabel>
-                        <Menu.Item value="signout" onClick={() => void logout()}>
-                          <Icon>
-                            <LuLogOut />
-                          </Icon>
-                          Sign out
-                        </Menu.Item>
+                        <Menu.ItemGroup>
+                          <Menu.ItemGroupLabel>{session.name}</Menu.ItemGroupLabel>
+                          <Menu.Item value="signout" onClick={() => void logout()}>
+                            <Icon>
+                              <LuLogOut />
+                            </Icon>
+                            Sign out
+                          </Menu.Item>
+                        </Menu.ItemGroup>
                       </Menu.Content>
                     </Menu.Positioner>
                   </Portal>
