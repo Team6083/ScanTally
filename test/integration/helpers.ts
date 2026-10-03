@@ -1,7 +1,9 @@
 import { env } from 'cloudflare:test';
 import { createDb } from '../../src/db/client';
 import { createJob } from '../../src/db/jobs';
-import { encryptJwe } from '../../src/auth/sessionJwe';
+import { insertSession } from '../../src/db/sessions';
+import { encryptToken } from '../../src/auth/scannerToken';
+import { createSessionCookie } from '../../src/auth/sessionCookie';
 
 export function testDb() {
   return createDb(env.DB);
@@ -24,11 +26,59 @@ export async function seedJob(overrides: Partial<{ name: string; normalizeUpcEan
 export interface TestSession {
   cookieHeader: string;
   csrfToken: string;
+  sessionId: string;
+  /** Key of this session's state in the mock IdP (see global-setup.ts). */
+  idpKey: string;
 }
 
-/** Builds a valid console session directly (bypassing the OIDC redirect dance) for route tests. */
-export async function sessionFor(sub: string, name: string, roles: string[]): Promise<TestSession> {
+interface IdpControl {
+  mode?: 'ok' | 'revoked' | 'down';
+  roles?: string[];
+  delayMs?: number;
+}
+
+/** Steers how the mock IdP answers this session's refresh requests. */
+export async function controlIdp(session: TestSession, control: IdpControl): Promise<void> {
+  await fetch(`${env.OIDC_ISSUER}/__control`, {
+    method: 'POST',
+    body: JSON.stringify({ key: session.idpKey, ...control }),
+  });
+}
+
+/** How many refresh calls the mock IdP has received for this session. */
+export async function idpRefreshCalls(session: TestSession): Promise<number> {
+  const res = await fetch(`${env.OIDC_ISSUER}/__stats?key=${session.idpKey}`);
+  return (await res.json<{ calls: number }>()).calls;
+}
+
+/**
+ * Creates a server-side console session directly (bypassing the OIDC redirect dance). By default
+ * the access token is valid for an hour, so requests never reach the IdP; pass accessExpiresInMs
+ * (negative for already expired) to exercise the refresh path against the mock IdP.
+ */
+export async function sessionFor(
+  sub: string,
+  name: string,
+  roles: string[],
+  options: { accessExpiresInMs?: number } = {},
+): Promise<TestSession> {
   const csrfToken = crypto.randomUUID();
-  const jwe = await encryptJwe({ sub, name, roles, csrf: csrfToken }, env.SESSION_SECRET, '8h');
-  return { cookieHeader: `st_session=${jwe}`, csrfToken };
+  const idpKey = crypto.randomUUID();
+  const { cookieValue, sessionId } = await createSessionCookie(env.SESSION_SECRET);
+  const now = new Date();
+  await insertSession(testDb(), {
+    id: sessionId,
+    sub,
+    name,
+    roles: JSON.stringify(roles),
+    refresh_token_enc: await encryptToken(`rt|${sub}|${roles.join(',')}|0|${idpKey}`, env.TOKEN_ENC_KEY),
+    access_token_enc: await encryptToken('test-access-token', env.TOKEN_ENC_KEY),
+    access_expires_at: new Date(now.getTime() + (options.accessExpiresInMs ?? 60 * 60 * 1000)).toISOString(),
+    csrf_token: csrfToken,
+    created_at: now.toISOString(),
+    last_seen_at: now.toISOString(),
+    refresh_expires_at: null,
+    refresh_lock_until: null,
+  });
+  return { cookieHeader: `st_session=${cookieValue}`, csrfToken, sessionId, idpKey };
 }

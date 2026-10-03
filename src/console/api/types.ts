@@ -57,6 +57,50 @@ export interface MappingDto {
   createdAt: string;
   updatedAt: string;
   conflict: boolean;
+  /** Unfinished jobs that carry their own mapping for this barcode. */
+  overriddenByJobs: number;
+}
+
+export type ResolutionSource = 'job_mapping' | 'global_mapping' | 'sku_ref';
+
+export interface JobMappingDto {
+  id: string;
+  jobId: string;
+  barcodeNorm: string;
+  barcodeEan: string;
+  sku: string;
+  note: string | null;
+  createdBySub: string;
+  createdAt: string;
+  updatedAt: string;
+  promotedAt: string | null;
+  overridesGlobal: { id: string; sku: string }[];
+}
+
+export interface JobMappingCreateBody {
+  barcode: string;
+  sku: string;
+  note?: string;
+  alsoGlobal?: boolean;
+  reason?: string;
+}
+
+export interface PromoteConflict {
+  mappingId: string;
+  barcodeNorm: string;
+  jobSku: string;
+  globalSku: string;
+  globalMappingId: string;
+}
+
+export type ConflictResolution = 'keep_global' | 'replace_global';
+
+export interface PromoteResponse {
+  results: {
+    mappingId: string;
+    barcodeNorm: string;
+    outcome: 'added' | 'replaced' | 'already_global' | 'kept_global';
+  }[];
 }
 
 export type ScanEventRow = ScanEventsTable;

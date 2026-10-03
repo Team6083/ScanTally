@@ -19,20 +19,44 @@ describe('resolutionMode / resolutionKey', () => {
 });
 
 describe('resolveBarcode', () => {
-  it('resolves to the single distinct mapped sku', () => {
+  const none = { jobMappingMatches: [], globalMappingMatches: [] };
+
+  it('resolves to the single distinct global sku', () => {
+    const result = resolveBarcode({
+      ...none,
+      skuRefExists: false,
+      key: '012345678905',
+      globalMappingMatches: [{ sku: 'SKU-1', note: 'Blue pen' }],
+    });
+    expect(result).toEqual({ kind: 'resolved', sku: 'SKU-1', mappingNote: 'Blue pen', source: 'global_mapping' });
+  });
+
+  it('resolves a job mapping with the job_mapping source', () => {
+    const result = resolveBarcode({
+      ...none,
+      skuRefExists: false,
+      key: '012345678905',
+      jobMappingMatches: [{ sku: 'SKU-J', note: null }],
+    });
+    expect(result).toEqual({ kind: 'resolved', sku: 'SKU-J', mappingNote: null, source: 'job_mapping' });
+  });
+
+  it('lets a job mapping override a global mapping to a different sku', () => {
     const result = resolveBarcode({
       skuRefExists: false,
       key: '012345678905',
-      mappingMatches: [{ sku: 'SKU-1', note: 'Blue pen' }],
+      jobMappingMatches: [{ sku: 'SKU-J', note: null }],
+      globalMappingMatches: [{ sku: 'SKU-G', note: null }],
     });
-    expect(result).toEqual({ kind: 'resolved', sku: 'SKU-1', mappingNote: 'Blue pen' });
+    expect(result).toMatchObject({ kind: 'resolved', sku: 'SKU-J', source: 'job_mapping' });
   });
 
-  it('is ambiguous when more than one distinct sku maps to the key', () => {
+  it('is ambiguous when more than one distinct sku maps within the global layer', () => {
     const result = resolveBarcode({
+      ...none,
       skuRefExists: false,
       key: '0012345678905',
-      mappingMatches: [
+      globalMappingMatches: [
         { sku: 'SKU-1', note: null },
         { sku: 'SKU-2', note: null },
       ],
@@ -40,11 +64,38 @@ describe('resolveBarcode', () => {
     expect(result).toEqual({ kind: 'unknown', reason: 'ambiguous' });
   });
 
-  it('is not ambiguous when multiple mapping rows agree on the same sku', () => {
+  it('an ambiguous job layer stops resolution and never falls through to global', () => {
     const result = resolveBarcode({
+      skuRefExists: true,
+      key: '0012345678905',
+      jobMappingMatches: [
+        { sku: 'SKU-1', note: null },
+        { sku: 'SKU-2', note: null },
+      ],
+      globalMappingMatches: [{ sku: 'SKU-G', note: null }],
+    });
+    expect(result).toEqual({ kind: 'unknown', reason: 'ambiguous' });
+  });
+
+  it('an ambiguous global layer does not fall through to the sku list', () => {
+    const result = resolveBarcode({
+      ...none,
+      skuRefExists: true,
+      key: 'SKU-00123',
+      globalMappingMatches: [
+        { sku: 'SKU-1', note: null },
+        { sku: 'SKU-2', note: null },
+      ],
+    });
+    expect(result).toEqual({ kind: 'unknown', reason: 'ambiguous' });
+  });
+
+  it('is not ambiguous when multiple rows in a layer agree on the same sku', () => {
+    const result = resolveBarcode({
+      ...none,
       skuRefExists: false,
       key: '0012345678905',
-      mappingMatches: [
+      globalMappingMatches: [
         { sku: 'SKU-1', note: 'a' },
         { sku: 'SKU-1', note: 'b' },
       ],
@@ -52,23 +103,24 @@ describe('resolveBarcode', () => {
     expect(result.kind).toBe('resolved');
   });
 
-  it('falls back to an exact sku_refs match when there is no mapping', () => {
-    const result = resolveBarcode({ skuRefExists: true, key: 'SKU-00123', mappingMatches: [] });
-    expect(result).toEqual({ kind: 'resolved', sku: 'SKU-00123', mappingNote: null });
+  it('falls back to an exact sku_refs match when no mapping layer matches', () => {
+    const result = resolveBarcode({ ...none, skuRefExists: true, key: 'SKU-00123' });
+    expect(result).toEqual({ kind: 'resolved', sku: 'SKU-00123', mappingNote: null, source: 'sku_ref' });
   });
 
-  it('is unmapped when neither a mapping nor a sku_refs match exists', () => {
-    const result = resolveBarcode({ skuRefExists: false, key: 'nope', mappingMatches: [] });
+  it('is unmapped when no layer matches', () => {
+    const result = resolveBarcode({ ...none, skuRefExists: false, key: 'nope' });
     expect(result).toEqual({ kind: 'unknown', reason: 'unmapped' });
   });
 
-  it('prefers the mapping match over a coincidental sku_refs match', () => {
+  it('prefers a mapping over a coincidental sku_refs match', () => {
     const result = resolveBarcode({
+      ...none,
       skuRefExists: true,
       key: 'SKU-00123',
-      mappingMatches: [{ sku: 'SKU-OTHER', note: null }],
+      globalMappingMatches: [{ sku: 'SKU-OTHER', note: null }],
     });
-    expect(result).toEqual({ kind: 'resolved', sku: 'SKU-OTHER', mappingNote: null });
+    expect(result).toEqual({ kind: 'resolved', sku: 'SKU-OTHER', mappingNote: null, source: 'global_mapping' });
   });
 });
 

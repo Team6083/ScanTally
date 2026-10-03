@@ -1,10 +1,11 @@
-import { Hono } from 'hono';
+import { Hono, type Context } from 'hono';
 import type { AppBindings } from '../../app-context';
 import { badRequest, forbidden, notFound } from '../../errors';
-import { requireRole } from '../../roleGuard';
+import { requireRole, requireRoleFresh } from '../../roleGuard';
 import {
   applyMappingCsvImport,
   conflictingMappings,
+  countOverridingJobs,
   createMapping,
   deleteMapping,
   getMappingById,
@@ -17,11 +18,15 @@ import { diffMappingCsv, parseMappingCsv, toCsv, withBom } from '../../../domain
 import { normalizeBarcode } from '../../../domain/normalization';
 import { mappingCreateBody, mappingUpdateBody } from '../../../shared/schemas/console';
 
+/** A CSV preview writes nothing, so it does not need the IdP round trip that the commit does. */
+const isDryRun = (c: Context<AppBindings>) => c.req.query('dryRun') !== 'false';
+
 export const mappingsRoutes = new Hono<AppBindings>()
   .get('/', requireRole('member'), async (c) => {
     const db = c.get('db');
     const rows = await listMappings(db, c.req.query('search') || undefined);
-    const conflicting = new Set((await conflictingMappings(db)).map((m) => m.id));
+    const [conflictingRows, overriding] = await Promise.all([conflictingMappings(db), countOverridingJobs(db)]);
+    const conflicting = new Set(conflictingRows.map((m) => m.id));
     return c.json({
       mappings: rows.map((m) => ({
         id: m.id,
@@ -33,10 +38,12 @@ export const mappingsRoutes = new Hono<AppBindings>()
         createdAt: m.created_at,
         updatedAt: m.updated_at,
         conflict: conflicting.has(m.id),
+        // Unfinished jobs that carry their own mapping for this barcode.
+        overriddenByJobs: overriding.get(m.id) ?? 0,
       })),
     });
   })
-  .post('/', requireRole('admin'), async (c) => {
+  .post('/', requireRoleFresh('admin'), async (c) => {
     const db = c.get('db');
     const body = mappingCreateBody.parse(await c.req.json());
     const normalized = normalizeBarcode(body.barcode);
@@ -60,7 +67,7 @@ export const mappingsRoutes = new Hono<AppBindings>()
     });
     return c.json({ id }, 201);
   })
-  .patch('/:id', requireRole('admin'), async (c) => {
+  .patch('/:id', requireRoleFresh('admin'), async (c) => {
     const db = c.get('db');
     const existing = await getMappingById(db, c.req.param('id'));
     if (!existing) throw notFound('Mapping not found');
@@ -70,7 +77,7 @@ export const mappingsRoutes = new Hono<AppBindings>()
     await updateMapping(c.env.DB, db, existing.id, body, session.sub, new Date().toISOString());
     return c.json({ ok: true });
   })
-  .delete('/:id', requireRole('admin'), async (c) => {
+  .delete('/:id', requireRoleFresh('admin'), async (c) => {
     const db = c.get('db');
     const existing = await getMappingById(db, c.req.param('id'));
     if (!existing) throw notFound('Mapping not found');
@@ -79,7 +86,7 @@ export const mappingsRoutes = new Hono<AppBindings>()
     await deleteMapping(c.env.DB, db, existing.id, session.sub, new Date().toISOString());
     return c.json({ ok: true });
   })
-  .post('/import', requireRole('admin'), async (c) => {
+  .post('/import', requireRoleFresh('admin', { skip: isDryRun }), async (c) => {
     const db = c.get('db');
     const dryRun = c.req.query('dryRun') !== 'false';
     const text = await c.req.text();

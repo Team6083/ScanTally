@@ -12,6 +12,8 @@ export interface Variables {
   db: Db;
   requestId: string;
   session?: ConsoleSession;
+  /** sessions.id of the authenticated console request. */
+  sessionId?: string;
   /** Set by scanner auth once a token resolves to a job, so logs never carry the raw token. */
   logJobId?: string;
 }

@@ -167,7 +167,7 @@ export const scannerRoutes = new Hono<AppBindings>()
       }
 
       const key = resolutionKey(mode, entry.row.barcodeNorm, entry.row.barcodeEan);
-      const resolvedLine = [...summaryByLineKey.values()].find((l) => l.barcodes.includes(key));
+      const resolvedLine = [...summaryByLineKey.values()].find((l) => l.barcodes.some((b) => b.barcode === key));
 
       return {
         id: input.id,
@@ -178,6 +178,7 @@ export const scannerRoutes = new Hono<AppBindings>()
               sku: resolvedLine.sku,
               name: resolvedLine.displayName,
               unknownReason: resolvedLine.unknownReason,
+              source: lineSource(resolvedLine, key),
             }
           : null,
         skuTotal: resolvedLine ? resolvedLine.quantity : null,
@@ -207,7 +208,7 @@ export const scannerRoutes = new Hono<AppBindings>()
 
     const recentEvents = recent.map((e) => {
       const key = resolutionKey(mode, e.barcode_norm, e.barcode_ean);
-      const line = summary.find((l) => l.barcodes.includes(key));
+      const line = summary.find((l) => l.barcodes.some((b) => b.barcode === key));
       return {
         id: e.id,
         kind: e.kind,
@@ -217,7 +218,7 @@ export const scannerRoutes = new Hono<AppBindings>()
         late: e.late === 1,
         lateDecision: e.late_decision,
         clientScannedAt: e.client_scanned_at,
-        resolution: line ? { sku: line.sku, name: line.displayName, unknownReason: line.unknownReason } : null,
+        resolution: line ? { sku: line.sku, name: line.displayName, unknownReason: line.unknownReason, source: lineSource(line, key) } : null,
         skuTotal: line ? line.quantity : null,
       };
     });
@@ -274,6 +275,10 @@ export const scannerRoutes = new Hono<AppBindings>()
 
     return c.json({ voidedEventId: target.id, voidId });
   });
+
+function lineSource(line: { barcodes: Array<{ barcode: string; source: string | null }> }, key: string): string | null {
+  return line.barcodes.find((b) => b.barcode === key)?.source ?? null;
+}
 
 async function getEventOwnedByDevice(db: Db, jobId: string, eventId: string, deviceId: string) {
   const event = await db

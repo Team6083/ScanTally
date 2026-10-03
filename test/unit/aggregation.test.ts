@@ -34,8 +34,8 @@ describe('eventCounts', () => {
 
 describe('buildSummary', () => {
   const resolve = resolverFromMap({
-    'sku-key': { kind: 'resolved', sku: 'SKU-1', mappingNote: null },
-    'other-key': { kind: 'resolved', sku: 'SKU-1', mappingNote: null },
+    'sku-key': { kind: 'resolved', sku: 'SKU-1', mappingNote: null, source: 'global_mapping' },
+    'other-key': { kind: 'resolved', sku: 'SKU-1', mappingNote: null, source: 'job_mapping' },
   });
 
   it('groups scans by resolved sku and lists contributing keys', () => {
@@ -49,7 +49,10 @@ describe('buildSummary', () => {
         lineType: 'sku',
         sku: 'SKU-1',
         quantity: 4,
-        barcodes: ['other-key', 'sku-key'],
+        barcodes: [
+          { barcode: 'other-key', source: 'job_mapping' },
+          { barcode: 'sku-key', source: 'global_mapping' },
+        ],
         unknownReason: null,
       },
     ]);
@@ -63,7 +66,7 @@ describe('buildSummary', () => {
         lineType: 'unknown',
         sku: null,
         quantity: 1,
-        barcodes: ['mystery'],
+        barcodes: [{ barcode: 'mystery', source: null }],
         unknownReason: 'unmapped',
       },
     ]);

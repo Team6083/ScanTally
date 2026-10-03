@@ -1,7 +1,8 @@
 import { Hono, type Context } from 'hono';
 import type { AppBindings } from './app-context';
 import { createDb } from '../db/client';
-import { assertEnv } from '../shared/env';
+import { assertEnv, type Env } from '../shared/env';
+import { deleteUnrefreshableSessions } from '../db/sessions';
 import { handleError } from './errors';
 import { requestLogging } from './logging';
 import { securityHeaders, scannerRouteHeaders, consoleRouteHeaders } from './security-headers';
@@ -46,4 +47,11 @@ app.get('/app/*', consoleRouteHeaders, serveConsoleShell);
 
 app.onError((err, c) => handleError(err, c));
 
-export default app;
+export default {
+  fetch: app.fetch,
+  // Hourly Cron Trigger: drop sessions that can no longer be refreshed. Sessions that can still
+  // refresh are never expired here; the IdP's SSO session settings are the only lifetime limit.
+  async scheduled(_controller, env, ctx) {
+    ctx.waitUntil(deleteUnrefreshableSessions(createDb(env.DB), new Date()));
+  },
+} satisfies ExportedHandler<Env>;

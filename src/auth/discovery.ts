@@ -6,6 +6,7 @@ export interface OidcDiscovery {
   token_endpoint: string;
   jwks_uri: string;
   end_session_endpoint?: string;
+  revocation_endpoint?: string;
 }
 
 const DISCOVERY_CACHE_MS = 60 * 60 * 1000;

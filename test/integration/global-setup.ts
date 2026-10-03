@@ -1,22 +1,42 @@
-import { createServer } from 'node:http';
+import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import { once } from 'node:events';
-import { exportJWK, generateKeyPair } from 'jose';
+import { SignJWT, exportJWK, generateKeyPair, importJWK } from 'jose';
 
 const TEST_KID = 'test-key';
+const CONSOLE_CLIENT_ID = 'scantally-console';
 
 interface GlobalSetupContext {
   provide: (key: string, value: unknown) => void;
 }
 
+type RefreshMode = 'ok' | 'revoked' | 'down';
+
+interface SubState {
+  mode: RefreshMode;
+  /** Overrides the roles encoded in the refresh token (simulates a role change at the IdP). */
+  roles: string[] | null;
+  /** Delay before answering, to make concurrent refreshes overlap. */
+  delayMs: number;
+  /** Refresh calls received; tests assert on this to prove only one request hit the IdP. */
+  calls: number;
+  /** Highest refresh token generation issued; older generations are rejected (rotation). */
+  generation: number;
+}
+
 /**
- * A minimal local OIDC provider (discovery + JWKS) for external-API integration tests. Runs in
- * Node (outside the Workers runtime); its port and the signing key are handed to the Workers
- * pool via Vitest's provide()/inject() so test files can mint their own signed test tokens.
+ * A minimal local OIDC provider (discovery, JWKS and a refresh_token grant) for integration
+ * tests. Runs in Node (outside the Workers runtime); its port and the signing key are handed to
+ * the Workers pool via Vitest's provide()/inject() so test files can mint their own tokens.
+ *
+ * Refresh tokens look like "rt|<sub>|<roles csv>|<generation>|<key>" and rotate on every use. State
+ * is kept per <key> (one per test session, so tests and test files never share a rotation chain).
+ * Tests steer behavior through POST /__control and read counters from GET /__stats?key=.
  */
 export default async function setup({ provide }: GlobalSetupContext) {
   const { publicKey, privateKey } = await generateKeyPair('RS256', { extractable: true });
   const publicJwk = { ...(await exportJWK(publicKey)), kid: TEST_KID, alg: 'RS256', use: 'sig' };
   const privateJwk = { ...(await exportJWK(privateKey)), kid: TEST_KID, alg: 'RS256', use: 'sig' };
+  const signingKey = await importJWK(privateJwk, 'RS256');
 
   const server = createServer();
   server.listen(0, '127.0.0.1');
@@ -25,24 +45,103 @@ export default async function setup({ provide }: GlobalSetupContext) {
   const port = typeof address === 'object' && address ? address.port : 0;
   const issuer = `http://127.0.0.1:${port}`;
 
-  server.on('request', (req, res) => {
-    if (req.url === '/.well-known/openid-configuration') {
-      res.setHeader('content-type', 'application/json');
-      res.end(
-        JSON.stringify({
-          issuer,
-          authorization_endpoint: `${issuer}/auth`,
-          token_endpoint: `${issuer}/token`,
-          jwks_uri: `${issuer}/jwks`,
-        }),
-      );
+  const states = new Map<string, SubState>();
+  const stateFor = (sub: string): SubState => {
+    let state = states.get(sub);
+    if (!state) {
+      state = { mode: 'ok', roles: null, delayMs: 0, calls: 0, generation: 0 };
+      states.set(sub, state);
+    }
+    return state;
+  };
+
+  const readBody = async (req: IncomingMessage) => {
+    const chunks: Buffer[] = [];
+    for await (const chunk of req) chunks.push(chunk as Buffer);
+    return Buffer.concat(chunks).toString('utf8');
+  };
+
+  const json = (res: ServerResponse, status: number, body: unknown) => {
+    res.statusCode = status;
+    res.setHeader('content-type', 'application/json');
+    res.end(JSON.stringify(body));
+  };
+
+  server.on('request', async (req, res) => {
+    const url = new URL(req.url ?? '/', issuer);
+
+    if (url.pathname === '/.well-known/openid-configuration') {
+      json(res, 200, {
+        issuer,
+        authorization_endpoint: `${issuer}/auth`,
+        token_endpoint: `${issuer}/token`,
+        jwks_uri: `${issuer}/jwks`,
+      });
       return;
     }
-    if (req.url === '/jwks') {
-      res.setHeader('content-type', 'application/json');
-      res.end(JSON.stringify({ keys: [publicJwk] }));
+    if (url.pathname === '/jwks') {
+      json(res, 200, { keys: [publicJwk] });
       return;
     }
+
+    if (url.pathname === '/__control' && req.method === 'POST') {
+      const body = JSON.parse(await readBody(req)) as Partial<SubState> & { key: string };
+      const state = stateFor(body.key);
+      if (body.mode !== undefined) state.mode = body.mode;
+      if (body.roles !== undefined) state.roles = body.roles;
+      if (body.delayMs !== undefined) state.delayMs = body.delayMs;
+      json(res, 200, state);
+      return;
+    }
+    if (url.pathname === '/__stats') {
+      json(res, 200, stateFor(url.searchParams.get('key') ?? ''));
+      return;
+    }
+
+    if (url.pathname === '/token' && req.method === 'POST') {
+      const form = new URLSearchParams(await readBody(req));
+      if (form.get('grant_type') !== 'refresh_token') {
+        json(res, 400, { error: 'unsupported_grant_type' });
+        return;
+      }
+      const [prefix, sub, rolesCsv, generation, key] = (form.get('refresh_token') ?? '').split('|');
+      if (prefix !== 'rt' || !sub) {
+        json(res, 400, { error: 'invalid_grant' });
+        return;
+      }
+      const state = stateFor(key ?? sub);
+      state.calls += 1;
+      if (state.delayMs > 0) await new Promise((resolve) => setTimeout(resolve, state.delayMs));
+      if (state.mode === 'down') {
+        json(res, 503, { error: 'temporarily_unavailable' });
+        return;
+      }
+      // Rotation: a refresh token is good once; replaying an older generation is a revocation signal.
+      if (state.mode === 'revoked' || Number(generation) < state.generation) {
+        json(res, 400, { error: 'invalid_grant', error_description: 'Session not active' });
+        return;
+      }
+      state.generation = Number(generation) + 1;
+      const roles = state.roles ?? rolesCsv?.split(',').filter(Boolean) ?? [];
+      const accessToken = await new SignJWT({
+        sub,
+        resource_access: { [CONSOLE_CLIENT_ID]: { roles } },
+      })
+        .setProtectedHeader({ alg: 'RS256', kid: TEST_KID })
+        .setIssuer(issuer)
+        .setIssuedAt()
+        .setExpirationTime('5m')
+        .sign(signingKey);
+      json(res, 200, {
+        access_token: accessToken,
+        token_type: 'Bearer',
+        expires_in: 300,
+        refresh_token: `rt|${sub}|${rolesCsv ?? ''}|${state.generation}|${key ?? sub}`,
+        refresh_expires_in: 1800,
+      });
+      return;
+    }
+
     res.statusCode = 404;
     res.end();
   });

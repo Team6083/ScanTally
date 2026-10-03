@@ -78,6 +78,19 @@ export interface BarcodeMappingsTable {
   updated_at: string;
 }
 
+export interface JobBarcodeMappingsTable {
+  id: string;
+  job_id: string;
+  barcode_norm: string;
+  barcode_ean: string;
+  sku: string;
+  note: string | null;
+  created_by_sub: string;
+  created_at: string;
+  updated_at: string;
+  promoted_at: string | null;
+}
+
 export interface SkuRefsTable {
   sku: string;
   name: string;
@@ -89,7 +102,7 @@ export interface SettingsTable {
   value: string;
 }
 
-export type ChangeEntityType = 'job' | 'mapping' | 'sku_ref';
+export type ChangeEntityType = 'job' | 'mapping' | 'job_mapping' | 'sku_ref';
 export type ChangeKind =
   | 'created'
   | 'updated'
@@ -99,15 +112,33 @@ export type ChangeKind =
   | 'refrozen'
   | 'archived'
   | 'unarchived'
-  | 'deleted';
+  | 'deleted'
+  | 'promoted';
 
 export interface ChangeLogTable {
   seq: Generated<number>;
   entity_type: ChangeEntityType;
   entity_id: string;
+  job_id: string | null;
   change: ChangeKind;
   actor: string;
+  reason: string | null;
   at: string;
+}
+
+export interface SessionsTable {
+  id: string;
+  sub: string;
+  name: string;
+  roles: string;
+  refresh_token_enc: string;
+  access_token_enc: string;
+  access_expires_at: string;
+  csrf_token: string;
+  created_at: string;
+  last_seen_at: string;
+  refresh_expires_at: string | null;
+  refresh_lock_until: string | null;
 }
 
 export interface JobTombstonesTable {
@@ -123,8 +154,10 @@ export interface Database {
   scan_events: ScanEventsTable;
   job_result_lines: JobResultLinesTable;
   barcode_mappings: BarcodeMappingsTable;
+  job_barcode_mappings: JobBarcodeMappingsTable;
   sku_refs: SkuRefsTable;
   settings: SettingsTable;
   change_log: ChangeLogTable;
   job_tombstones: JobTombstonesTable;
+  sessions: SessionsTable;
 }

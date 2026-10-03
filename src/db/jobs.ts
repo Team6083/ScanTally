@@ -206,6 +206,7 @@ export async function deleteJobCascade(d1: D1Database, db: Db, job: JobsTable, a
     db.deleteFrom('scan_events').where('job_id', '=', job.id).compile(),
     db.deleteFrom('job_devices').where('job_id', '=', job.id).compile(),
     db.deleteFrom('job_result_lines').where('job_id', '=', job.id).compile(),
+    db.deleteFrom('job_barcode_mappings').where('job_id', '=', job.id).compile(),
     db.deleteFrom('jobs').where('id', '=', job.id).compile(),
     db
       .insertInto('job_tombstones')

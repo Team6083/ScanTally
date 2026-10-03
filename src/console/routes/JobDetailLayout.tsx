@@ -12,6 +12,7 @@ import { exportJobEventsCsv, exportJobSummaryCsv } from '../api/jobs';
 const TABS = [
   { value: 'qr', label: 'Scanner QR' },
   { value: 'summary', label: 'Live summary' },
+  { value: 'mappings', label: 'Job mappings' },
   { value: 'events', label: 'Events' },
   { value: 'devices', label: 'Devices' },
   { value: 'status', label: 'Status & admin' },

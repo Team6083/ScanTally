@@ -44,6 +44,24 @@ export const mappingUpdateBody = z.object({
   note: z.string().max(500).nullable().optional(),
 });
 
+const reasonField = z.string().trim().min(1).max(500).optional();
+
+/** Reason is mandatory only for closed jobs; the route enforces that. */
+export const jobMappingCreateBody = mappingCreateBody.extend({
+  /** Also write the global mapping (admin only). */
+  alsoGlobal: z.boolean().optional().default(false),
+  reason: reasonField,
+});
+
+export const jobMappingUpdateBody = mappingUpdateBody.extend({ reason: reasonField });
+
+export const jobMappingDeleteBody = z.object({ reason: reasonField });
+
+export const promoteBody = z.object({
+  mappingIds: z.array(z.string().min(1)).min(1).max(500),
+  conflictResolutions: z.record(z.string(), z.enum(['keep_global', 'replace_global'])).optional().default({}),
+});
+
 export const settingsBody = z.object({
   locationPrefix: z.string().max(40),
 });

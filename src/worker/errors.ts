@@ -7,6 +7,8 @@ export class AppError extends Error {
     public readonly status: number,
     public readonly code: string,
     message: string,
+    /** Extra top-level fields for the response body, e.g. the conflict list of a 409. */
+    public readonly extra?: Record<string, unknown>,
   ) {
     super(message);
   }
@@ -28,6 +30,10 @@ export function invalidTransition(message = 'Invalid state transition'): AppErro
   return new AppError(409, 'invalid_transition', message);
 }
 
+export function serviceUnavailable(message = 'Service unavailable'): AppError {
+  return new AppError(503, 'idp_unavailable', message);
+}
+
 export function badRequest(code: string, message: string): AppError {
   return new AppError(400, code, message);
 }
@@ -38,7 +44,7 @@ function errorBody(code: string, message: string) {
 
 export function handleError(err: unknown, c: Context): Response {
   if (err instanceof AppError) {
-    return c.json(errorBody(err.code, err.message), err.status as 400);
+    return c.json({ ...errorBody(err.code, err.message), ...err.extra }, err.status as 400);
   }
   if (err instanceof ZodError) {
     return c.json(errorBody('validation_error', err.issues.map((i) => i.message).join('; ')), 400);

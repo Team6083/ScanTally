@@ -52,6 +52,19 @@ export default function MappingsPage() {
     { dataKey: 'sku', header: 'SKU', sortable: true, render: (m) => m.sku },
     { dataKey: 'note', header: 'Note', render: (m) => m.note ?? '—' },
     {
+      dataKey: 'overriddenByJobs',
+      header: 'Overridden by',
+      sortable: true,
+      render: (m) =>
+        m.overriddenByJobs > 0 ? (
+          <Badge colorPalette="orange">
+            {m.overriddenByJobs} open job{m.overriddenByJobs === 1 ? '' : 's'}
+          </Badge>
+        ) : (
+          '—'
+        ),
+    },
+    {
       dataKey: 'actions',
       header: '',
       render: (m) => (
@@ -74,7 +87,8 @@ export default function MappingsPage() {
   return (
     <>
       <PageHeader
-        title="Barcode mappings"
+        title="Global mappings"
+        subtitle="Apply to every job unless a job has its own mapping for the barcode."
         actions={
           <ButtonGroup size="sm">
             <Button variant="outline" onClick={() => void exportMappingsCsv()}>
@@ -108,7 +122,7 @@ export default function MappingsPage() {
           keyFn={(m) => m.id}
           sortingFn={(a, b, [key, order]) => String(a[key as keyof MappingDto]).localeCompare(String(b[key as keyof MappingDto])) * order}
           defaultSortBy={['barcodeNorm', 1]}
-          emptyMessage="No barcode mappings yet."
+          emptyMessage="No global mappings yet."
         />
       </QueryState>
 
@@ -257,7 +271,7 @@ function MappingsImportDialog({ open, onOpenChange }: { open: boolean; onOpenCha
         <Dialog.Positioner>
           <Dialog.Content>
             <Dialog.Header>
-              <Dialog.Title>Import mappings CSV</Dialog.Title>
+              <Dialog.Title>Import global mappings CSV</Dialog.Title>
             </Dialog.Header>
             <Dialog.Body>
               <Stack gap={4}>

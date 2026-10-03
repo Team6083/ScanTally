@@ -8,6 +8,7 @@ import { frozenLineToSummary, getFrozenLines } from '../../db/jobResultLines';
 import { listEventsPaged } from '../../db/scanEvents';
 import { listTombstonesSince } from '../../db/jobTombstones';
 import { listMappingsUpdatedSince } from '../../db/barcodeMappings';
+import { listJobMappings } from '../../db/jobBarcodeMappings';
 import { listSkuRefs } from '../../db/skuRefs';
 import { listChangesAfter } from '../../db/changeLogQueries';
 import type { JobsTable } from '../../db/schema';
@@ -30,6 +31,8 @@ const jobSchema = z
   })
   .openapi('Job');
 
+const resolutionSourceSchema = z.enum(['job_mapping', 'global_mapping', 'sku_ref']).openapi('ResolutionSource');
+
 const summaryLineSchema = z
   .object({
     lineKey: z.string(),
@@ -37,7 +40,7 @@ const summaryLineSchema = z
     sku: z.string().nullable(),
     displayName: z.string(),
     quantity: z.number(),
-    barcodes: z.array(z.string()),
+    barcodes: z.array(z.object({ barcode: z.string(), source: resolutionSourceSchema.nullable() })),
     unknownReason: z.enum(['unmapped', 'ambiguous']).nullable(),
   })
   .openapi('SummaryLine');
@@ -75,13 +78,18 @@ const mappingSchema = z
   })
   .openapi('Mapping');
 
+const jobMappingSchema = mappingSchema
+  .extend({ jobId: z.string(), promotedAt: z.string().nullable() })
+  .openapi('JobMapping');
+
 const skuSchema = z.object({ sku: z.string(), name: z.string(), importedAt: z.string() }).openapi('Sku');
 
 const changeSchema = z
   .object({
     seq: z.number(),
-    entityType: z.enum(['job', 'mapping', 'sku_ref']),
+    entityType: z.enum(['job', 'mapping', 'job_mapping', 'sku_ref']),
     entityId: z.string(),
+    jobId: z.string().nullable(),
     change: z.enum([
       'created',
       'updated',
@@ -92,6 +100,7 @@ const changeSchema = z
       'archived',
       'unarchived',
       'deleted',
+      'promoted',
     ]),
     actor: z.string(),
     at: z.string(),
@@ -158,7 +167,21 @@ const getSummaryRoute = createRoute({
   responses: {
     200: {
       content: { 'application/json': { schema: z.object({ frozen: z.boolean(), lines: z.array(summaryLineSchema) }) } },
-      description: 'Per-SKU and unknown lines',
+      description: 'Per-SKU and unknown lines; each barcode carries the layer that resolved it',
+    },
+    404: { content: { 'application/json': { schema: errorSchema } }, description: 'Job not found' },
+    ...authResponses,
+  },
+});
+
+const getJobMappingsRoute = createRoute({
+  method: 'get',
+  path: '/jobs/{id}/mappings',
+  request: { params: z.object({ id: z.string() }) },
+  responses: {
+    200: {
+      content: { 'application/json': { schema: z.object({ mappings: z.array(jobMappingSchema) }) } },
+      description: 'Mappings that apply only to this job (they override the global mappings)',
     },
     404: { content: { 'application/json': { schema: errorSchema } }, description: 'Job not found' },
     ...authResponses,
@@ -199,7 +222,7 @@ const getMappingsRoute = createRoute({
   responses: {
     200: {
       content: { 'application/json': { schema: z.object({ mappings: z.array(mappingSchema), nextCursor: z.string().nullable() }) } },
-      description: 'Barcode mappings',
+      description: 'Global barcode mappings',
     },
     ...authResponses,
   },
@@ -256,6 +279,26 @@ export const externalRoutes = externalApp
         ? (await getFrozenLines(db, job.id)).map(frozenLineToSummary)
         : await computeLiveSummary(db, job.id, job.normalize_upc_ean === 1);
     return c.json({ frozen: job.status === 'closed', lines }, 200);
+  })
+  .openapi(getJobMappingsRoute, async (c) => {
+    const { id } = c.req.valid('param');
+    const db = c.get('db');
+    const job = await getJob(db, id);
+    if (!job) throw notFound('Job not found');
+    const rows = await listJobMappings(db, job.id);
+    return c.json({
+      mappings: rows.map((m) => ({
+        id: m.id,
+        jobId: m.job_id,
+        barcodeNorm: m.barcode_norm,
+        barcodeEan: m.barcode_ean,
+        sku: m.sku,
+        note: m.note,
+        createdAt: m.created_at,
+        updatedAt: m.updated_at,
+        promotedAt: m.promoted_at,
+      })),
+    }, 200);
   })
   .openapi(getEventsRoute, async (c) => {
     const { id } = c.req.valid('param');
@@ -325,6 +368,7 @@ export const externalRoutes = externalApp
         seq: r.seq,
         entityType: r.entity_type,
         entityId: r.entity_id,
+        jobId: r.job_id,
         change: r.change,
         actor: r.actor,
         at: r.at,

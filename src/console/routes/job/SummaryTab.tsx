@@ -18,12 +18,23 @@ import {
 import { QueryState } from '../../components/QueryState';
 import { useJobContext } from './useJobContext';
 import { useApplyLateDecisions, useJobSummary } from '../../hooks/useJobs';
-import { useCreateMapping } from '../../hooks/useMappings';
+import { useCreateJobMapping } from '../../hooks/useJobMappings';
 import type { ResolvedSummaryLine } from '../../../db/summary';
-import type { ScanEventRow } from '../../api/types';
+import type { ResolutionSource, ScanEventRow } from '../../api/types';
+
+const SOURCE_LABEL: Record<ResolutionSource, string> = {
+  job_mapping: 'Job mapping',
+  global_mapping: 'Global mapping',
+  sku_ref: 'SKU list',
+};
+const SOURCE_COLOR: Record<ResolutionSource, string> = {
+  job_mapping: 'purple',
+  global_mapping: 'blue',
+  sku_ref: 'gray',
+};
 
 export default function SummaryTab() {
-  const { job } = useJobContext();
+  const { job, session } = useJobContext();
   const { data, isLoading, error } = useJobSummary(job.id);
 
   return (
@@ -59,9 +70,20 @@ export default function SummaryTab() {
                         <Table.Cell>{l.displayName}</Table.Cell>
                         <Table.Cell>{l.quantity}</Table.Cell>
                         <Table.Cell>
-                          <Text fontSize="xs" color="fg.muted">
-                            {l.barcodes.join(', ')}
-                          </Text>
+                          <HStack gap={2} wrap="wrap">
+                            {l.barcodes.map((b) => (
+                              <HStack key={b.barcode} gap={1}>
+                                <Text fontSize="xs" color="fg.muted">
+                                  {b.barcode}
+                                </Text>
+                                {b.source && (
+                                  <Badge size="xs" colorPalette={SOURCE_COLOR[b.source]}>
+                                    {SOURCE_LABEL[b.source]}
+                                  </Badge>
+                                )}
+                              </HStack>
+                            ))}
+                          </HStack>
                         </Table.Cell>
                       </Table.Row>
                     ))}
@@ -95,7 +117,7 @@ export default function SummaryTab() {
                 </Table.Header>
                 <Table.Body>
                   {data.unknowns.map((l) => (
-                    <UnknownRow key={l.lineKey} line={l} />
+                    <UnknownRow key={l.lineKey} line={l} jobId={job.id} closed={job.status === 'closed'} isAdmin={session?.isAdmin ?? false} />
                   ))}
                   {data.unknowns.length === 0 && (
                     <Table.Row>
@@ -118,12 +140,16 @@ export default function SummaryTab() {
   );
 }
 
-function UnknownRow({ line }: { line: ResolvedSummaryLine }) {
+function UnknownRow({ line, jobId, closed, isAdmin }: { line: ResolvedSummaryLine; jobId: string; closed: boolean; isAdmin: boolean }) {
   const [open, setOpen] = useState(false);
-  const barcode = line.barcodes[0] ?? '';
+  const barcode = line.barcodes[0]?.barcode ?? '';
   const [sku, setSku] = useState('');
   const [note, setNote] = useState('');
-  const createMapping = useCreateMapping();
+  const [reason, setReason] = useState('');
+  const [alsoGlobal, setAlsoGlobal] = useState(false);
+  const createMapping = useCreateJobMapping(jobId);
+  // Closed jobs are final: changing their mappings is an admin correction and needs a reason.
+  const canMap = !closed || isAdmin;
 
   return (
     <Table.Row>
@@ -133,9 +159,11 @@ function UnknownRow({ line }: { line: ResolvedSummaryLine }) {
       </Table.Cell>
       <Table.Cell>{line.quantity}</Table.Cell>
       <Table.Cell textAlign="right">
-        <Button size="xs" variant="outline" onClick={() => setOpen(true)}>
-          Map this barcode
-        </Button>
+        {canMap && (
+          <Button size="xs" variant="outline" onClick={() => setOpen(true)}>
+            Map this barcode
+          </Button>
+        )}
 
         <Dialog.Root open={open} onOpenChange={(d) => setOpen(d.open)}>
           <Portal>
@@ -143,7 +171,7 @@ function UnknownRow({ line }: { line: ResolvedSummaryLine }) {
             <Dialog.Positioner>
               <Dialog.Content>
                 <Dialog.Header>
-                  <Dialog.Title>Map barcode</Dialog.Title>
+                  <Dialog.Title>Map barcode for this job</Dialog.Title>
                 </Dialog.Header>
                 <Dialog.Body>
                   <Stack gap={3}>
@@ -161,6 +189,25 @@ function UnknownRow({ line }: { line: ResolvedSummaryLine }) {
                       <Field.Label>Note</Field.Label>
                       <Input value={note} onChange={(e) => setNote(e.target.value)} />
                     </Field.Root>
+                    <Text fontSize="xs" color="fg.muted">
+                      Creates a job mapping that applies only to this job.
+                    </Text>
+                    {isAdmin && (
+                      <label>
+                        <HStack gap={2}>
+                          <input type="checkbox" checked={alsoGlobal} onChange={(e) => setAlsoGlobal(e.target.checked)} />
+                          <Text fontSize="sm">Also add to global mappings</Text>
+                        </HStack>
+                      </label>
+                    )}
+                    {closed && (
+                      <Field.Root required>
+                        <Field.Label>
+                          Reason <Field.RequiredIndicator />
+                        </Field.Label>
+                        <Input value={reason} onChange={(e) => setReason(e.target.value)} />
+                      </Field.Root>
+                    )}
                     {createMapping.error && (
                       <Field.Root invalid>
                         <Field.ErrorText>{(createMapping.error as Error).message}</Field.ErrorText>
@@ -175,10 +222,16 @@ function UnknownRow({ line }: { line: ResolvedSummaryLine }) {
                     </Button>
                     <Button
                       loading={createMapping.isPending}
-                      disabled={sku.trim().length === 0}
+                      disabled={sku.trim().length === 0 || (closed && reason.trim().length === 0)}
                       onClick={() =>
                         createMapping.mutate(
-                          { barcode, sku: sku.trim(), note: note.trim() || undefined },
+                          {
+                            barcode,
+                            sku: sku.trim(),
+                            note: note.trim() || undefined,
+                            alsoGlobal: isAdmin && alsoGlobal ? true : undefined,
+                            reason: closed ? reason.trim() : undefined,
+                          },
                           { onSuccess: () => setOpen(false) },
                         )
                       }

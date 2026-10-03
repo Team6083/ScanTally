@@ -2,6 +2,7 @@ import type { CompiledQuery } from 'kysely';
 import type { Db } from './client';
 import type { JobResultLinesTable } from './schema';
 import type { ResolvedSummaryLine } from './summary';
+import type { SummaryBarcode } from '../domain/aggregation';
 
 export function freezeLinesQueries(db: Db, jobId: string, lines: ResolvedSummaryLine[], frozenAt: string): CompiledQuery[] {
   return [
@@ -36,7 +37,7 @@ export function frozenLineToSummary(row: JobResultLinesTable): ResolvedSummaryLi
     sku: row.sku,
     displayName: row.display_name ?? '',
     quantity: row.quantity,
-    barcodes: JSON.parse(row.barcodes) as string[],
+    barcodes: JSON.parse(row.barcodes) as SummaryBarcode[],
     unknownReason: row.unknown_reason,
   };
 }

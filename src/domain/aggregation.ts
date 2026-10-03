@@ -5,7 +5,7 @@
  * late = 0 or late_decision = 'accepted'.
  */
 
-import type { BarcodeResolution } from './resolution';
+import type { BarcodeResolution, ResolutionSource } from './resolution';
 
 export type EventKind = 'scan' | 'void' | 'correction';
 
@@ -22,12 +22,18 @@ export interface AggregationEvent {
   lateDecision: 'accepted' | 'rejected' | null;
 }
 
+/** A barcode key contributing to a line, with the layer that resolved it (null for unknown lines). */
+export interface SummaryBarcode {
+  barcode: string;
+  source: ResolutionSource | null;
+}
+
 export interface SummaryLine {
   lineKey: string;
   lineType: 'sku' | 'unknown';
   sku: string | null;
   quantity: number;
-  barcodes: string[];
+  barcodes: SummaryBarcode[];
   unknownReason: 'unmapped' | 'ambiguous' | null;
 }
 
@@ -43,7 +49,7 @@ interface MutableLine {
   lineType: 'sku' | 'unknown';
   sku: string | null;
   quantity: number;
-  barcodes: Set<string>;
+  barcodes: Map<string, ResolutionSource | null>;
   unknownReason: 'unmapped' | 'ambiguous' | null;
 }
 
@@ -74,14 +80,14 @@ export function buildSummary(
         lineType: resolution.kind === 'resolved' ? 'sku' : 'unknown',
         sku: resolution.kind === 'resolved' ? resolution.sku : null,
         quantity: 0,
-        barcodes: new Set(),
+        barcodes: new Map(),
         unknownReason: resolution.kind === 'unknown' ? resolution.reason : null,
       };
       lines.set(lineKey, line);
     }
 
     line.quantity += e.quantity;
-    line.barcodes.add(e.key);
+    line.barcodes.set(e.key, resolution.kind === 'resolved' ? resolution.source : null);
   }
 
   return [...lines.entries()]
@@ -90,7 +96,9 @@ export function buildSummary(
       lineType: l.lineType,
       sku: l.sku,
       quantity: l.quantity,
-      barcodes: [...l.barcodes].sort(),
+      barcodes: [...l.barcodes.entries()]
+        .map(([barcode, source]) => ({ barcode, source }))
+        .sort((a, b) => (a.barcode < b.barcode ? -1 : a.barcode > b.barcode ? 1 : 0)),
       unknownReason: l.unknownReason,
     }))
     .sort((a, b) => a.lineKey.localeCompare(b.lineKey));

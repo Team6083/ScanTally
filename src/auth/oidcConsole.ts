@@ -2,7 +2,7 @@
  * Console login: Authorization Code + PKCE against the configured OIDC issuer.
  */
 
-import { createRemoteJWKSet, jwtVerify, type JWTVerifyGetKey } from 'jose';
+import { createRemoteJWKSet, errors as joseErrors, jwtVerify, type JWTVerifyGetKey } from 'jose';
 import { unauthorized } from '../worker/errors';
 import { rolesClaimPath, type Env } from '../shared/env';
 import { getClaimRoles } from './roles';
@@ -52,8 +52,10 @@ export function buildEndSessionUrl(discovery: OidcDiscovery, postLogoutRedirectU
 interface TokenResponse {
   access_token: string;
   id_token?: string;
+  refresh_token?: string;
   token_type: string;
   expires_in?: number;
+  refresh_expires_in?: number;
 }
 
 async function exchangeCode(params: {
@@ -97,32 +99,32 @@ export interface ConsoleIdentity {
   roles: string[];
 }
 
+/** IdP tokens as the session store keeps them (plaintext; encrypted before they reach D1). */
+export interface SessionTokens {
+  accessToken: string;
+  refreshToken: string;
+  /** ISO timestamp when the access token expires. */
+  accessExpiresAt: string;
+  /** ISO timestamp when the refresh token expires, or null when the IdP did not say. */
+  refreshExpiresAt: string | null;
+}
+
 type ConsoleOidcEnv = Pick<
   Env,
   'OIDC_ISSUER' | 'OIDC_CLIENT_ID' | 'OIDC_CLIENT_SECRET' | 'OIDC_ROLES_CLAIM'
 >;
 
-/** Completes the Authorization Code + PKCE exchange and returns the resolved user identity. */
-export async function completeLogin(
+/** Verifies a token response from the IdP and extracts identity, roles and expiry times. */
+async function readTokenResponse(
   env: ConsoleOidcEnv,
-  params: { code: string; redirectUri: string; codeVerifier: string },
-): Promise<ConsoleIdentity> {
-  const discovery = await getDiscovery(env.OIDC_ISSUER);
-  const tokens = await exchangeCode({
-    discovery,
-    clientId: env.OIDC_CLIENT_ID,
-    clientSecret: env.OIDC_CLIENT_SECRET,
-    code: params.code,
-    redirectUri: params.redirectUri,
-    codeVerifier: params.codeVerifier,
-  });
-
+  discovery: OidcDiscovery,
+  tokens: TokenResponse,
+  fallbackRefreshToken: string | null,
+): Promise<{ identity: ConsoleIdentity; tokens: SessionTokens; nameFromIdToken: string | null }> {
   const jwks = jwksFor(discovery.jwks_uri);
   const { payload: accessPayload } = await jwtVerify(tokens.access_token, jwks, {
     issuer: env.OIDC_ISSUER,
     clockTolerance: 60,
-  }).catch(() => {
-    throw unauthorized('Invalid access token from IdP');
   });
 
   let name = '';
@@ -134,10 +136,145 @@ export async function completeLogin(
     name = String(idPayload.name ?? idPayload.preferred_username ?? '');
   }
 
-  if (typeof accessPayload.sub !== 'string') throw unauthorized('Token has no subject');
-  const roles = getClaimRoles(accessPayload, rolesClaimPath(env));
+  if (typeof accessPayload.sub !== 'string') throw new joseErrors.JWTInvalid('Token has no subject');
 
-  return { sub: accessPayload.sub, name: name || accessPayload.sub, roles };
+  const now = Date.now();
+  const accessLifetimeMs =
+    typeof tokens.expires_in === 'number'
+      ? tokens.expires_in * 1000
+      : typeof accessPayload.exp === 'number'
+        ? accessPayload.exp * 1000 - now
+        : 0;
+  // Keycloak reports 0 for refresh tokens that never expire.
+  const refreshExpiresAt =
+    typeof tokens.refresh_expires_in === 'number' && tokens.refresh_expires_in > 0
+      ? new Date(now + tokens.refresh_expires_in * 1000).toISOString()
+      : null;
+
+  const refreshToken = tokens.refresh_token ?? fallbackRefreshToken;
+  if (!refreshToken) throw new MissingRefreshTokenError();
+
+  return {
+    // Refreshes may omit the ID token, in which case callers keep the name they already have.
+    nameFromIdToken: name || null,
+    identity: {
+      sub: accessPayload.sub,
+      name: name || accessPayload.sub,
+      roles: getClaimRoles(accessPayload, rolesClaimPath(env)),
+    },
+    tokens: {
+      accessToken: tokens.access_token,
+      refreshToken,
+      accessExpiresAt: new Date(now + accessLifetimeMs).toISOString(),
+      refreshExpiresAt,
+    },
+  };
+}
+
+/** The IdP did not issue a refresh token, so the session could never outlive its access token. */
+export class MissingRefreshTokenError extends Error {
+  constructor() {
+    super('The IdP did not return a refresh token; enable refresh tokens for the console client');
+  }
+}
+
+/** Completes the Authorization Code + PKCE exchange and returns the user identity and IdP tokens. */
+export async function completeLogin(
+  env: ConsoleOidcEnv,
+  params: { code: string; redirectUri: string; codeVerifier: string },
+): Promise<{ identity: ConsoleIdentity; tokens: SessionTokens }> {
+  const discovery = await getDiscovery(env.OIDC_ISSUER);
+  const response = await exchangeCode({
+    discovery,
+    clientId: env.OIDC_CLIENT_ID,
+    clientSecret: env.OIDC_CLIENT_SECRET,
+    code: params.code,
+    redirectUri: params.redirectUri,
+    codeVerifier: params.codeVerifier,
+  });
+
+  try {
+    const { identity, tokens } = await readTokenResponse(env, discovery, response, null);
+    return { identity, tokens };
+  } catch (err) {
+    if (err instanceof MissingRefreshTokenError) throw err;
+    throw unauthorized('Invalid access token from IdP');
+  }
+}
+
+export type RefreshResult =
+  | { ok: true; identity: ConsoleIdentity; nameFromIdToken: string | null; tokens: SessionTokens }
+  /** The IdP refused the refresh token (revoked, expired, session ended): the user must log in again. */
+  | { ok: false; reason: 'rejected' }
+  /** Network error or 5xx: the IdP could not answer, so the session must be left alone. */
+  | { ok: false; reason: 'unavailable' };
+
+/** JWT/JWS verification failures mean the IdP answered but with a bad token; anything else is infrastructure. */
+function isTokenRejection(err: unknown): boolean {
+  return (
+    err instanceof joseErrors.JWTInvalid ||
+    err instanceof joseErrors.JWSInvalid ||
+    err instanceof joseErrors.JWTClaimValidationFailed ||
+    err instanceof joseErrors.JWTExpired ||
+    err instanceof joseErrors.JWSSignatureVerificationFailed ||
+    err instanceof MissingRefreshTokenError
+  );
+}
+
+/** Exchanges the refresh token for new tokens (and re-reads roles from the new access token). */
+export async function refreshTokens(env: ConsoleOidcEnv, refreshToken: string): Promise<RefreshResult> {
+  let response: Response;
+  let discovery: OidcDiscovery;
+  try {
+    discovery = await getDiscovery(env.OIDC_ISSUER);
+    response = await fetch(discovery.token_endpoint, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({
+        grant_type: 'refresh_token',
+        refresh_token: refreshToken,
+        client_id: env.OIDC_CLIENT_ID,
+        client_secret: env.OIDC_CLIENT_SECRET,
+      }),
+      // Shorter than the refresh lease in consoleAuth.ts, so a hung IdP cannot outlive its lock.
+      signal: AbortSignal.timeout(10_000),
+    });
+  } catch {
+    return { ok: false, reason: 'unavailable' };
+  }
+
+  if (response.status >= 500 || response.status === 429 || response.status === 408) {
+    return { ok: false, reason: 'unavailable' };
+  }
+  if (!response.ok) return { ok: false, reason: 'rejected' };
+
+  try {
+    const result = await readTokenResponse(env, discovery, (await response.json()) as TokenResponse, refreshToken);
+    return { ok: true, ...result };
+  } catch (err) {
+    return { ok: false, reason: isTokenRejection(err) ? 'rejected' : 'unavailable' };
+  }
+}
+
+/** Best-effort revocation (RFC 7009) of a refresh token at logout; a no-op when the IdP has no endpoint. */
+export async function revokeRefreshToken(env: ConsoleOidcEnv, refreshToken: string): Promise<void> {
+  try {
+    const discovery = await getDiscovery(env.OIDC_ISSUER);
+    if (!discovery.revocation_endpoint) return;
+    await fetch(discovery.revocation_endpoint, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({
+        token: refreshToken,
+        token_type_hint: 'refresh_token',
+        client_id: env.OIDC_CLIENT_ID,
+        client_secret: env.OIDC_CLIENT_SECRET,
+      }),
+      signal: AbortSignal.timeout(5_000),
+    });
+  } catch {
+    // Logout must still succeed locally if the IdP is unreachable.
+  }
 }
 
 export { getDiscovery };

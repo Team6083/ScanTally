@@ -1,0 +1,222 @@
+import { SELF, env } from 'cloudflare:test';
+import { describe, expect, it } from 'vitest';
+import { deleteUnrefreshableSessions } from '../../src/db/sessions';
+import { controlIdp, idpRefreshCalls, seedJob, sessionFor, testDb, type TestSession } from './helpers';
+
+const EXPIRED = -1000;
+
+function get(session: TestSession, path: string) {
+  return SELF.fetch(`https://example.com${path}`, { headers: { cookie: session.cookieHeader } });
+}
+
+function post(session: TestSession, path: string, body?: unknown) {
+  return SELF.fetch(`https://example.com${path}`, {
+    method: 'POST',
+    headers: { cookie: session.cookieHeader, 'x-csrf-token': session.csrfToken, 'content-type': 'application/json' },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  });
+}
+
+async function sessionRow(id: string) {
+  return testDb().selectFrom('sessions').selectAll().where('id', '=', id).executeTakeFirst();
+}
+
+describe('server-side console sessions', () => {
+  it('rejects a cookie whose signature does not verify', async () => {
+    const session = await sessionFor('sig-sub', 'Sig', [env.ROLE_MEMBER]);
+    const forged = session.cookieHeader.replace(/\.[^.;]+$/, '.AAAA');
+    const res = await SELF.fetch('https://example.com/api/console/me', { headers: { cookie: forged } });
+    expect(res.status).toBe(401);
+  });
+
+  it('401s when the session row is gone', async () => {
+    const session = await sessionFor('gone-sub', 'Gone', [env.ROLE_MEMBER]);
+    await testDb().deleteFrom('sessions').where('id', '=', session.sessionId).execute();
+    expect((await get(session, '/api/console/me')).status).toBe(401);
+  });
+
+  it('does not call the IdP while the access token is still valid', async () => {
+    const session = await sessionFor('fresh-sub', 'Fresh', [env.ROLE_MEMBER]);
+    expect((await get(session, '/api/console/me')).status).toBe(200);
+    expect(await idpRefreshCalls(session)).toBe(0);
+  });
+
+  it('treats a token inside the 30 second buffer as expired and refreshes it', async () => {
+    const session = await sessionFor('buffer-sub', 'Buffer', [env.ROLE_MEMBER], { accessExpiresInMs: 20_000 });
+    expect((await get(session, '/api/console/me')).status).toBe(200);
+    expect(await idpRefreshCalls(session)).toBe(1);
+    const row = await sessionRow(session.sessionId);
+    expect(Date.parse(row?.access_expires_at ?? '') - Date.now()).toBeGreaterThan(200_000);
+  });
+
+  it('refreshes an expired access token and stores the rotated refresh token', async () => {
+    const session = await sessionFor('rotate-sub', 'Rotate', [env.ROLE_MEMBER], { accessExpiresInMs: EXPIRED });
+    const before = await sessionRow(session.sessionId);
+    expect((await get(session, '/api/console/me')).status).toBe(200);
+    const after = await sessionRow(session.sessionId);
+    expect(after?.refresh_token_enc).not.toBe(before?.refresh_token_enc);
+    expect(after?.refresh_expires_at).not.toBeNull();
+    expect(after?.name).toBe('Rotate');
+    expect(after?.refresh_lock_until).toBeNull();
+  });
+
+  it('logs the user out on the first request after expiry when the IdP revoked the session', async () => {
+    const session = await sessionFor('revoked-sub', 'Revoked', [env.ROLE_MEMBER], { accessExpiresInMs: EXPIRED });
+    await controlIdp(session, { mode: 'revoked' });
+    const res = await get(session, '/api/console/me');
+    expect(res.status).toBe(401);
+    expect(await sessionRow(session.sessionId)).toBeUndefined();
+  });
+
+  it('keeps working on an unexpired access token after an IdP revocation (until it expires)', async () => {
+    const session = await sessionFor('grace-sub', 'Grace', [env.ROLE_MEMBER]);
+    await controlIdp(session, { mode: 'revoked' });
+    expect((await get(session, '/api/console/me')).status).toBe(200);
+  });
+
+  it('rejects a high-risk operation immediately and logs out when the IdP revoked the session', async () => {
+    const { job } = await seedJob({ name: 'High risk' });
+    const session = await sessionFor('risk-sub', 'Risk', [env.ROLE_ADMIN]);
+    await controlIdp(session, { mode: 'revoked' });
+
+    // The access token is still valid, so ordinary calls pass...
+    expect((await get(session, '/api/console/me')).status).toBe(200);
+    // ...but deleting forces a refresh, which fails.
+    const res = await SELF.fetch(`https://example.com/api/console/jobs/${job.id}`, {
+      method: 'DELETE',
+      headers: { cookie: session.cookieHeader, 'x-csrf-token': session.csrfToken, 'content-type': 'application/json' },
+      body: JSON.stringify({ confirmName: 'High risk' }),
+    });
+    expect(res.status).toBe(401);
+    expect(await sessionRow(session.sessionId)).toBeUndefined();
+    expect(await testDb().selectFrom('jobs').selectAll().where('id', '=', job.id).executeTakeFirst()).toBeDefined();
+    expect((await get(session, '/api/console/me')).status).toBe(401);
+  });
+
+  it('forces a refresh for high-risk operations even though the access token is valid', async () => {
+    const session = await sessionFor('force-sub', 'Force', [env.ROLE_ADMIN]);
+    const put = await SELF.fetch('https://example.com/api/console/settings', {
+      method: 'PUT',
+      headers: { cookie: session.cookieHeader, 'x-csrf-token': session.csrfToken, 'content-type': 'application/json' },
+      body: JSON.stringify({ locationPrefix: 'LOC-' }),
+    });
+    expect(put.status).toBe(200);
+    expect(await idpRefreshCalls(session)).toBe(1);
+  });
+
+  it('does not force a refresh for a CSV preview, only for the commit', async () => {
+    const session = await sessionFor('dry-sub', 'Dry', [env.ROLE_ADMIN]);
+    const send = (dryRun: string) =>
+      SELF.fetch(`https://example.com/api/console/skus/import?dryRun=${dryRun}`, {
+        method: 'POST',
+        headers: { cookie: session.cookieHeader, 'x-csrf-token': session.csrfToken, 'content-type': 'text/csv' },
+        body: 'sku,name\nSKU-DRY,Dry\n',
+      });
+    expect((await send('true')).status).toBe(200);
+    expect(await idpRefreshCalls(session)).toBe(0);
+    expect((await send('false')).status).toBe(200);
+    expect(await idpRefreshCalls(session)).toBe(1);
+  });
+
+  it('picks up a removed admin role at the next refresh', async () => {
+    const session = await sessionFor('demoted-sub', 'Demoted', [env.ROLE_ADMIN], { accessExpiresInMs: EXPIRED });
+    await controlIdp(session, { roles: [env.ROLE_MEMBER] });
+    const me = await (await get(session, '/api/console/me')).json<{ isAdmin: boolean; isMember: boolean }>();
+    expect(me).toMatchObject({ isAdmin: false, isMember: true });
+    expect(JSON.parse((await sessionRow(session.sessionId))?.roles ?? '[]')).toEqual([env.ROLE_MEMBER]);
+  });
+
+  it('applies the refreshed roles to a high-risk operation in the same request', async () => {
+    const { job } = await seedJob({ name: 'Demote mid-flight' });
+    // Still-valid access token claims admin, but the IdP has already taken the role away.
+    const session = await sessionFor('demoted2-sub', 'Demoted2', [env.ROLE_ADMIN]);
+    await controlIdp(session, { roles: [env.ROLE_MEMBER] });
+    const res = await post(session, `/api/console/jobs/${job.id}/refreeze`);
+    expect(res.status).toBe(403);
+  });
+
+  it('answers 503 and keeps the session when the IdP is unreachable', async () => {
+    const session = await sessionFor('down-sub', 'Down', [env.ROLE_MEMBER], { accessExpiresInMs: EXPIRED });
+    await controlIdp(session, { mode: 'down' });
+    const res = await get(session, '/api/console/me');
+    expect(res.status).toBe(503);
+    expect((await res.json<{ error: { code: string } }>()).error.code).toBe('idp_unavailable');
+    const row = await sessionRow(session.sessionId);
+    expect(row).toBeDefined();
+    expect(row?.refresh_lock_until).toBeNull();
+
+    // And it recovers once the IdP does.
+    await controlIdp(session, { mode: 'ok' });
+    expect((await get(session, '/api/console/me')).status).toBe(200);
+  });
+
+  it('calls the IdP once for 10 concurrent requests on one session, and nobody is logged out', async () => {
+    const session = await sessionFor('race-sub', 'Race', [env.ROLE_MEMBER], { accessExpiresInMs: EXPIRED });
+    // Slow enough that all ten requests overlap; the mock rejects a replayed (rotated) token.
+    await controlIdp(session, { delayMs: 300 });
+
+    const responses = await Promise.all(Array.from({ length: 10 }, () => get(session, '/api/console/me')));
+    expect(responses.map((r) => r.status)).toEqual(Array(10).fill(200));
+    expect(await idpRefreshCalls(session)).toBe(1);
+    expect(await sessionRow(session.sessionId)).toBeDefined();
+  });
+
+  it('calls the IdP once for concurrent high-risk requests on one session', async () => {
+    const { job } = await seedJob({ name: 'Concurrent risk' });
+    await post(await sessionFor('x', 'x', [env.ROLE_MEMBER]), `/api/console/jobs/${job.id}/close`);
+    const session = await sessionFor('race2-sub', 'Race2', [env.ROLE_ADMIN]);
+    await controlIdp(session, { delayMs: 300 });
+
+    const responses = await Promise.all(Array.from({ length: 5 }, () => post(session, `/api/console/jobs/${job.id}/refreeze`)));
+    expect(responses.map((r) => r.status)).toEqual(Array(5).fill(200));
+    expect(await idpRefreshCalls(session)).toBe(1);
+  });
+
+  it('logout deletes the session and clears the cookies', async () => {
+    const session = await sessionFor('logout-sub', 'Logout', [env.ROLE_MEMBER]);
+    const res = await SELF.fetch('https://example.com/auth/logout', { method: 'POST', headers: { cookie: session.cookieHeader } });
+    expect(res.status).toBe(200);
+    expect(await res.json<{ redirectTo: string }>()).toHaveProperty('redirectTo');
+    expect(res.headers.get('set-cookie')).toContain('st_session=');
+    expect(await sessionRow(session.sessionId)).toBeUndefined();
+    expect((await get(session, '/api/console/me')).status).toBe(401);
+  });
+
+  it('logout succeeds without a session', async () => {
+    const res = await SELF.fetch('https://example.com/auth/logout', { method: 'POST' });
+    expect(res.status).toBe(200);
+  });
+});
+
+describe('session cleanup (cron)', () => {
+  it('deletes only sessions that can no longer be refreshed', async () => {
+    const db = testDb();
+    const hour = 60 * 60 * 1000;
+    const day = 24 * hour;
+    const now = new Date();
+    const mk = async (sub: string, refreshExpiresAt: string | null, lastSeenAt: string) => {
+      const s = await sessionFor(sub, sub, [env.ROLE_MEMBER]);
+      await db
+        .updateTable('sessions')
+        .set({ refresh_expires_at: refreshExpiresAt, last_seen_at: lastSeenAt })
+        .where('id', '=', s.sessionId)
+        .execute();
+      return s.sessionId;
+    };
+    const iso = (offset: number) => new Date(now.getTime() + offset).toISOString();
+
+    const expiredRefresh = await mk('c1', iso(-hour), iso(0));
+    const validRefresh = await mk('c2', iso(hour), iso(-90 * day));
+    const nullStale = await mk('c3', null, iso(-31 * day));
+    const nullRecent = await mk('c4', null, iso(-29 * day));
+
+    await deleteUnrefreshableSessions(db, now);
+
+    const remaining = new Set((await db.selectFrom('sessions').select('id').execute()).map((r) => r.id));
+    expect(remaining.has(expiredRefresh)).toBe(false);
+    expect(remaining.has(nullStale)).toBe(false);
+    // A refreshable session is never expired by age alone, however long ago it was last seen.
+    expect(remaining.has(validRefresh)).toBe(true);
+    expect(remaining.has(nullRecent)).toBe(true);
+  });
+});

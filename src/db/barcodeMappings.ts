@@ -6,6 +6,7 @@ import type { BarcodeMappingsTable } from './schema';
 import type { MappingCsvDiffRow } from '../domain/csv';
 import { toEan13 } from '../domain/normalization';
 import { encodeCursor, decodeCursor } from '../shared/cursor';
+import { sql } from 'kysely';
 
 export async function listMappings(db: Db, search?: string): Promise<BarcodeMappingsTable[]> {
   let query = db.selectFrom('barcode_mappings').selectAll();
@@ -44,6 +45,24 @@ export async function conflictingMappings(db: Db): Promise<BarcodeMappingsTable[
   }
   const conflictingEans = new Set([...byEan.entries()].filter(([, skus]) => skus.size > 1).map(([ean]) => ean));
   return rows.filter((row) => conflictingEans.has(row.barcode_ean));
+}
+
+/**
+ * For each global mapping, how many unfinished jobs have a job mapping of their own for the same
+ * barcode (compared on the column the job resolves by, so EAN-mode jobs match on barcode_ean).
+ */
+export async function countOverridingJobs(db: Db): Promise<Map<string, number>> {
+  const result = await sql<{ id: string; jobs: number }>`
+    SELECT gm.id AS id, COUNT(DISTINCT jm.job_id) AS jobs
+    FROM barcode_mappings gm
+    JOIN job_barcode_mappings jm
+    JOIN jobs j ON j.id = jm.job_id
+    WHERE j.status != 'closed'
+      AND ((j.normalize_upc_ean = 1 AND jm.barcode_ean = gm.barcode_ean)
+        OR (j.normalize_upc_ean = 0 AND jm.barcode_norm = gm.barcode_norm))
+    GROUP BY gm.id
+  `.execute(db);
+  return new Map(result.rows.map((r) => [r.id, Number(r.jobs)]));
 }
 
 export interface NewMappingParams {

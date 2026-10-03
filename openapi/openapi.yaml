@@ -83,7 +83,15 @@ components:
         barcodes:
           type: array
           items:
-            type: string
+            type: object
+            properties:
+              barcode:
+                type: string
+              source:
+                $ref: "#/components/schemas/ResolutionSource"
+            required:
+              - barcode
+              - source
         unknownReason:
           type:
             - string
@@ -100,6 +108,56 @@ components:
         - quantity
         - barcodes
         - unknownReason
+    ResolutionSource:
+      type:
+        - string
+        - "null"
+      enum:
+        - job_mapping
+        - global_mapping
+        - sku_ref
+        - null
+    JobMapping:
+      allOf:
+        - $ref: "#/components/schemas/Mapping"
+        - type: object
+          properties:
+            jobId:
+              type: string
+            promotedAt:
+              type:
+                - string
+                - "null"
+          required:
+            - jobId
+            - promotedAt
+    Mapping:
+      type: object
+      properties:
+        id:
+          type: string
+        barcodeNorm:
+          type: string
+        barcodeEan:
+          type: string
+        sku:
+          type: string
+        note:
+          type:
+            - string
+            - "null"
+        createdAt:
+          type: string
+        updatedAt:
+          type: string
+      required:
+        - id
+        - barcodeNorm
+        - barcodeEan
+        - sku
+        - note
+        - createdAt
+        - updatedAt
     ScanEvent:
       type: object
       properties:
@@ -192,33 +250,6 @@ components:
         - name
         - deletedAt
         - deletedBySub
-    Mapping:
-      type: object
-      properties:
-        id:
-          type: string
-        barcodeNorm:
-          type: string
-        barcodeEan:
-          type: string
-        sku:
-          type: string
-        note:
-          type:
-            - string
-            - "null"
-        createdAt:
-          type: string
-        updatedAt:
-          type: string
-      required:
-        - id
-        - barcodeNorm
-        - barcodeEan
-        - sku
-        - note
-        - createdAt
-        - updatedAt
     Sku:
       type: object
       properties:
@@ -242,9 +273,14 @@ components:
           enum:
             - job
             - mapping
+            - job_mapping
             - sku_ref
         entityId:
           type: string
+        jobId:
+          type:
+            - string
+            - "null"
         change:
           type: string
           enum:
@@ -257,6 +293,7 @@ components:
             - archived
             - unarchived
             - deleted
+            - promoted
         actor:
           type: string
         at:
@@ -265,6 +302,7 @@ components:
         - seq
         - entityType
         - entityId
+        - jobId
         - change
         - actor
         - at
@@ -384,7 +422,8 @@ paths:
           in: path
       responses:
         "200":
-          description: Per-SKU and unknown lines
+          description: Per-SKU and unknown lines; each barcode carries the layer that
+            resolved it
           content:
             application/json:
               schema:
@@ -399,6 +438,47 @@ paths:
                 required:
                   - frozen
                   - lines
+        "401":
+          description: Missing or invalid bearer token
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "403":
+          description: Missing the required API role
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "404":
+          description: Job not found
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+  /jobs/{id}/mappings:
+    get:
+      parameters:
+        - schema:
+            type: string
+          required: true
+          name: id
+          in: path
+      responses:
+        "200":
+          description: Mappings that apply only to this job (they override the global
+            mappings)
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  mappings:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/JobMapping"
+                required:
+                  - mappings
         "401":
           description: Missing or invalid bearer token
           content:
@@ -526,7 +606,7 @@ paths:
           in: query
       responses:
         "200":
-          description: Barcode mappings
+          description: Global barcode mappings
           content:
             application/json:
               schema:

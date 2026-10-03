@@ -3,20 +3,29 @@ import type { JWTPayload } from 'jose';
 import { deleteCookie, getCookie, setCookie } from 'hono/cookie';
 import type { AppBindings } from '../app-context';
 import {
+  MissingRefreshTokenError,
   buildAuthorizationUrl,
   buildEndSessionUrl,
   completeLogin,
   generatePkce,
   getDiscovery,
   randomState,
+  revokeRefreshToken,
 } from '../../auth/oidcConsole';
 import { bytesToBase64Url } from '../../auth/base64';
 import { decryptJwe, encryptJwe } from '../../auth/sessionJwe';
-import { CSRF_COOKIE, SESSION_COOKIE } from '../consoleAuth';
-import { badRequest } from '../errors';
+import { createSessionCookie, readSessionCookie } from '../../auth/sessionCookie';
+import { decryptToken, encryptToken } from '../../auth/scannerToken';
+import { deleteSession, getSession, insertSession } from '../../db/sessions';
+import { CSRF_COOKIE, SESSION_COOKIE, clearSessionCookies } from '../consoleAuth';
+import { AppError, badRequest } from '../errors';
 
 const OAUTH_STATE_COOKIE = 'st_oauth';
-const SESSION_LIFETIME = '8h';
+/**
+ * Sessions have no fixed lifetime (refresh decides), so the cookies are persistent with the
+ * longest lifetime browsers honor rather than a deliberate limit.
+ */
+const COOKIE_MAX_AGE = 400 * 24 * 60 * 60;
 
 interface OAuthStateClaims extends JWTPayload {
   state: string;
@@ -71,39 +80,63 @@ export const authRoutes = new Hono<AppBindings>()
     });
     if (saved.state !== state) throw badRequest('invalid_callback', 'State mismatch');
 
-    const identity = await completeLogin(c.env, {
+    const { identity, tokens } = await completeLogin(c.env, {
       code,
       redirectUri: saved.redirectUri,
       codeVerifier: saved.codeVerifier,
+    }).catch((err: unknown) => {
+      if (err instanceof MissingRefreshTokenError) throw new AppError(500, 'idp_misconfigured', err.message);
+      throw err;
     });
 
     const csrfToken = bytesToBase64Url(crypto.getRandomValues(new Uint8Array(24)));
-    const sessionJwe = await encryptJwe(
-      { sub: identity.sub, name: identity.name, roles: identity.roles, csrf: csrfToken },
-      c.env.SESSION_SECRET,
-      SESSION_LIFETIME,
-    );
-    setCookie(c, SESSION_COOKIE, sessionJwe, {
+    const { cookieValue, sessionId } = await createSessionCookie(c.env.SESSION_SECRET);
+    const now = new Date().toISOString();
+    await insertSession(c.get('db'), {
+      id: sessionId,
+      sub: identity.sub,
+      name: identity.name,
+      roles: JSON.stringify(identity.roles),
+      refresh_token_enc: await encryptToken(tokens.refreshToken, c.env.TOKEN_ENC_KEY),
+      access_token_enc: await encryptToken(tokens.accessToken, c.env.TOKEN_ENC_KEY),
+      access_expires_at: tokens.accessExpiresAt,
+      csrf_token: csrfToken,
+      created_at: now,
+      last_seen_at: now,
+      refresh_expires_at: tokens.refreshExpiresAt,
+      refresh_lock_until: null,
+    });
+
+    setCookie(c, SESSION_COOKIE, cookieValue, {
       httpOnly: true,
       secure: true,
       sameSite: 'Lax',
       path: '/',
-      maxAge: 8 * 60 * 60,
+      maxAge: COOKIE_MAX_AGE,
     });
     setCookie(c, CSRF_COOKIE, csrfToken, {
       httpOnly: false,
       secure: true,
       sameSite: 'Lax',
       path: '/',
-      maxAge: 8 * 60 * 60,
+      maxAge: COOKIE_MAX_AGE,
     });
 
     return c.redirect(new URL('/app', c.env.PUBLIC_BASE_URL).toString());
   })
   .post('/logout', async (c) => {
-    deleteCookie(c, SESSION_COOKIE, { path: '/' });
-    deleteCookie(c, CSRF_COOKIE, { path: '/' });
-    const discovery = await getDiscovery(c.env.OIDC_ISSUER);
-    const endSessionUrl = buildEndSessionUrl(discovery, c.env.PUBLIC_BASE_URL);
+    // Works even when the access token is stale or the IdP is down: logging out must never fail.
+    const cookie = getCookie(c, SESSION_COOKIE);
+    const sessionId = cookie ? await readSessionCookie(cookie, c.env.SESSION_SECRET) : null;
+    const row = sessionId ? await getSession(c.get('db'), sessionId) : undefined;
+    if (row) {
+      await deleteSession(c.get('db'), row.id);
+      const refreshToken = await decryptToken(row.refresh_token_enc, c.env.TOKEN_ENC_KEY).catch(() => null);
+      if (refreshToken) await revokeRefreshToken(c.env, refreshToken);
+    }
+    clearSessionCookies(c);
+
+    const discovery = await getDiscovery(c.env.OIDC_ISSUER).catch(() => null);
+    const endSessionUrl = discovery ? buildEndSessionUrl(discovery, c.env.PUBLIC_BASE_URL) : null;
     return c.json({ redirectTo: endSessionUrl ?? c.env.PUBLIC_BASE_URL });
   });

@@ -62,6 +62,7 @@ CREATE TABLE job_result_lines (
   sku text,
   display_name text,
   quantity integer NOT NULL,
+  -- JSON array of { "barcode", "source" }, source being job_mapping, global_mapping or sku_ref (null for unknown lines)
   barcodes text NOT NULL,
   unknown_reason text CHECK (unknown_reason IS NULL OR unknown_reason IN ('unmapped', 'ambiguous')),
   frozen_at text NOT NULL,
@@ -96,19 +97,22 @@ INSERT INTO settings (key, value) VALUES ('location_prefix', 'LOC-');
 
 CREATE TABLE change_log (
   seq INTEGER PRIMARY KEY AUTOINCREMENT,
-  entity_type text NOT NULL CHECK (entity_type IN ('job', 'mapping', 'sku_ref')),
+  entity_type text NOT NULL CHECK (entity_type IN ('job', 'mapping', 'job_mapping', 'sku_ref')),
   entity_id text NOT NULL,
+  job_id text,
   change text NOT NULL CHECK (
     change IN (
       'created', 'updated', 'status_changed', 'events_appended',
-      'corrected', 'refrozen', 'archived', 'unarchived', 'deleted'
+      'corrected', 'refrozen', 'archived', 'unarchived', 'deleted', 'promoted'
     )
   ),
   actor text NOT NULL,
+  reason text,
   at text NOT NULL
 );
 
 CREATE INDEX idx_change_log_entity ON change_log (entity_type, entity_id);
+CREATE INDEX idx_change_log_job ON change_log (job_id);
 
 CREATE TABLE job_tombstones (
   job_id text PRIMARY KEY,
@@ -116,3 +120,38 @@ CREATE TABLE job_tombstones (
   deleted_at text NOT NULL,
   deleted_by_sub text NOT NULL
 );
+
+CREATE TABLE sessions (
+  id text PRIMARY KEY,
+  sub text NOT NULL,
+  name text NOT NULL,
+  roles text NOT NULL,
+  refresh_token_enc text NOT NULL,
+  access_token_enc text NOT NULL,
+  access_expires_at text NOT NULL,
+  csrf_token text NOT NULL,
+  created_at text NOT NULL,
+  last_seen_at text NOT NULL,
+  refresh_expires_at text,
+  -- Lease taken by the one request that is currently refreshing this session against the IdP.
+  refresh_lock_until text
+);
+
+CREATE INDEX idx_sessions_sub ON sessions (sub);
+CREATE INDEX idx_sessions_refresh_expires ON sessions (refresh_expires_at);
+
+CREATE TABLE job_barcode_mappings (
+  id text PRIMARY KEY,
+  job_id text NOT NULL REFERENCES jobs (id),
+  barcode_norm text NOT NULL,
+  barcode_ean text NOT NULL,
+  sku text NOT NULL,
+  note text,
+  created_by_sub text NOT NULL,
+  created_at text NOT NULL,
+  updated_at text NOT NULL,
+  promoted_at text
+);
+
+CREATE UNIQUE INDEX idx_job_barcode_mappings_norm ON job_barcode_mappings (job_id, barcode_norm);
+CREATE INDEX idx_job_barcode_mappings_ean ON job_barcode_mappings (job_id, barcode_ean);

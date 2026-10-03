@@ -25,7 +25,9 @@ export default function RequireAuth() {
   if (error) {
     return (
       <Center minH="60vh">
-        Failed to load your session. Try reloading the page.
+        {error instanceof ApiError && error.status === 503
+          ? `${error.message} Your session is kept; reload in a moment.`
+          : 'Failed to load your session. Try reloading the page.'}
       </Center>
     );
   }

@@ -1,7 +1,7 @@
-import { Hono } from 'hono';
+import { Hono, type Context } from 'hono';
 import type { AppBindings } from '../../app-context';
 import { badRequest, forbidden } from '../../errors';
-import { requireRole } from '../../roleGuard';
+import { requireRole, requireRoleFresh } from '../../roleGuard';
 import { applySkuCsvImport, listSkuRefs } from '../../../db/skuRefs';
 import { diffSkuCsv, parseSkuCsv, toCsv, withBom } from '../../../domain/csv';
 
@@ -12,7 +12,7 @@ export const skusRoutes = new Hono<AppBindings>()
     const filtered = needle ? rows.filter((r) => r.sku.toLowerCase().includes(needle) || r.name.toLowerCase().includes(needle)) : rows;
     return c.json({ skus: filtered });
   })
-  .post('/import', requireRole('admin'), async (c) => {
+  .post('/import', requireRoleFresh('admin', { skip: (c: Context<AppBindings>) => c.req.query('dryRun') !== 'false' }), async (c) => {
     const db = c.get('db');
     const dryRun = c.req.query('dryRun') !== 'false';
     const text = await c.req.text();

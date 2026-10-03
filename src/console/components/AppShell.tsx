@@ -24,7 +24,7 @@ import { logout } from '../api/auth';
 
 const LINKS = [
   { to: '/jobs', label: 'Jobs', icon: LuWarehouse, adminOnly: false },
-  { to: '/mappings', label: 'Barcode mappings', icon: LuTags, adminOnly: false },
+  { to: '/mappings', label: 'Global mappings', icon: LuTags, adminOnly: false },
   { to: '/skus', label: 'SKU reference', icon: LuPackageSearch, adminOnly: false },
   { to: '/settings', label: 'Settings', icon: LuSettings, adminOnly: true },
 ];

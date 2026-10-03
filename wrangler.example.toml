@@ -33,6 +33,11 @@ name = "RATE_LIMIT_BAD_TOKEN"
 namespace_id = "1002"
 simple = { limit = 10, period = 60 }
 
+# Hourly cleanup of console sessions that can no longer be refreshed (expired refresh token, or
+# no known expiry and unused for 30 days). Sessions that can still refresh are never touched.
+[triggers]
+crons = ["0 * * * *"]
+
 [vars]
 # Base URL this Worker is deployed at; used to build scanner join URLs and the OIDC redirect URI.
 PUBLIC_BASE_URL = "https://scantally.example.workers.dev"
@@ -52,5 +57,6 @@ API_AUDIENCE = "scantally-api"
 
 # Secrets (set with `wrangler secret put <NAME>`, never store these as [vars]):
 #   OIDC_CLIENT_SECRET  - console OIDC confidential client secret
-#   SESSION_SECRET      - console session cookie signing/encryption key
-#   TOKEN_ENC_KEY       - AES-GCM key used to re-display scanner join tokens
+#   SESSION_SECRET      - signs the console session ID cookie (and the short-lived OAuth state cookie)
+#   TOKEN_ENC_KEY       - AES-GCM key (base64, 32 bytes) for scanner join tokens and for the IdP
+#                         refresh/access tokens stored in the `sessions` table

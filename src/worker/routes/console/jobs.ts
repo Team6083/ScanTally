@@ -1,11 +1,12 @@
 import { Hono, type Context } from 'hono';
 import type { AppBindings } from '../../app-context';
 import { badRequest, forbidden, invalidTransition, notFound } from '../../errors';
-import { requireRole } from '../../roleGuard';
+import { reauthenticateAndRecheck, requireRole, requireRoleFresh, sessionHasRole } from '../../roleGuard';
+import { jobDto, requireJob } from './helpers';
+import { jobMappingsRoutes } from './jobMappings';
 import {
   createJob,
   deleteJobCascade,
-  getJob,
   listJobs,
   regenerateToken,
   setJobArchived,
@@ -30,31 +31,6 @@ import { checkStatusTransition, lateDecisionRequiredRole } from '../../../domain
 import { normalizeBarcode } from '../../../domain/normalization';
 import { toCsv, withBom } from '../../../domain/csv';
 import { createJobBody, patchJobBody, lateDecisionsBody, correctionBody, deleteJobBody } from '../../../shared/schemas/console';
-import type { JobsTable } from '../../../db/schema';
-import type { Db } from '../../../db/client';
-
-async function requireJob(db: Db, id: string | undefined): Promise<JobsTable> {
-  const job = id ? await getJob(db, id) : undefined;
-  if (!job) throw notFound('Job not found');
-  return job;
-}
-
-function jobDto(job: JobsTable) {
-  return {
-    id: job.id,
-    name: job.name,
-    description: job.description,
-    status: job.status,
-    normalizeUpcEan: job.normalize_upc_ean === 1,
-    archived: job.archived === 1,
-    createdBySub: job.created_by_sub,
-    createdByName: job.created_by_name,
-    createdAt: job.created_at,
-    updatedAt: job.updated_at,
-    closedAt: job.closed_at,
-    closedBySub: job.closed_by_sub,
-  };
-}
 
 export const jobsRoutes = new Hono<AppBindings>()
   .get('/', requireRole('member'), async (c) => {
@@ -98,6 +74,7 @@ export const jobsRoutes = new Hono<AppBindings>()
     const joinUrl = new URL(`/s/${token}`, c.env.PUBLIC_BASE_URL).toString();
     return c.json({ job: jobDto(job), joinUrl }, 201);
   })
+  .route('/:id/mappings', jobMappingsRoutes)
   .get('/:id', requireRole('member'), async (c) => {
     const job = await requireJob(c.get('db'), c.req.param('id'));
     return c.json({ job: jobDto(job) });
@@ -173,7 +150,8 @@ export const jobsRoutes = new Hono<AppBindings>()
     const job = await requireJob(c.get('db'), c.req.param('id'));
     const cursor = Number(c.req.query('cursor') ?? '0');
     const all = await listChangesAfter(c.get('db'), Number.isFinite(cursor) ? cursor : 0, 200);
-    const scoped = all.filter((row) => row.entity_type === 'job' && row.entity_id === job.id);
+    // Job changes plus changes to this job's own mappings, which also move its summary.
+    const scoped = all.filter((row) => row.job_id === job.id);
     const last = scoped[scoped.length - 1];
     return c.json({ changes: scoped, nextCursor: last ? last.seq : cursor });
   })
@@ -210,13 +188,11 @@ export const jobsRoutes = new Hono<AppBindings>()
     const session = c.get('session');
     if (!session) throw forbidden();
     const requiredRole = lateDecisionRequiredRole(job.status);
-    const allowed =
-      requiredRole === 'member'
-        ? session.roles.includes(c.env.ROLE_MEMBER) || session.roles.includes(c.env.ROLE_ADMIN)
-        : session.roles.includes(c.env.ROLE_ADMIN);
-    if (!allowed) throw forbidden(`Requires the ${requiredRole} role`);
+    if (!sessionHasRole(c, requiredRole)) throw forbidden(`Requires the ${requiredRole} role`);
 
     const body = lateDecisionsBody.parse(await c.req.json());
+    // Deciding late events on a finished job changes its frozen result, i.e. it is a correction.
+    if (job.status === 'closed') await reauthenticateAndRecheck(c, 'admin');
     const now = new Date().toISOString();
     await applyLateDecisions(c.env.DB, db, job.id, body.eventIds, body.decision, session.sub, now);
 
@@ -226,7 +202,7 @@ export const jobsRoutes = new Hono<AppBindings>()
     }
     return c.json({ ok: true });
   })
-  .post('/:id/corrections', requireRole('admin'), async (c) => {
+  .post('/:id/corrections', requireRoleFresh('admin'), async (c) => {
     const db = c.get('db');
     const job = await requireJob(db, c.req.param('id'));
     const check = checkStatusTransition('correctionOrVoid', job.status);
@@ -305,7 +281,7 @@ export const jobsRoutes = new Hono<AppBindings>()
     await refreeze(c.env.DB, db, job.id, lines, session.sub, now);
     return c.json({ ok: true });
   })
-  .post('/:id/refreeze', requireRole('admin'), async (c) => {
+  .post('/:id/refreeze', requireRoleFresh('admin'), async (c) => {
     const db = c.get('db');
     const job = await requireJob(db, c.req.param('id'));
     const check = checkStatusTransition('refreeze', job.status);
@@ -318,7 +294,7 @@ export const jobsRoutes = new Hono<AppBindings>()
   })
   .post('/:id/archive', requireRole('admin'), (c) => setArchived(c, true))
   .post('/:id/unarchive', requireRole('admin'), (c) => setArchived(c, false))
-  .delete('/:id', requireRole('admin'), async (c) => {
+  .delete('/:id', requireRoleFresh('admin'), async (c) => {
     const db = c.get('db');
     const job = await requireJob(db, c.req.param('id'));
     const body = deleteJobBody.parse(await c.req.json());
@@ -337,7 +313,7 @@ export const jobsRoutes = new Hono<AppBindings>()
         : await computeLiveSummary(db, job.id, job.normalize_upc_ean === 1);
     const rows = [
       ['line_type', 'sku', 'name', 'quantity', 'barcodes'],
-      ...lines.map((l) => [l.lineType, l.sku ?? '', l.displayName, String(l.quantity), l.barcodes.join('|')]),
+      ...lines.map((l) => [l.lineType, l.sku ?? '', l.displayName, String(l.quantity), l.barcodes.map((b) => b.barcode).join('|')]),
     ];
     return csvResponse(c, `job-${job.id}-summary.csv`, withBom(toCsv(rows)));
   })
