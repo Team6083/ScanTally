@@ -123,6 +123,15 @@ describe('parseSkuCsv / diffSkuCsv', () => {
       { status: 'remove', sku: 'SKU-9', name: 'Discontinued' },
     ]);
   });
+
+  it('rejects repeated SKUs after the first occurrence', () => {
+    const { rows } = parseSkuCsv(['sku,name', 'SKU-1,First', 'SKU-1,Second'].join('\n'));
+
+    expect(diffSkuCsv(rows, [])).toEqual([
+      { status: 'add', rowNumber: 2, sku: 'SKU-1', name: 'First' },
+      { status: 'rejected', rowNumber: 3, sku: 'SKU-1', reason: 'duplicate_sku' },
+    ]);
+  });
 });
 
 describe('toCsv / withBom', () => {

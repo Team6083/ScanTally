@@ -221,7 +221,7 @@ export type SkuCsvDiffRow =
   | { status: 'add'; rowNumber: number; sku: string; name: string }
   | { status: 'change'; rowNumber: number; sku: string; name: string; previousName: string }
   | { status: 'unchanged'; rowNumber: number; sku: string; name: string }
-  | { status: 'rejected'; rowNumber: number; sku: string; reason: 'missing_sku' | 'missing_name' }
+  | { status: 'rejected'; rowNumber: number; sku: string; reason: 'missing_sku' | 'missing_name' | 'duplicate_sku' }
   | { status: 'remove'; sku: string; name: string };
 
 export function diffSkuCsv(rows: SkuCsvRow[], existing: ExistingSkuRef[]): SkuCsvDiffRow[] {
@@ -236,6 +236,10 @@ export function diffSkuCsv(rows: SkuCsvRow[], existing: ExistingSkuRef[]): SkuCs
     }
     if (r.name.length === 0) {
       diff.push({ status: 'rejected', rowNumber: r.rowNumber, sku: r.sku, reason: 'missing_name' });
+      continue;
+    }
+    if (seen.has(r.sku)) {
+      diff.push({ status: 'rejected', rowNumber: r.rowNumber, sku: r.sku, reason: 'duplicate_sku' });
       continue;
     }
     seen.add(r.sku);
