@@ -56,6 +56,18 @@ npm run build:scanner && npm run build:console
 npx wrangler deploy
 ```
 
+### Automatic deployment
+
+`.github/workflows/deploy.yml` deploys on every push to `main` (and on manual dispatch): it builds both UIs, applies D1 migrations, then runs `wrangler deploy`. Because `wrangler.toml` is not committed, the workflow writes it from a secret. In the repo's Settings → Secrets, add:
+
+| Secret | Value |
+| --- | --- |
+| `CLOUDFLARE_API_TOKEN` | API token with "Edit Cloudflare Workers" plus D1 Edit permissions |
+| `CLOUDFLARE_ACCOUNT_ID` | Your Cloudflare account ID |
+| `WRANGLER_TOML` | The full contents of your filled-in `wrangler.toml` |
+
+The runtime secrets (`OIDC_CLIENT_SECRET`, `SESSION_SECRET`, `TOKEN_ENC_KEY`) are set once with `wrangler secret put` and persist on the Worker, so CI doesn't need them. The job uses a `production` environment, so you can require reviewer approval for each deploy. Since migrations run before the new code goes live, keep them backward compatible with the previous Worker version.
+
 The `[[ratelimits]]` bindings in `wrangler.example.toml` throttle `/api/scan/*` per client IP (120 requests/minute, and 10/minute for invalid tokens). Cloudflare WAF rate-limiting rules in front are a sensible extra layer. Back up D1 with Time Travel or `wrangler d1 export`.
 
 ### OIDC setup
@@ -114,7 +126,7 @@ npm run test:integration      # integration tests (real D1 + Workers runtime via
 npm run check:scanner-es2017  # CI guard: scanner bundle must contain only ES2017 syntax
 ```
 
-Not done yet: Playwright end-to-end tests, an optional `deploy.yml` workflow, and UI languages other than English.
+Not done yet: Playwright end-to-end tests and UI languages other than English.
 
 ## License
 
