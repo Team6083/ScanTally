@@ -25,7 +25,7 @@ import {
 import { computeLiveSummary } from '../../../db/summary';
 import { frozenLineToSummary, getFrozenLines } from '../../../db/jobResultLines';
 import { closeAndFreeze, refreeze } from '../../../db/freeze';
-import { listChangesAfter } from '../../../db/changeLogQueries';
+import { listJobChangesAfter } from '../../../db/changeLogQueries';
 import { decryptToken } from '../../../auth/scannerToken';
 import { checkStatusTransition, lateDecisionRequiredRole } from '../../../domain/lifecycle';
 import { normalizeBarcode } from '../../../domain/normalization';
@@ -149,9 +149,8 @@ export const jobsRoutes = new Hono<AppBindings>()
   .get('/:id/changes', requireRole('member'), async (c) => {
     const job = await requireJob(c.get('db'), c.req.param('id'));
     const cursor = Number(c.req.query('cursor') ?? '0');
-    const all = await listChangesAfter(c.get('db'), Number.isFinite(cursor) ? cursor : 0, 200);
     // Job changes plus changes to this job's own mappings, which also move its summary.
-    const scoped = all.filter((row) => row.job_id === job.id);
+    const scoped = await listJobChangesAfter(c.get('db'), job.id, Number.isFinite(cursor) ? cursor : 0, 200);
     const last = scoped[scoped.length - 1];
     return c.json({ changes: scoped, nextCursor: last ? last.seq : cursor });
   })
