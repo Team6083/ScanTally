@@ -66,7 +66,7 @@ npx wrangler deploy
 | `CLOUDFLARE_ACCOUNT_ID` | Your Cloudflare account ID |
 | `WRANGLER_TOML` | The full contents of your filled-in `wrangler.toml` |
 
-The runtime secrets (`OIDC_CLIENT_SECRET`, `SESSION_SECRET`, `TOKEN_ENC_KEY`) are set once with `wrangler secret put` and persist on the Worker, so CI doesn't need them. The job uses a `production` environment, so you can require reviewer approval for each deploy. Since migrations run before the new code goes live, keep them backward compatible with the previous Worker version.
+The runtime secrets (`OIDC_CLIENT_SECRET`, `SESSION_SECRET`, `TOKEN_ENC_KEY`) are set once with `wrangler secret put` and persist on the Worker, so CI doesn't need them. The job uses a `cf-production` environment, so you can require reviewer approval for each deploy. Since migrations run before the new code goes live, keep them backward compatible with the previous Worker version.
 
 The `[[ratelimits]]` bindings in `wrangler.example.toml` throttle `/api/scan/*` per client IP (120 requests/minute, and 10/minute for invalid tokens). Cloudflare WAF rate-limiting rules in front are a sensible extra layer. Back up D1 with Time Travel or `wrangler d1 export`.
 
