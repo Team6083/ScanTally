@@ -42,9 +42,16 @@ export function buildAuthorizationUrl(params: {
   return url.toString();
 }
 
-export function buildEndSessionUrl(discovery: OidcDiscovery, postLogoutRedirectUri: string): string | null {
+export function buildEndSessionUrl(
+  discovery: OidcDiscovery,
+  clientId: string,
+  postLogoutRedirectUri: string,
+): string | null {
   if (!discovery.end_session_endpoint) return null;
   const url = new URL(discovery.end_session_endpoint);
+  // We keep no ID token, so identify the client instead of sending id_token_hint (OIDC RP-Initiated
+  // Logout allows this; Keycloak requires one of the two when post_logout_redirect_uri is present).
+  url.searchParams.set('client_id', clientId);
   url.searchParams.set('post_logout_redirect_uri', postLogoutRedirectUri);
   return url.toString();
 }

@@ -137,6 +137,6 @@ export const authRoutes = new Hono<AppBindings>()
     clearSessionCookies(c);
 
     const discovery = await getDiscovery(c.env.OIDC_ISSUER).catch(() => null);
-    const endSessionUrl = discovery ? buildEndSessionUrl(discovery, c.env.PUBLIC_BASE_URL) : null;
+    const endSessionUrl = discovery ? buildEndSessionUrl(discovery, c.env.OIDC_CLIENT_ID, c.env.PUBLIC_BASE_URL) : null;
     return c.json({ redirectTo: endSessionUrl ?? c.env.PUBLIC_BASE_URL });
   });

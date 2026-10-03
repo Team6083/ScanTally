@@ -45,7 +45,7 @@ CSV previews (`dryRun=true`) change nothing and skip the check; the commit does 
 
 ### Logout
 
-Signing out deletes the session, revokes the refresh token at the IdP's `revocation_endpoint` (if the discovery document lists one), and redirects to the `end_session_endpoint` (if listed).
+Signing out deletes the session, revokes the refresh token at the IdP's `revocation_endpoint` (if the discovery document lists one), and redirects to the `end_session_endpoint` (if listed) with `client_id` and `post_logout_redirect_uri=<PUBLIC_BASE_URL>`. ScanTally stores no ID token, so it sends `client_id` instead of `id_token_hint`. Add `<PUBLIC_BASE_URL>` to the client's **Valid post logout redirect URIs**, otherwise Keycloak refuses the redirect.
 
 ### Cleanup
 
