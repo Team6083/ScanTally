@@ -30,6 +30,15 @@ jobs:
       - name: Integration tests
         run: npm run test:integration
 
+      - name: Build scanner client
+        run: npm run build:scanner
+
+      - name: Check scanner bundle is ES2017
+        run: npm run check:scanner-es2017
+
+      - name: Build admin console
+        run: npm run build:console
+
       - name: Build (dry run)
         run: |
           cp wrangler.example.toml wrangler.toml
