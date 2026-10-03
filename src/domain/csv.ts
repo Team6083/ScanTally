@@ -1,7 +1,6 @@
 /**
  * CSV parsing and dry-run diffing for barcode mapping and SKU reference imports.
- * Pure, no I/O — see spec.md "Admin console" CSV formats and "Barcode normalization" location
- * prefix rule.
+ * Pure, no I/O.
  */
 
 import { normalizeBarcode } from './normalization';

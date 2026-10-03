@@ -1,8 +1,7 @@
 /**
- * Job status transition rules. Pure, no I/O — see spec.md "Scan job lifecycle".
+ * Job status transition rules. Pure, no I/O.
  *
- * Role requirements (member vs admin) are enforced by route middleware per the spec's API
- * table; the one status-dependent exception is late-decisions, handled by
+ * Role requirements (member vs admin) are enforced by route middleware per API route; the one status-dependent exception is late-decisions, handled by
  * lateDecisionRequiredRole() below.
  */
 

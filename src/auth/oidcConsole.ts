@@ -1,6 +1,5 @@
 /**
- * Console login: Authorization Code + PKCE against the configured OIDC issuer. See spec.md
- * "Console users (generic OIDC; Keycloak is the reference IdP)".
+ * Console login: Authorization Code + PKCE against the configured OIDC issuer.
  */
 
 import { createRemoteJWKSet, jwtVerify, type JWTVerifyGetKey } from 'jose';

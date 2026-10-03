@@ -1,4 +1,4 @@
-/** OIDC discovery document, cached per-issuer for an hour (spec.md "External systems"). */
+/** OIDC discovery document, cached per-issuer for an hour. */
 
 export interface OidcDiscovery {
   issuer: string;

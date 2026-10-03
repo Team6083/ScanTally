@@ -21,7 +21,7 @@ directory = "./public"
 binding = "ASSETS"
 run_worker_first = ["/s/*", "/app", "/app/*", "!/app/assets/*"]
 
-# Workers Rate Limiting bindings (see docs/deploy-cloudflare.md).
+# Workers Rate Limiting bindings (see the README).
 # namespace_id only needs to be unique within this Worker.
 [[ratelimits]]
 name = "RATE_LIMIT_SCAN"

@@ -1,4 +1,4 @@
-/** Worker bindings/vars/secrets, per spec.md "Configuration". */
+/** Worker bindings/vars/secrets. */
 export interface Env {
   DB: D1Database;
   ASSETS: Fetcher;

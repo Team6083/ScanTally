@@ -2,7 +2,7 @@ import type { MiddlewareHandler } from 'hono';
 import type { AppBindings } from './app-context';
 import { forbidden, unauthorized } from './errors';
 
-/** Admin implies member (spec.md "Console users"). */
+/** Admin implies member. */
 export function requireRole(role: 'member' | 'admin'): MiddlewareHandler<AppBindings> {
   return async (c, next) => {
     const session = c.get('session');

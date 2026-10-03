@@ -1,4 +1,4 @@
--- ScanTally v1 schema. See spec.md "Data model" for the authoritative description.
+-- ScanTally v1 schema.
 -- IDs are ULIDs unless noted. Timestamps are UTC ISO-8601 strings with milliseconds.
 
 CREATE TABLE jobs (

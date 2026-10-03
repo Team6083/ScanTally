@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import { Parser } from 'acorn';
 
 /**
- * CI guard (spec.md "CI (GitHub Actions)"): fails if the built scanner bundle contains syntax
+ * CI guard: fails if the built scanner bundle contains syntax
  * newer than ES2017, which the FZ-N1's old Chrome can't run. esbuild's target already downlevels
  * this at build time; this only catches a future build misconfiguration regressing it.
  */

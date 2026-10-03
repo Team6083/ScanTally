@@ -1,5 +1,5 @@
 /**
- * Barcode normalization. Pure, no I/O - see spec.md "Barcode normalization and resolution".
+ * Barcode normalization. Pure, no I/O.
  */
 
 export const MAX_BARCODE_LENGTH = 128;

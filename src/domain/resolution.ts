@@ -1,5 +1,5 @@
 /**
- * Barcode -> SKU resolution. Pure, no I/O — see spec.md "Barcode normalization and resolution".
+ * Barcode -> SKU resolution. Pure, no I/O.
  *
  * Callers fetch the candidate mapping rows and whether the key exactly matches a sku_refs row,
  * then pass that data in here; this module only implements the decision rules.

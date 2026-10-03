@@ -1,7 +1,6 @@
 /**
  * Scanner join token: 32 random bytes, base64url. Stored as a SHA-256 hash for lookup, plus an
- * AES-GCM ciphertext so the console can re-display it for the QR code. See spec.md "Scanner
- * token".
+ * AES-GCM ciphertext so the console can re-display it for the QR code.
  */
 
 import { base64StdToBytes, base64UrlToBytes, bytesToBase64Url, bytesToHex } from './base64';

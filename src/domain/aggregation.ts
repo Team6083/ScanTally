@@ -1,7 +1,7 @@
 /**
  * Builds per-SKU / unknown summary lines from scan_events. Pure, no I/O.
  *
- * Totals rule (spec.md "Data model"): an event counts if it is not voided and either
+ * Totals rule: an event counts if it is not voided and either
  * late = 0 or late_decision = 'accepted'.
  */
 

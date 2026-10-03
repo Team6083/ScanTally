@@ -1,7 +1,6 @@
 /**
- * Bearer-token auth for the external API (spec.md "External systems"). `ApiAuthenticator` is
- * deliberately an interface so a hashed API-key authenticator can be added later (see spec.md
- * "Future extensions") without touching route handlers.
+ * Bearer-token auth for the external API. `ApiAuthenticator` is deliberately an interface so a hashed
+ * API-key authenticator can be added later without touching route handlers.
  */
 
 import { createRemoteJWKSet, jwtVerify, type JWTVerifyGetKey } from 'jose';

@@ -7,7 +7,7 @@ const document = externalRoutes.getOpenAPI31Document({
   info: {
     title: 'ScanTally external API',
     version: '1.0.0',
-    description: 'Read-only API for external systems to sync ScanTally job results. See docs/api.md for the sync loop.',
+    description: 'Read-only API for external systems to sync ScanTally job results. See the README for the sync loop.',
   },
   servers: [{ url: '/api/v1' }],
 });
