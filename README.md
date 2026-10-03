@@ -58,7 +58,7 @@ npx wrangler deploy
 
 ### Automatic deployment
 
-`.github/workflows/deploy.yml` deploys on every push to `main` (and on manual dispatch): it builds both UIs, applies D1 migrations, then runs `wrangler deploy`. Because `wrangler.toml` is not committed, the workflow writes it from an environment variable (it holds no secrets). In the `cf-production` environment (Settings → Environments), add:
+`.github/workflows/deploy.yml` deploys the commit that passed CI on `main` (it waits for the CI workflow to succeed; manual dispatch skips that gate): it builds both UIs, applies D1 migrations, then runs `wrangler deploy`. Because `wrangler.toml` is not committed, the workflow writes it from an environment variable (it holds no secrets). In the `cf-production` environment (Settings → Environments), add:
 
 | Name | Type | Value |
 | --- | --- | --- |
