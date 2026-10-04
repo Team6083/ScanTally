@@ -20,7 +20,13 @@ const WAIT_POLL_MS = 100;
 const LAST_SEEN_THROTTLE_MS = 5 * 60_000;
 
 function toConsoleSession(row: SessionsTable): ConsoleSession {
-  return { sub: row.sub, name: row.name, roles: JSON.parse(row.roles) as string[], csrfToken: row.csrf_token };
+  return {
+    sub: row.sub,
+    name: row.name,
+    photoUrl: row.photo_url || undefined,
+    roles: JSON.parse(row.roles) as string[],
+    csrfToken: row.csrf_token,
+  };
 }
 
 export function clearSessionCookies(c: Context<AppBindings>): void {

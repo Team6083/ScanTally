@@ -135,6 +135,37 @@ describe('server-side console sessions', () => {
     expect(res.status).toBe(403);
   });
 
+  it('returns the stored photo URL on /me', async () => {
+    const photoUrl = 'https://idp.example.com/avatars/photo.png';
+    const session = await sessionFor('photo-sub', 'Photo', [env.ROLE_MEMBER], { photoUrl });
+    const me = await (await get(session, '/api/console/me')).json<{ photoUrl?: string }>();
+    expect(me.photoUrl).toBe(photoUrl);
+  });
+
+  it('omits photoUrl on /me when the session has none', async () => {
+    const session = await sessionFor('nophoto-sub', 'NoPhoto', [env.ROLE_MEMBER]);
+    const me = await (await get(session, '/api/console/me')).json<Record<string, unknown>>();
+    expect(me).not.toHaveProperty('photoUrl');
+  });
+
+  it('treats an empty stored photo URL as no photo', async () => {
+    const session = await sessionFor('emptyphoto-sub', 'EmptyPhoto', [env.ROLE_MEMBER], { photoUrl: '' });
+    const me = await (await get(session, '/api/console/me')).json<Record<string, unknown>>();
+    expect(me).not.toHaveProperty('photoUrl');
+  });
+
+  it('keeps the photo URL across a token refresh', async () => {
+    const photoUrl = 'https://idp.example.com/avatars/kept.png';
+    const session = await sessionFor('keepphoto-sub', 'KeepPhoto', [env.ROLE_MEMBER], {
+      photoUrl,
+      accessExpiresInMs: EXPIRED,
+    });
+    const me = await (await get(session, '/api/console/me')).json<{ photoUrl?: string }>();
+    expect(await idpRefreshCalls(session)).toBe(1);
+    expect(me.photoUrl).toBe(photoUrl);
+    expect((await sessionRow(session.sessionId))?.photo_url).toBe(photoUrl);
+  });
+
   it('answers 503 and keeps the session when the IdP is unreachable', async () => {
     const session = await sessionFor('down-sub', 'Down', [env.ROLE_MEMBER], { accessExpiresInMs: EXPIRED });
     await controlIdp(session, { mode: 'down' });

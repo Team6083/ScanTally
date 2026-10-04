@@ -4,6 +4,7 @@ import type { Env } from '../shared/env';
 export interface ConsoleSession {
   sub: string;
   name: string;
+  photoUrl?: string;
   roles: string[];
   csrfToken: string;
 }
