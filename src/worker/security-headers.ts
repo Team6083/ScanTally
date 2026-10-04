@@ -6,7 +6,7 @@ const CSP = "default-src 'self'; script-src 'self'; style-src 'self'; frame-ance
 // The admin console (Chakra UI/Emotion) injects <style> tags at runtime, which strict style-src
 // blocks. Only style-src is relaxed, and only for /app; script-src stays locked to 'self' there
 // too, and /s/* + /api/* keep the fully strict CSP above.
-const CONSOLE_CSP = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'";
+const CONSOLE_CSP = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; img-src 'self' https: data:";
 
 export const securityHeaders: MiddlewareHandler<AppBindings> = async (c, next) => {
   await next();

@@ -72,7 +72,12 @@ export default function AppShell() {
                     <Box cursor="pointer" ml={1}>
                       <Avatar.Root size="sm">
                         <Avatar.Fallback name={session.name} />
-                        <Avatar.Image src={session.photoUrl} />
+                        <Avatar.Image
+                          src={session.photoUrl}
+                          referrerPolicy="no-referrer"
+                          crossOrigin="anonymous"
+                          loading="lazy"
+                        />
                       </Avatar.Root>
                     </Box>
                   </Menu.Trigger>
