@@ -135,7 +135,7 @@ async function readTokenResponse(
     clockTolerance: 60,
   });
 
-  let name, photoUrl;
+  let name: string | undefined, photoUrl: string | undefined;
   if (tokens.id_token) {
     const { payload: idPayload } = await jwtVerify(tokens.id_token, jwks, {
       issuer: env.OIDC_ISSUER,

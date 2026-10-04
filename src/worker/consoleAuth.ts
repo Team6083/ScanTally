@@ -58,7 +58,7 @@ async function ensureFresh(c: Context<AppBindings>, row: SessionsTable, force: b
   const expiryWhenAsked = row.access_expires_at;
   let current = row;
 
-  for (; ;) {
+  for (;;) {
     const now = Date.now();
     // A forced refresh is satisfied once anyone has refreshed since the caller loaded the row.
     const needed = (force && current.access_expires_at === expiryWhenAsked) || Date.parse(current.access_expires_at) - ACCESS_BUFFER_MS <= now;
