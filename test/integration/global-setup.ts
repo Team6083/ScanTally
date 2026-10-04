@@ -21,14 +21,19 @@ interface SubState {
   calls: number;
   /** Highest refresh token generation issued; older generations are rejected (rotation). */
   generation: number;
+  /** Profile claims put in the ID token issued for an authorization code (null = claim omitted). */
+  name: string | null;
+  picture: string | null;
+  avatarUrl: string | null;
 }
 
 /**
- * A minimal local OIDC provider (discovery, JWKS and a refresh_token grant) for integration
+ * A minimal local OIDC provider (discovery, JWKS, authorization_code and refresh_token grants) for integration
  * tests. Runs in Node (outside the Workers runtime); its port and the signing key are handed to
  * the Workers pool via Vitest's provide()/inject() so test files can mint their own tokens.
  *
- * Refresh tokens look like "rt|<sub>|<roles csv>|<generation>|<key>" and rotate on every use. State
+ * Authorization codes look like "code|<sub>|<roles csv>|<key>"; exchanging one returns an ID token carrying the
+ * profile claims set through /__control. Refresh tokens look like "rt|<sub>|<roles csv>|<generation>|<key>" and rotate on every use. State
  * is kept per <key> (one per test session, so tests and test files never share a rotation chain).
  * Tests steer behavior through POST /__control and read counters from GET /__stats?key=.
  */
@@ -49,7 +54,7 @@ export default async function setup({ provide }: GlobalSetupContext) {
   const stateFor = (sub: string): SubState => {
     let state = states.get(sub);
     if (!state) {
-      state = { mode: 'ok', roles: null, delayMs: 0, calls: 0, generation: 0 };
+      state = { mode: 'ok', roles: null, delayMs: 0, calls: 0, generation: 0, name: null, picture: null, avatarUrl: null };
       states.set(sub, state);
     }
     return state;
@@ -90,6 +95,9 @@ export default async function setup({ provide }: GlobalSetupContext) {
       if (body.mode !== undefined) state.mode = body.mode;
       if (body.roles !== undefined) state.roles = body.roles;
       if (body.delayMs !== undefined) state.delayMs = body.delayMs;
+      if (body.name !== undefined) state.name = body.name;
+      if (body.picture !== undefined) state.picture = body.picture;
+      if (body.avatarUrl !== undefined) state.avatarUrl = body.avatarUrl;
       json(res, 200, state);
       return;
     }
@@ -100,6 +108,40 @@ export default async function setup({ provide }: GlobalSetupContext) {
 
     if (url.pathname === '/token' && req.method === 'POST') {
       const form = new URLSearchParams(await readBody(req));
+      if (form.get('grant_type') === 'authorization_code') {
+        const [prefix, sub, rolesCsv, key] = (form.get('code') ?? '').split('|');
+        if (prefix !== 'code' || !sub || !key) {
+          json(res, 400, { error: 'invalid_grant' });
+          return;
+        }
+        const state = stateFor(key);
+        const roles = state.roles ?? rolesCsv?.split(',').filter(Boolean) ?? [];
+        const accessToken = await new SignJWT({ sub, resource_access: { [CONSOLE_CLIENT_ID]: { roles } } })
+          .setProtectedHeader({ alg: 'RS256', kid: TEST_KID })
+          .setIssuer(issuer)
+          .setIssuedAt()
+          .setExpirationTime('5m')
+          .sign(signingKey);
+        const claims: Record<string, string> = { sub };
+        if (state.name !== null) claims.name = state.name;
+        if (state.picture !== null) claims.picture = state.picture;
+        if (state.avatarUrl !== null) claims.avatar_url = state.avatarUrl;
+        const idToken = await new SignJWT(claims)
+          .setProtectedHeader({ alg: 'RS256', kid: TEST_KID })
+          .setIssuer(issuer)
+          .setIssuedAt()
+          .setExpirationTime('5m')
+          .sign(signingKey);
+        json(res, 200, {
+          access_token: accessToken,
+          id_token: idToken,
+          token_type: 'Bearer',
+          expires_in: 300,
+          refresh_token: `rt|${sub}|${rolesCsv ?? ''}|0|${key}`,
+          refresh_expires_in: 1800,
+        });
+        return;
+      }
       if (form.get('grant_type') !== 'refresh_token') {
         json(res, 400, { error: 'unsupported_grant_type' });
         return;

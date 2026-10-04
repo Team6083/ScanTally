@@ -35,10 +35,14 @@ interface IdpControl {
   mode?: 'ok' | 'revoked' | 'down';
   roles?: string[];
   delayMs?: number;
+  /** Claims in the ID token issued at login (null removes the claim). */
+  name?: string | null;
+  picture?: string | null;
+  avatarUrl?: string | null;
 }
 
 /** Steers how the mock IdP answers this session's refresh requests. */
-export async function controlIdp(session: TestSession, control: IdpControl): Promise<void> {
+export async function controlIdp(session: Pick<TestSession, 'idpKey'>, control: IdpControl): Promise<void> {
   await fetch(`${env.OIDC_ISSUER}/__control`, {
     method: 'POST',
     body: JSON.stringify({ key: session.idpKey, ...control }),
