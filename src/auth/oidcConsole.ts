@@ -135,14 +135,14 @@ async function readTokenResponse(
     clockTolerance: 60,
   });
 
-  let name = '', photoUrl = '';
+  let name, photoUrl;
   if (tokens.id_token) {
     const { payload: idPayload } = await jwtVerify(tokens.id_token, jwks, {
       issuer: env.OIDC_ISSUER,
       clockTolerance: 60,
     }).catch(() => ({ payload: {} as Record<string, unknown> }));
-    name = String(idPayload.name ?? idPayload.preferred_username ?? '');
-    photoUrl = String(idPayload.picture ?? idPayload.avatar_url ?? '');
+    name = String(idPayload.name || idPayload.preferred_username || '') || undefined;
+    photoUrl = String(idPayload.picture || idPayload.avatar_url || '') || undefined;
   }
 
   if (typeof accessPayload.sub !== 'string') throw new joseErrors.JWTInvalid('Token has no subject');
