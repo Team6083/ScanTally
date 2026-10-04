@@ -60,7 +60,7 @@ export async function sessionFor(
   sub: string,
   name: string,
   roles: string[],
-  options: { accessExpiresInMs?: number } = {},
+  options: { accessExpiresInMs?: number; photoUrl?: string | null } = {},
 ): Promise<TestSession> {
   const csrfToken = crypto.randomUUID();
   const idpKey = crypto.randomUUID();
@@ -70,7 +70,7 @@ export async function sessionFor(
     id: sessionId,
     sub,
     name,
-    photo_url: null,
+    photo_url: options.photoUrl ?? null,
     roles: JSON.stringify(roles),
     refresh_token_enc: await encryptToken(`rt|${sub}|${roles.join(',')}|0|${idpKey}`, env.TOKEN_ENC_KEY),
     access_token_enc: await encryptToken('test-access-token', env.TOKEN_ENC_KEY),
