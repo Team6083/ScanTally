@@ -96,6 +96,7 @@ export const authRoutes = new Hono<AppBindings>()
       id: sessionId,
       sub: identity.sub,
       name: identity.name,
+      photo_url: identity.photoUrl ?? null,
       roles: JSON.stringify(identity.roles),
       refresh_token_enc: await encryptToken(tokens.refreshToken, c.env.TOKEN_ENC_KEY),
       access_token_enc: await encryptToken(tokens.accessToken, c.env.TOKEN_ENC_KEY),

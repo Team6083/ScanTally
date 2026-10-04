@@ -103,6 +103,7 @@ function jwksFor(url: string): JWTVerifyGetKey {
 export interface ConsoleIdentity {
   sub: string;
   name: string;
+  photoUrl?: string;
   roles: string[];
 }
 
@@ -134,13 +135,14 @@ async function readTokenResponse(
     clockTolerance: 60,
   });
 
-  let name = '';
+  let name = '', photoUrl = '';
   if (tokens.id_token) {
     const { payload: idPayload } = await jwtVerify(tokens.id_token, jwks, {
       issuer: env.OIDC_ISSUER,
       clockTolerance: 60,
     }).catch(() => ({ payload: {} as Record<string, unknown> }));
     name = String(idPayload.name ?? idPayload.preferred_username ?? '');
+    photoUrl = String(idPayload.picture ?? idPayload.avatar_url ?? '');
   }
 
   if (typeof accessPayload.sub !== 'string') throw new joseErrors.JWTInvalid('Token has no subject');
@@ -167,6 +169,7 @@ async function readTokenResponse(
     identity: {
       sub: accessPayload.sub,
       name: name || accessPayload.sub,
+      photoUrl: photoUrl,
       roles: getClaimRoles(accessPayload, rolesClaimPath(env)),
     },
     tokens: {

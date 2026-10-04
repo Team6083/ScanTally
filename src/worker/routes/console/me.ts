@@ -12,6 +12,7 @@ export const meRoutes = new Hono<AppBindings>().get('/', (c) => {
   return c.json({
     sub: session.sub,
     name: session.name,
+    photoUrl: session.photoUrl,
     roles: session.roles,
     isMember,
     isAdmin,

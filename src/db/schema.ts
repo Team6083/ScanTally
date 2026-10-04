@@ -130,6 +130,7 @@ export interface SessionsTable {
   id: string;
   sub: string;
   name: string;
+  photo_url: string | null;
   roles: string;
   refresh_token_enc: string;
   access_token_enc: string;

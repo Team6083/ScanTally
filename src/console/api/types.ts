@@ -41,6 +41,7 @@ export type JobListItem = JobDto & { totalUnits: number; unknownCount: number };
 export interface MeResponse {
   sub: string;
   name: string;
+  photoUrl?: string;
   roles: string[];
   isMember: boolean;
   isAdmin: boolean;
