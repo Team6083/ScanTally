@@ -41,7 +41,7 @@ export default function AppShell() {
       <Box as="header" borderBottomWidth="1px" mb={6}>
         <Container maxW="6xl" py={3}>
           <Flex align="center" justify="space-between">
-            <Heading size="md" asChild>
+            <Heading size="xl" asChild>
               <RouterLink to="/jobs">ScanTally</RouterLink>
             </Heading>
 

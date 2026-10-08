@@ -95,13 +95,13 @@ export default function MappingsPage() {
               <Icon>
                 <LuDownload />
               </Icon>
-              Export CSV
+              <Text as="span" hideBelow="sm">Export CSV</Text>
             </Button>
             <Button variant="outline" onClick={() => setImportOpen(true)}>
               <Icon>
                 <LuUpload />
               </Icon>
-              Import CSV
+              <Text as="span" hideBelow="sm">Import CSV</Text>
             </Button>
             <Button onClick={() => setEditTarget('new')}>
               <Icon>
