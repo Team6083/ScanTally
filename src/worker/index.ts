@@ -42,6 +42,7 @@ const serveConsoleShell = async (c: Context<AppBindings>) => {
   if (assetResponse.status !== 404) return assetResponse;
   return c.env.ASSETS.fetch(new URL('/app/index.html', c.req.url));
 };
+app.get('/', (c) => c.redirect('/app'));
 app.get('/app', consoleRouteHeaders, serveConsoleShell);
 app.get('/app/*', consoleRouteHeaders, serveConsoleShell);
 

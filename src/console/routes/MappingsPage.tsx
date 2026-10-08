@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import {
   Badge,
   Button,
@@ -26,6 +26,7 @@ import {
   useMappingsList,
   useUpdateMapping,
 } from '../hooks/useMappings';
+import { useSkusList } from '../hooks/useSkus';
 import { exportMappingsCsv, importMappingsPreview } from '../api/mappings';
 import type { MappingCsvDiffRow, MappingDto } from '../api/types';
 
@@ -36,6 +37,8 @@ export default function MappingsPage() {
   const [deleteTarget, setDeleteTarget] = useState<MappingDto | null>(null);
   const [importOpen, setImportOpen] = useState(false);
   const deleteMapping = useDeleteMapping();
+  const { data: skuData } = useSkusList('');
+  const skuNames = useMemo(() => new Map((skuData?.skus ?? []).map((s) => [s.sku, s.name])), [skuData]);
 
   const columns: Column<MappingDto>[] = [
     {
@@ -50,6 +53,11 @@ export default function MappingsPage() {
       ),
     },
     { dataKey: 'sku', header: 'SKU', sortable: true, render: (m) => m.sku },
+    {
+      dataKey: 'name',
+      header: 'Name',
+      render: (m) => skuNames.get(m.sku) ?? <Text as="span" color="fg.muted">—</Text>,
+    },
     { dataKey: 'note', header: 'Note', render: (m) => m.note ?? '—' },
     {
       dataKey: 'overriddenByJobs',
