@@ -421,6 +421,7 @@ class ScannerApp {
     unlockAudio();
     target.voided = true;
 
+    const groupId = uuidV4();
     const voidId = uuidV4();
     const voidNow = new Date().toISOString();
     this.recentMap.set(voidId, {
@@ -460,8 +461,9 @@ class ScannerApp {
       token: this.token,
       kind: 'void',
       voidsEventId: target.id,
+      groupId,
       clientScannedAt: voidNow,
-      enqueuedAt: voidNow,
+      enqueuedAt: scanNow,
     };
     const scanEvent: QueuedEvent = {
       id: scanId,
@@ -469,14 +471,12 @@ class ScannerApp {
       kind: 'scan',
       barcode: target.barcode ?? '',
       quantity: newQty,
+      groupId,
       clientScannedAt: scanNow,
       enqueuedAt: scanNow,
     };
-    const queue = this.queue;
-    void queue
-      .enqueue(voidEvent)
-      .then(() => queue.enqueue(scanEvent))
-      .then(() => this.syncLoop?.notifyNewItem());
+    // One write for both events: they must reach the server together or not at all.
+    void this.queue.enqueueMany([voidEvent, scanEvent]).then(() => this.syncLoop?.notifyNewItem());
   }
 
   private updateUndoButton(): void {
@@ -492,6 +492,11 @@ class ScannerApp {
       entry.status = result.result;
       entry.resolution = result.resolution ?? null;
       entry.skuTotal = result.skuTotal ?? null;
+    }
+    // A rejected void (incl. a rejected Edit qty group) never applied, so undo the optimistic strike-through.
+    if (event.kind === 'void' && result.result === 'rejected' && event.voidsEventId) {
+      const voidedTarget = this.recentMap.get(event.voidsEventId);
+      if (voidedTarget) voidedTarget.voided = false;
     }
     if (event.id === this.lastFeedbackEventId && entry) {
       this.applyFeedback(entry);
