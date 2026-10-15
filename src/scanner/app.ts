@@ -493,6 +493,11 @@ class ScannerApp {
       entry.resolution = result.resolution ?? null;
       entry.skuTotal = result.skuTotal ?? null;
     }
+    // A rejected void (incl. a rejected Edit qty group) never applied, so undo the optimistic strike-through.
+    if (event.kind === 'void' && result.result === 'rejected' && event.voidsEventId) {
+      const voidedTarget = this.recentMap.get(event.voidsEventId);
+      if (voidedTarget) voidedTarget.voided = false;
+    }
     if (event.id === this.lastFeedbackEventId && entry) {
       this.applyFeedback(entry);
       this.lastFeedbackEventId = null;

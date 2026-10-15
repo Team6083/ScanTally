@@ -36,6 +36,23 @@ export function postSession(
   }).then((res) => parseJsonOrThrow<SessionResponse>(res));
 }
 
+/** Pure so the exact wire format (incl. groupId) can be unit-tested. */
+export function buildEventsBody(token: string, deviceId: string, events: QueuedEvent[]) {
+  return {
+    token,
+    deviceId,
+    events: events.map((e) => ({
+      id: e.id,
+      kind: e.kind,
+      barcode: e.barcode,
+      quantity: e.quantity,
+      voidsEventId: e.voidsEventId,
+      groupId: e.groupId,
+      clientScannedAt: e.clientScannedAt,
+    })),
+  };
+}
+
 export function postEvents(
   token: string,
   deviceId: string,
@@ -44,18 +61,7 @@ export function postEvents(
   return fetch('/api/scan/events', {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({
-      token,
-      deviceId,
-      events: events.map((e) => ({
-        id: e.id,
-        kind: e.kind,
-        barcode: e.barcode,
-        quantity: e.quantity,
-        voidsEventId: e.voidsEventId,
-        clientScannedAt: e.clientScannedAt,
-      })),
-    }),
+    body: JSON.stringify(buildEventsBody(token, deviceId, events)),
   }).then((res) => parseJsonOrThrow<EventsResponse>(res));
 }
 

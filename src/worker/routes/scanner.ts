@@ -67,21 +67,53 @@ export const scannerRoutes = new Hono<AppBindings>()
     const now = new Date().toISOString();
     const late = isLateArrival(job.status);
 
-    const toInsert: { input: ScanEventInput; row: Parameters<typeof insertScanEvents>[3][number] }[] = [];
+    let toInsert: { input: ScanEventInput; row: Parameters<typeof insertScanEvents>[3][number] }[] = [];
     const rejected: { id: string; reason: string }[] = [];
 
-    // A group (Edit qty: void + replacement scan) must arrive whole in one request.
-    const groupSizes = new Map<string, number>();
+    const eventIds = new Set<string>();
     for (const input of body.events) {
-      if (input.groupId) groupSizes.set(input.groupId, (groupSizes.get(input.groupId) ?? 0) + 1);
+      if (eventIds.has(input.id)) throw badRequest('duplicate_event_id', 'Event ids must be unique within a request');
+      eventIds.add(input.id);
     }
-    for (const size of groupSizes.values()) {
-      if (size < 2) throw badRequest('incomplete_group', 'Events sharing a groupId must be sent in the same request');
+
+    // A group (Edit qty) is exactly one void + one replacement scan, and must arrive whole in one request.
+    const groups = new Map<string, ScanEventInput[]>();
+    for (const input of body.events) {
+      if (input.groupId) groups.set(input.groupId, [...(groups.get(input.groupId) ?? []), input]);
     }
+    for (const members of groups.values()) {
+      if (members.length < 2) throw badRequest('incomplete_group', 'Events sharing a groupId must be sent in the same request');
+      if (members.length !== 2 || members.filter((m) => m.kind === 'void').length !== 1) {
+        throw badRequest('invalid_group', 'A group must be exactly one void and one scan');
+      }
+    }
+
+    // A group comes back as a whole: all members already stored (a re-send) -> all duplicate; only
+    // some stored (a reused id) -> the group is rejected rather than half-inserted.
+    const duplicateGroups = new Set<string>();
+    const conflictGroups = new Set<string>();
+    if (groups.size > 0) {
+      const memberIds = [...groups.values()].flatMap((members) => members.map((m) => m.id));
+      const existing = new Set(
+        (await db.selectFrom('scan_events').select('id').where('id', 'in', memberIds).execute()).map((r) => r.id),
+      );
+      for (const [gid, members] of groups) {
+        const stored = members.filter((m) => existing.has(m.id)).length;
+        if (stored === members.length) duplicateGroups.add(gid);
+        else if (stored > 0) conflictGroups.add(gid);
+      }
+    }
+
     // Scans earlier in this request count as void targets, so a queued scan can be edited before it was ever delivered.
     const scansInRequest = new Set<string>();
+    // Voids that resolved their target from this request rather than the DB (re-checked if that scan gets dropped).
+    const voidsOnRequestScan = new Map<string, string>();
 
     for (const input of body.events) {
+      if (input.groupId && conflictGroups.has(input.groupId)) {
+        rejected.push({ id: input.id, reason: 'group_id_conflict' });
+        continue;
+      }
       if (input.kind === 'scan') {
         if (!input.barcode) {
           rejected.push({ id: input.id, reason: 'missing_barcode' });
@@ -135,6 +167,7 @@ export const scannerRoutes = new Hono<AppBindings>()
           rejected.push({ id: input.id, reason: 'void_target_not_found' });
           continue;
         }
+        if (!target) voidsOnRequestScan.set(input.id, input.voidsEventId);
         toInsert.push({
           input,
           row: {
@@ -159,31 +192,46 @@ export const scannerRoutes = new Hono<AppBindings>()
       }
     }
 
-    // All-or-nothing per group: if any member was rejected, the whole group is.
-    const rejectedGroups = new Set(
-      body.events.filter((e) => e.groupId && rejected.some((r) => r.id === e.id)).map((e) => e.groupId as string),
-    );
-    if (rejectedGroups.size > 0) {
-      for (let i = toInsert.length - 1; i >= 0; i--) {
-        const gid = toInsert[i]!.input.groupId;
+    // All-or-nothing per group: if any member was rejected, the whole group is. Dropping a scan can in
+    // turn orphan a void that targeted it within this request, so repeat until nothing changes.
+    for (let changed = true; changed; ) {
+      changed = false;
+      const rejectedIds = new Set(rejected.map((r) => r.id));
+      const rejectedGroups = new Set(body.events.filter((e) => e.groupId && rejectedIds.has(e.id)).map((e) => e.groupId as string));
+      const keptIds = new Set(toInsert.map((t) => t.input.id));
+      const kept: typeof toInsert = [];
+      for (const entry of toInsert) {
+        const gid = entry.input.groupId;
+        const target = voidsOnRequestScan.get(entry.input.id);
         if (gid && rejectedGroups.has(gid)) {
-          rejected.push({ id: toInsert[i]!.input.id, reason: 'group_rejected' });
-          toInsert.splice(i, 1);
+          rejected.push({ id: entry.input.id, reason: 'group_rejected' });
+        } else if (target !== undefined && !keptIds.has(target)) {
+          rejected.push({ id: entry.input.id, reason: 'void_target_not_found' });
+        } else {
+          kept.push(entry);
+          continue;
         }
+        changed = true;
       }
+      toInsert = kept;
     }
 
+    // Groups that were already stored are not written again; they report as duplicates below.
     const inserted = await insertScanEvents(
       c.env.DB,
       db,
       job.id,
-      toInsert.map((t) => t.row),
+      toInsert.filter((t) => !(t.input.groupId && duplicateGroups.has(t.input.groupId))).map((t) => t.row),
       'scanner',
       now,
     );
     await touchDeviceLastSeen(db, job.id, body.deviceId, now);
 
     const insertedById = new Map(inserted.map((r) => [r.id, r.inserted]));
+    // Normalize per group so a mixed outcome (e.g. a concurrent re-send) never splits a group.
+    for (const members of groups.values()) {
+      if (!members.every((m) => insertedById.get(m.id))) for (const m of members) insertedById.set(m.id, false);
+    }
     const mode = resolutionMode(job.normalize_upc_ean === 1);
     const summary = toInsert.length > 0 ? await computeLiveSummary(db, job.id, job.normalize_upc_ean === 1) : [];
     const summaryByLineKey = new Map(summary.map((l) => [l.lineKey, l]));

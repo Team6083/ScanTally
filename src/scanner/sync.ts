@@ -6,7 +6,7 @@ const MIN_BACKOFF_MS = 1000;
 const MAX_BACKOFF_MS = 30000;
 const IDLE_POLL_MS = 4000;
 const DRAIN_PAUSE_MS = 250;
-const BATCH_SIZE = 50;
+export const BATCH_SIZE = 50;
 
 export interface SyncCallbacks {
   onEventResult(event: QueuedEvent, result: EventResult): void;
@@ -20,7 +20,7 @@ export interface SyncCallbacks {
  * reached, all pending members of its group are pulled in together (void first, so the server
  * sees the void before the replacement scan).
  */
-function buildBatch(pending: QueuedEvent[]): QueuedEvent[] {
+export function buildBatch(pending: QueuedEvent[]): QueuedEvent[] {
   const batch: QueuedEvent[] = [];
   const taken = new Set<string>();
   for (const event of pending) {
