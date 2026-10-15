@@ -21,12 +21,27 @@ export function setScannerName(name: string): void {
   localStorage.setItem(SCANNER_NAME_KEY, name);
 }
 
+// Kept in memory too so detection still works for the session when localStorage throws.
+let enterSuffixMemo = false;
+
 /** True once this device has delivered a barcode terminated by Enter; the pause fallback is then off. */
 export function hasEnterSuffix(): boolean {
-  return localStorage.getItem(ENTER_SUFFIX_KEY) === '1';
+  if (enterSuffixMemo) return true;
+  try {
+    return localStorage.getItem(ENTER_SUFFIX_KEY) === '1';
+  } catch (e) {
+    void e;
+    return false; // storage unavailable: behave as "flag not set" (Pause mode)
+  }
 }
 
 export function setEnterSuffix(detected: boolean): void {
-  if (detected) localStorage.setItem(ENTER_SUFFIX_KEY, '1');
-  else localStorage.removeItem(ENTER_SUFFIX_KEY);
+  enterSuffixMemo = detected;
+  try {
+    if (detected) localStorage.setItem(ENTER_SUFFIX_KEY, '1');
+    else localStorage.removeItem(ENTER_SUFFIX_KEY);
+  } catch (e) {
+    void e;
+    // Storage full/disabled: the in-memory flag still covers this session.
+  }
 }

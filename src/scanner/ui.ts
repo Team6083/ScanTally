@@ -91,6 +91,8 @@ export function setEditQtyButtonEnabled(enabled: boolean): void {
 
 export function setScanMode(enterOnly: boolean): void {
   el('menu-scan-mode').textContent = enterOnly ? 'Enter' : 'Pause';
+  // Nothing to reset while already in Pause mode.
+  (el('menu-reset-detection') as HTMLButtonElement).disabled = !enterOnly;
 }
 
 export function setQtyOverlayTitle(text: string): void {

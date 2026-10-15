@@ -241,6 +241,12 @@ class ScannerApp {
     });
     this.menuResetDetection.addEventListener('click', () => {
       setEnterSuffix(false);
+      // Drop stale input and any pending pause flush so the next scan starts clean.
+      if (this.scanDebounceTimer !== null) {
+        clearTimeout(this.scanDebounceTimer);
+        this.scanDebounceTimer = null;
+      }
+      this.scanInput.value = '';
       ui.setScanMode(false);
     });
     this.menuClose.addEventListener('click', () => {
@@ -308,8 +314,16 @@ class ScannerApp {
     this.scanInput.value = '';
     const barcode = raw.trim();
     if (!barcode) return;
-    if (viaEnter && !hasEnterSuffix()) setEnterSuffix(true);
     this.submitScan(barcode);
+    // After submitting so a storage failure can never cost the scan.
+    if (viaEnter && !hasEnterSuffix()) {
+      try {
+        setEnterSuffix(true);
+      } catch (e) {
+        void e;
+        // Detection is best-effort; stay in Pause mode.
+      }
+    }
   }
 
   /** Scans, undo, and qty edits are all blocked once a job is paused/closed — if new scans can't
