@@ -63,6 +63,8 @@ export interface QueuedEvent {
   barcode?: string;
   quantity?: number;
   voidsEventId?: string;
+  /** Events sharing a groupId are delivered and acknowledged as one unit (Edit qty: void + new scan). */
+  groupId?: string;
   clientScannedAt: string;
   enqueuedAt: string;
 }

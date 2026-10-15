@@ -18,6 +18,7 @@ export const scanEventInput = z.object({
   barcode: z.string().max(200).optional(),
   quantity: z.number().int().optional(),
   voidsEventId: z.string().optional(),
+  groupId: z.string().uuid().optional(),
   clientScannedAt: z.string().min(1),
 });
 

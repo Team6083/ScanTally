@@ -14,7 +14,7 @@
     "build:console": "vite build",
     "dev:console": "vite dev",
     "check:scanner-es2017": "tsx scripts/check-scanner-es2017.ts",
-    "typecheck": "tsc --noEmit && tsc --noEmit -p src/scanner/tsconfig.json && tsc --noEmit -p src/console/tsconfig.json",
+    "typecheck": "tsc --noEmit && tsc --noEmit -p src/scanner/tsconfig.json && tsc --noEmit -p test/unit/scanner/tsconfig.json && tsc --noEmit -p src/console/tsconfig.json",
     "lint": "eslint .",
     "test": "vitest run --project unit",
     "test:integration": "vitest run --project integration",

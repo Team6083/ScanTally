@@ -19,6 +19,7 @@ export interface ScanEventInsert {
   clientScannedAt: string;
   serverReceivedAt: string;
   late: boolean;
+  groupId?: string | null;
 }
 
 export interface InsertedScanEvent {
@@ -63,6 +64,7 @@ export async function insertScanEvents(
         server_received_at: e.serverReceivedAt,
         late: e.late ? 1 : 0,
         late_decision: null,
+        group_id: e.groupId ?? null,
       })
       .onConflict((oc) => oc.column('id').doNothing())
       .compile(),
