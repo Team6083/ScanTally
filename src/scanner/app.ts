@@ -1,5 +1,5 @@
 import { ApiError, postSession } from './api';
-import { getOrCreateDeviceId, getScannerName, setScannerName } from './lib/device';
+import { getOrCreateDeviceId, getScannerName, hasEnterSuffix, setEnterSuffix, setScannerName } from './lib/device';
 import { getQueue } from './lib/queue';
 import type { Queue } from './lib/queue';
 import { uuidV4 } from './lib/uuid';
@@ -57,6 +57,7 @@ class ScannerApp {
   private readonly nameConfirm = el<HTMLButtonElement>('name-confirm');
   private readonly menuChangeName = el<HTMLButtonElement>('menu-change-name');
   private readonly menuClose = el<HTMLButtonElement>('menu-close');
+  private readonly menuResetDetection = el<HTMLButtonElement>('menu-reset-detection');
 
   private token = '';
   private deviceId = '';
@@ -164,12 +165,15 @@ class ScannerApp {
     this.scanInput.addEventListener('keydown', (e) => {
       if (e.key === 'Enter') {
         e.preventDefault();
-        this.flushScanInput();
+        this.flushScanInput(true);
         return;
       }
       // Fallback for wedge scanners not configured to send an Enter/CR suffix: treat a pause in
-      // keystrokes as end-of-scan. This input is never hand-typed (inputmode="none", no visible
-      // keyboard), so a short debounce can't misfire on human typing.
+      // keystrokes as end-of-scan. This input is never hand-typed (no visible keyboard), so a
+      // short debounce can't misfire on human typing. It is switched off for good on a device
+      // that has delivered an Enter-terminated barcode, because a scanner with slow inter-character
+      // timing could otherwise split one barcode in two.
+      if (hasEnterSuffix()) return;
       if (this.scanDebounceTimer !== null) clearTimeout(this.scanDebounceTimer);
       this.scanDebounceTimer = setTimeout(() => this.flushScanInput(), SCAN_DEBOUNCE_MS);
     });
@@ -232,7 +236,12 @@ class ScannerApp {
     this.menuButton.addEventListener('click', () => {
       if (this.terminated) return;
       this.overlayOpen = true;
+      ui.setScanMode(hasEnterSuffix());
       ui.showOverlay('menu-overlay');
+    });
+    this.menuResetDetection.addEventListener('click', () => {
+      setEnterSuffix(false);
+      ui.setScanMode(false);
     });
     this.menuClose.addEventListener('click', () => {
       ui.hideOverlay('menu-overlay');
@@ -290,7 +299,7 @@ class ScannerApp {
     ui.focusScanInput();
   }
 
-  private flushScanInput(): void {
+  private flushScanInput(viaEnter = false): void {
     if (this.scanDebounceTimer !== null) {
       clearTimeout(this.scanDebounceTimer);
       this.scanDebounceTimer = null;
@@ -299,6 +308,7 @@ class ScannerApp {
     this.scanInput.value = '';
     const barcode = raw.trim();
     if (!barcode) return;
+    if (viaEnter && !hasEnterSuffix()) setEnterSuffix(true);
     this.submitScan(barcode);
   }
 

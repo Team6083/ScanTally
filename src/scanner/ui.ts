@@ -89,6 +89,10 @@ export function setEditQtyButtonEnabled(enabled: boolean): void {
   editQtyButtonEl().disabled = !enabled;
 }
 
+export function setScanMode(enterOnly: boolean): void {
+  el('menu-scan-mode').textContent = enterOnly ? 'Enter' : 'Pause';
+}
+
 export function setQtyOverlayTitle(text: string): void {
   qtyOverlayTitleEl().textContent = text;
 }
