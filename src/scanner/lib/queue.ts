@@ -2,6 +2,8 @@ import type { QueuedEvent } from '../types';
 
 export interface Queue {
   enqueue(item: QueuedEvent): Promise<void>;
+  /** Stores all items in a single transaction/write, so a group is never half-persisted. */
+  enqueueMany(items: QueuedEvent[]): Promise<void>;
   listPending(token: string): Promise<QueuedEvent[]>;
   remove(ids: string[]): Promise<void>;
   countPending(token: string): Promise<number>;
@@ -32,6 +34,17 @@ class IndexedDbQueue implements Queue {
 
   async enqueue(item: QueuedEvent): Promise<void> {
     await this.requestToPromise(this.store('readwrite').put(item));
+  }
+
+  enqueueMany(items: QueuedEvent[]): Promise<void> {
+    return new Promise((resolve, reject) => {
+      const tx = this.db.transaction(STORE_NAME, 'readwrite');
+      const store = tx.objectStore(STORE_NAME);
+      for (const item of items) store.put(item);
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error);
+      tx.onabort = () => reject(tx.error);
+    });
   }
 
   async listPending(token: string): Promise<QueuedEvent[]> {
@@ -67,6 +80,11 @@ class LocalStorageQueue implements Queue {
     const items = this.read().filter((e) => e.id !== item.id);
     items.push(item);
     this.write(items);
+  }
+
+  async enqueueMany(items: QueuedEvent[]): Promise<void> {
+    const ids = new Set(items.map((e) => e.id));
+    this.write([...this.read().filter((e) => !ids.has(e.id)), ...items]);
   }
 
   async listPending(token: string): Promise<QueuedEvent[]> {

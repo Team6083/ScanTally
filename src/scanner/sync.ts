@@ -15,6 +15,28 @@ export interface SyncCallbacks {
   onJobRejected(): void;
 }
 
+/**
+ * Takes up to BATCH_SIZE events in queue order, but never splits a group: when a grouped event is
+ * reached, all pending members of its group are pulled in together (void first, so the server
+ * sees the void before the replacement scan).
+ */
+function buildBatch(pending: QueuedEvent[]): QueuedEvent[] {
+  const batch: QueuedEvent[] = [];
+  const taken = new Set<string>();
+  for (const event of pending) {
+    if (taken.has(event.id)) continue;
+    const unit = event.groupId
+      ? pending.filter((e) => e.groupId === event.groupId).sort((a, b) => (a.kind === b.kind ? 0 : a.kind === 'void' ? -1 : 1))
+      : [event];
+    if (batch.length > 0 && batch.length + unit.length > BATCH_SIZE) break;
+    for (const e of unit) {
+      taken.add(e.id);
+      batch.push(e);
+    }
+  }
+  return batch;
+}
+
 export class SyncLoop {
   private backoffMs = MIN_BACKOFF_MS;
   private timer: ReturnType<typeof setTimeout> | null = null;
@@ -67,7 +89,7 @@ export class SyncLoop {
         return;
       }
 
-      const batch = pending.slice(0, BATCH_SIZE);
+      const batch = buildBatch(pending);
       try {
         const { results } = await postEvents(this.token, this.deviceId, batch);
         const byId = new Map(batch.map((e) => [e.id, e]));

@@ -1,6 +1,6 @@
 import { SELF } from 'cloudflare:test';
 import { beforeEach, describe, expect, it } from 'vitest';
-import { seedJob } from './helpers';
+import { seedJob, testDb } from './helpers';
 
 describe('scanner API', () => {
   it('joins a job via /api/scan/session', async () => {
@@ -110,6 +110,100 @@ describe('scanner API', () => {
 
     const res = await SELF.fetch(`https://example.com/api/scan/state?token=${token}&deviceId=device-1`);
     expect(res.status).toBe(403);
+  });
+});
+
+describe('grouped events (Edit qty)', () => {
+  const post = (token: string, events: unknown[]) =>
+    SELF.fetch('https://example.com/api/scan/events', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ token, deviceId: 'device-1', events }),
+    });
+  const join = (token: string) =>
+    SELF.fetch('https://example.com/api/scan/session', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ token, deviceId: 'device-1', scannerName: 'Alice' }),
+    });
+  type Results = { results: Array<{ id: string; result: string; reason?: string }> };
+  const now = () => new Date().toISOString();
+
+  it('inserts a void + new scan together and stores the groupId', async () => {
+    const { token, job } = await seedJob();
+    await join(token);
+    const scanId = crypto.randomUUID();
+    await post(token, [{ id: scanId, kind: 'scan', barcode: '4710088410610', quantity: 2, clientScannedAt: now() }]);
+
+    const groupId = crypto.randomUUID();
+    const voidId = crypto.randomUUID();
+    const newId = crypto.randomUUID();
+    const res = await post(token, [
+      { id: voidId, kind: 'void', voidsEventId: scanId, groupId, clientScannedAt: now() },
+      { id: newId, kind: 'scan', barcode: '4710088410610', quantity: 5, groupId, clientScannedAt: now() },
+    ]);
+    expect(res.status).toBe(200);
+    expect((await res.json<Results>()).results.map((r) => r.result)).toEqual(['inserted', 'inserted']);
+
+    const rows = await testDb().selectFrom('scan_events').select(['id', 'group_id']).where('job_id', '=', job.id).where('group_id', '=', groupId).execute();
+    expect(rows.map((r) => r.id).sort()).toEqual([voidId, newId].sort());
+  });
+
+  it('accepts a void whose target scan is earlier in the same request', async () => {
+    const { token } = await seedJob();
+    await join(token);
+    const scanId = crypto.randomUUID();
+    const groupId = crypto.randomUUID();
+    const res = await post(token, [
+      { id: scanId, kind: 'scan', barcode: '4710088410610', clientScannedAt: now() },
+      { id: crypto.randomUUID(), kind: 'void', voidsEventId: scanId, groupId, clientScannedAt: now() },
+      { id: crypto.randomUUID(), kind: 'scan', barcode: '4710088410610', quantity: 3, groupId, clientScannedAt: now() },
+    ]);
+    expect((await res.json<Results>()).results.map((r) => r.result)).toEqual(['inserted', 'inserted', 'inserted']);
+  });
+
+  it('rejects the whole group when one member is rejected', async () => {
+    const { token, job } = await seedJob();
+    await join(token);
+    const groupId = crypto.randomUUID();
+    const voidId = crypto.randomUUID();
+    const newId = crypto.randomUUID();
+    const res = await post(token, [
+      { id: voidId, kind: 'void', voidsEventId: crypto.randomUUID(), groupId, clientScannedAt: now() },
+      { id: newId, kind: 'scan', barcode: '4710088410610', quantity: 4, groupId, clientScannedAt: now() },
+    ]);
+    const body = await res.json<Results>();
+    expect(body.results.map((r) => r.result)).toEqual(['rejected', 'rejected']);
+    expect(body.results[0]?.reason).toBe('void_target_not_found');
+    expect(body.results[1]?.reason).toBe('group_rejected');
+
+    const count = await testDb().selectFrom('scan_events').select('id').where('job_id', '=', job.id).execute();
+    expect(count).toHaveLength(0);
+  });
+
+  it('returns 400 when a group is split across requests', async () => {
+    const { token, job } = await seedJob();
+    await join(token);
+    const res = await post(token, [
+      { id: crypto.randomUUID(), kind: 'scan', barcode: '4710088410610', groupId: crypto.randomUUID(), clientScannedAt: now() },
+    ]);
+    expect(res.status).toBe(400);
+    expect((await testDb().selectFrom('scan_events').select('id').where('job_id', '=', job.id).execute())).toHaveLength(0);
+  });
+
+  it('reports a re-sent group as duplicate', async () => {
+    const { token } = await seedJob();
+    await join(token);
+    const scanId = crypto.randomUUID();
+    await post(token, [{ id: scanId, kind: 'scan', barcode: '4710088410610', clientScannedAt: now() }]);
+    const groupId = crypto.randomUUID();
+    const events = [
+      { id: crypto.randomUUID(), kind: 'void', voidsEventId: scanId, groupId, clientScannedAt: now() },
+      { id: crypto.randomUUID(), kind: 'scan', barcode: '4710088410610', quantity: 5, groupId, clientScannedAt: now() },
+    ];
+    await post(token, events);
+    const again = await post(token, events);
+    expect((await again.json<Results>()).results.map((r) => r.result)).toEqual(['duplicate', 'duplicate']);
   });
 });
 

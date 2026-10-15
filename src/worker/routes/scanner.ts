@@ -70,6 +70,17 @@ export const scannerRoutes = new Hono<AppBindings>()
     const toInsert: { input: ScanEventInput; row: Parameters<typeof insertScanEvents>[3][number] }[] = [];
     const rejected: { id: string; reason: string }[] = [];
 
+    // A group (Edit qty: void + replacement scan) must arrive whole in one request.
+    const groupSizes = new Map<string, number>();
+    for (const input of body.events) {
+      if (input.groupId) groupSizes.set(input.groupId, (groupSizes.get(input.groupId) ?? 0) + 1);
+    }
+    for (const size of groupSizes.values()) {
+      if (size < 2) throw badRequest('incomplete_group', 'Events sharing a groupId must be sent in the same request');
+    }
+    // Scans earlier in this request count as void targets, so a queued scan can be edited before it was ever delivered.
+    const scansInRequest = new Set<string>();
+
     for (const input of body.events) {
       if (input.kind === 'scan') {
         if (!input.barcode) {
@@ -104,15 +115,23 @@ export const scannerRoutes = new Hono<AppBindings>()
             clientScannedAt: input.clientScannedAt,
             serverReceivedAt: now,
             late,
+            groupId: input.groupId ?? null,
           },
         });
+        scansInRequest.add(input.id);
       } else {
         if (!input.voidsEventId) {
           rejected.push({ id: input.id, reason: 'missing_voids_event_id' });
           continue;
         }
         const target = await getEventOwnedByDevice(db, job.id, input.voidsEventId, body.deviceId);
-        if (!target) {
+        const targetInRequest = scansInRequest.has(input.voidsEventId)
+          ? toInsert.find((t) => t.input.id === input.voidsEventId)?.row
+          : undefined;
+        const targetRow = target
+          ? { barcodeRaw: target.barcode_raw, barcodeNorm: target.barcode_norm, barcodeEan: target.barcode_ean }
+          : targetInRequest;
+        if (!targetRow) {
           rejected.push({ id: input.id, reason: 'void_target_not_found' });
           continue;
         }
@@ -121,9 +140,9 @@ export const scannerRoutes = new Hono<AppBindings>()
           row: {
             id: input.id,
             kind: 'void',
-            barcodeRaw: target.barcode_raw,
-            barcodeNorm: target.barcode_norm,
-            barcodeEan: target.barcode_ean,
+            barcodeRaw: targetRow.barcodeRaw,
+            barcodeNorm: targetRow.barcodeNorm,
+            barcodeEan: targetRow.barcodeEan,
             quantity: null,
             voidsEventId: input.voidsEventId,
             deviceId: body.deviceId,
@@ -134,8 +153,23 @@ export const scannerRoutes = new Hono<AppBindings>()
             clientScannedAt: input.clientScannedAt,
             serverReceivedAt: now,
             late,
+            groupId: input.groupId ?? null,
           },
         });
+      }
+    }
+
+    // All-or-nothing per group: if any member was rejected, the whole group is.
+    const rejectedGroups = new Set(
+      body.events.filter((e) => e.groupId && rejected.some((r) => r.id === e.id)).map((e) => e.groupId as string),
+    );
+    if (rejectedGroups.size > 0) {
+      for (let i = toInsert.length - 1; i >= 0; i--) {
+        const gid = toInsert[i]!.input.groupId;
+        if (gid && rejectedGroups.has(gid)) {
+          rejected.push({ id: toInsert[i]!.input.id, reason: 'group_rejected' });
+          toInsert.splice(i, 1);
+        }
       }
     }
 

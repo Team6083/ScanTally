@@ -50,6 +50,7 @@ export interface ScanEventsTable {
   server_received_at: string;
   late: number;
   late_decision: LateDecision | null;
+  group_id: string | null;
 }
 
 export type ResultLineType = 'sku' | 'unknown';
