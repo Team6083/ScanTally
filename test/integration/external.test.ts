@@ -75,3 +75,69 @@ describe('external API v1', () => {
     expect(body.deletions.some((d) => d.jobId === job.id)).toBe(true);
   });
 });
+
+describe('external API v1 token hardening', () => {
+  const base = () => ({ resource_access: { [env.OIDC_CLIENT_ID]: { roles: [env.ROLE_API_READ] } } });
+  const call = (token: string) =>
+    SELF.fetch('https://example.com/api/v1/jobs', { headers: { authorization: `Bearer ${token}` } });
+
+  async function mint(claims: Record<string, unknown>, mutate: (jwt: SignJWT) => SignJWT = (j) => j) {
+    const jwk = inject('mockOidcPrivateJwk');
+    const key = await importJWK(jwk, 'RS256');
+    const jwt = new SignJWT(claims)
+      .setProtectedHeader({ alg: 'RS256', kid: jwk.kid })
+      .setIssuer(env.OIDC_ISSUER)
+      .setAudience(env.API_AUDIENCE)
+      .setSubject('external-system')
+      .setIssuedAt()
+      .setExpirationTime('5m');
+    return mutate(jwt).sign(key);
+  }
+
+  it('rejects an HS256 token signed with an arbitrary secret', async () => {
+    const token = await new SignJWT(base())
+      .setProtectedHeader({ alg: 'HS256', kid: 'test-key' })
+      .setIssuer(env.OIDC_ISSUER)
+      .setAudience(env.API_AUDIENCE)
+      .setSubject('attacker')
+      .setExpirationTime('5m')
+      .sign(new TextEncoder().encode('0123456789abcdef0123456789abcdef'));
+    expect((await call(token)).status).toBe(401);
+  });
+
+  it('rejects an unsigned (alg none) token', async () => {
+    const b64 = (o: unknown) => btoa(JSON.stringify(o)).replaceAll('=', '').replaceAll('+', '-').replaceAll('/', '_');
+    const token = `${b64({ alg: 'none' })}.${b64({
+      ...base(),
+      iss: env.OIDC_ISSUER,
+      aud: env.API_AUDIENCE,
+      sub: 'attacker',
+      exp: Math.floor(Date.now() / 1000) + 300,
+    })}.`;
+    expect((await call(token)).status).toBe(401);
+  });
+
+  it('rejects ID and refresh tokens (typ claim not Bearer) and accepts typ Bearer', async () => {
+    expect((await call(await mint({ ...base(), typ: 'ID' }))).status).toBe(401);
+    expect((await call(await mint({ ...base(), typ: 'Refresh' }))).status).toBe(401);
+    expect((await call(await mint({ ...base(), typ: 'Bearer' }))).status).toBe(200);
+  });
+
+  it('rejects a wrong audience, wrong issuer, expired token, and a missing subject', async () => {
+    expect((await call(await mint(base(), (j) => j.setAudience('someone-else')))).status).toBe(401);
+    expect((await call(await mint(base(), (j) => j.setIssuer('https://evil.example.com')))).status).toBe(401);
+    expect((await call(await mint(base(), (j) => j.setExpirationTime(Math.floor(Date.now() / 1000) - 3600)))).status).toBe(401);
+    const jwk = inject('mockOidcPrivateJwk');
+    const noSub = await new SignJWT(base())
+      .setProtectedHeader({ alg: 'RS256', kid: jwk.kid })
+      .setIssuer(env.OIDC_ISSUER)
+      .setAudience(env.API_AUDIENCE)
+      .setExpirationTime('5m')
+      .sign(await importJWK(jwk, 'RS256'));
+    expect((await call(noSub)).status).toBe(401);
+  });
+
+  it('rejects a token that is not yet valid (nbf in the future)', async () => {
+    expect((await call(await mint(base(), (j) => j.setNotBefore(Math.floor(Date.now() / 1000) + 3600)))).status).toBe(401);
+  });
+});

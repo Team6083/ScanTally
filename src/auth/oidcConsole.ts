@@ -2,12 +2,13 @@
  * Console login: Authorization Code + PKCE against the configured OIDC issuer.
  */
 
-import { createRemoteJWKSet, errors as joseErrors, jwtVerify, type JWTVerifyGetKey } from 'jose';
+import { createRemoteJWKSet, errors as joseErrors, jwtVerify, type JWTPayload, type JWTVerifyGetKey } from 'jose';
 import { unauthorized } from '../worker/errors';
 import { rolesClaimPath, type Env } from '../shared/env';
 import { getClaimRoles } from './roles';
 import { getDiscovery, type OidcDiscovery } from './discovery';
 import { bytesToBase64Url } from './base64';
+import { allowedJwtAlgs, assertAllowedAlg } from './jwtPolicy';
 
 export interface PkcePair {
   verifier: string;
@@ -24,11 +25,16 @@ export function randomState(): string {
   return bytesToBase64Url(crypto.getRandomValues(new Uint8Array(16)));
 }
 
+export function randomNonce(): string {
+  return bytesToBase64Url(crypto.getRandomValues(new Uint8Array(16)));
+}
+
 export function buildAuthorizationUrl(params: {
   discovery: OidcDiscovery;
   clientId: string;
   redirectUri: string;
   state: string;
+  nonce: string;
   codeChallenge: string;
 }): string {
   const url = new URL(params.discovery.authorization_endpoint);
@@ -37,6 +43,7 @@ export function buildAuthorizationUrl(params: {
   url.searchParams.set('redirect_uri', params.redirectUri);
   url.searchParams.set('scope', 'openid profile');
   url.searchParams.set('state', params.state);
+  url.searchParams.set('nonce', params.nonce);
   url.searchParams.set('code_challenge', params.codeChallenge);
   url.searchParams.set('code_challenge_method', 'S256');
   return url.toString();
@@ -119,8 +126,63 @@ export interface SessionTokens {
 
 type ConsoleOidcEnv = Pick<
   Env,
-  'OIDC_ISSUER' | 'OIDC_CLIENT_ID' | 'OIDC_CLIENT_SECRET' | 'OIDC_ROLES_CLAIM'
+  'OIDC_ISSUER' | 'OIDC_CLIENT_ID' | 'OIDC_CLIENT_SECRET' | 'OIDC_ROLES_CLAIM' | 'OIDC_JWT_ALGS'
 >;
+
+type VerifyEnv = Pick<ConsoleOidcEnv, 'OIDC_ISSUER' | 'OIDC_CLIENT_ID' | 'OIDC_JWT_ALGS'>;
+
+/**
+ * Fully validates the ID token (signature, iss, aud contains our client id, azp, exp, nonce when
+ * given) and the access token (signature, iss, exp, azp is our client, same sub as the ID token).
+ * Throws on any failure. A response without an ID token is only accepted when `requireIdToken` is
+ * false (refresh responses may omit it).
+ */
+export async function verifyTokenResponse(
+  env: VerifyEnv,
+  jwks: JWTVerifyGetKey,
+  tokens: Pick<TokenResponse, 'access_token' | 'id_token'>,
+  options: { requireIdToken: boolean; expectedNonce?: string },
+): Promise<{ accessPayload: JWTPayload; idPayload: JWTPayload | null }> {
+  const algorithms = allowedJwtAlgs(env);
+  const common = {
+    issuer: env.OIDC_ISSUER,
+    algorithms,
+    clockTolerance: 60,
+  };
+
+  let idPayload: JWTPayload | null = null;
+  if (tokens.id_token) {
+    assertAllowedAlg(tokens.id_token, algorithms);
+    const verified = await jwtVerify(tokens.id_token, jwks, {
+      ...common,
+      audience: env.OIDC_CLIENT_ID,
+      requiredClaims: ['exp', 'sub'],
+    });
+    idPayload = verified.payload;
+    const multipleAud = Array.isArray(idPayload.aud) && idPayload.aud.length > 1;
+    if ((multipleAud || idPayload.azp !== undefined) && idPayload.azp !== env.OIDC_CLIENT_ID) {
+      throw new joseErrors.JWTClaimValidationFailed('unexpected "azp" claim value', idPayload, 'azp', 'check_failed');
+    }
+    if (options.expectedNonce !== undefined && idPayload.nonce !== options.expectedNonce) {
+      throw new joseErrors.JWTClaimValidationFailed('unexpected "nonce" claim value', idPayload, 'nonce', 'check_failed');
+    }
+  } else if (options.requireIdToken) {
+    throw new joseErrors.JWTInvalid('IdP response has no ID token');
+  }
+
+  assertAllowedAlg(tokens.access_token, algorithms);
+  const { payload: accessPayload } = await jwtVerify(tokens.access_token, jwks, {
+    ...common,
+    requiredClaims: ['exp', 'sub'],
+  });
+  if (accessPayload.azp !== env.OIDC_CLIENT_ID) {
+    throw new joseErrors.JWTClaimValidationFailed('unexpected "azp" claim value', accessPayload, 'azp', 'check_failed');
+  }
+  if (idPayload && idPayload.sub !== accessPayload.sub) {
+    throw new joseErrors.JWTClaimValidationFailed('access token "sub" differs from ID token', accessPayload, 'sub', 'check_failed');
+  }
+  return { accessPayload, idPayload };
+}
 
 /** Verifies a token response from the IdP and extracts identity, roles and expiry times. */
 async function readTokenResponse(
@@ -128,19 +190,15 @@ async function readTokenResponse(
   discovery: OidcDiscovery,
   tokens: TokenResponse,
   fallbackRefreshToken: string | null,
+  login: { expectedNonce: string } | null,
 ): Promise<{ identity: ConsoleIdentity; tokens: SessionTokens; nameFromIdToken: string | null }> {
-  const jwks = jwksFor(discovery.jwks_uri);
-  const { payload: accessPayload } = await jwtVerify(tokens.access_token, jwks, {
-    issuer: env.OIDC_ISSUER,
-    clockTolerance: 60,
+  const { accessPayload, idPayload } = await verifyTokenResponse(env, jwksFor(discovery.jwks_uri), tokens, {
+    requireIdToken: login !== null,
+    expectedNonce: login?.expectedNonce,
   });
 
   let name: string | undefined, photoUrl: string | undefined;
-  if (tokens.id_token) {
-    const { payload: idPayload } = await jwtVerify(tokens.id_token, jwks, {
-      issuer: env.OIDC_ISSUER,
-      clockTolerance: 60,
-    }).catch(() => ({ payload: {} as Record<string, unknown> }));
+  if (idPayload) {
     name = String(idPayload.name || idPayload.preferred_username || '') || undefined;
     photoUrl = String(idPayload.picture || idPayload.avatar_url || '') || undefined;
   }
@@ -191,7 +249,7 @@ export class MissingRefreshTokenError extends Error {
 /** Completes the Authorization Code + PKCE exchange and returns the user identity and IdP tokens. */
 export async function completeLogin(
   env: ConsoleOidcEnv,
-  params: { code: string; redirectUri: string; codeVerifier: string },
+  params: { code: string; redirectUri: string; codeVerifier: string; nonce: string },
 ): Promise<{ identity: ConsoleIdentity; tokens: SessionTokens }> {
   const discovery = await getDiscovery(env.OIDC_ISSUER);
   const response = await exchangeCode({
@@ -204,11 +262,11 @@ export async function completeLogin(
   });
 
   try {
-    const { identity, tokens } = await readTokenResponse(env, discovery, response, null);
+    const { identity, tokens } = await readTokenResponse(env, discovery, response, null, { expectedNonce: params.nonce });
     return { identity, tokens };
   } catch (err) {
     if (err instanceof MissingRefreshTokenError) throw err;
-    throw unauthorized('Invalid access token from IdP');
+    throw unauthorized('Invalid tokens from IdP');
   }
 }
 
@@ -223,6 +281,7 @@ export type RefreshResult =
 function isTokenRejection(err: unknown): boolean {
   return (
     err instanceof joseErrors.JWTInvalid ||
+    err instanceof joseErrors.JOSEAlgNotAllowed ||
     err instanceof joseErrors.JWSInvalid ||
     err instanceof joseErrors.JWTClaimValidationFailed ||
     err instanceof joseErrors.JWTExpired ||
@@ -259,7 +318,7 @@ export async function refreshTokens(env: ConsoleOidcEnv, refreshToken: string): 
   if (!response.ok) return { ok: false, reason: 'rejected' };
 
   try {
-    const result = await readTokenResponse(env, discovery, (await response.json()) as TokenResponse, refreshToken);
+    const result = await readTokenResponse(env, discovery, (await response.json()) as TokenResponse, refreshToken, null);
     return { ok: true, ...result };
   } catch (err) {
     return { ok: false, reason: isTokenRejection(err) ? 'rejected' : 'unavailable' };

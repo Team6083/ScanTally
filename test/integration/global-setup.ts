@@ -25,6 +25,9 @@ interface SubState {
   name: string | null;
   picture: string | null;
   avatarUrl: string | null;
+  /** Extra/overriding claims for the tokens issued at login (a key set to null is removed). */
+  idClaims: Record<string, unknown>;
+  accessClaims: Record<string, unknown>;
 }
 
 /**
@@ -54,7 +57,7 @@ export default async function setup({ provide }: GlobalSetupContext) {
   const stateFor = (sub: string): SubState => {
     let state = states.get(sub);
     if (!state) {
-      state = { mode: 'ok', roles: null, delayMs: 0, calls: 0, generation: 0, name: null, picture: null, avatarUrl: null };
+      state = { mode: 'ok', roles: null, delayMs: 0, calls: 0, generation: 0, name: null, picture: null, avatarUrl: null, idClaims: {}, accessClaims: {} };
       states.set(sub, state);
     }
     return state;
@@ -98,6 +101,8 @@ export default async function setup({ provide }: GlobalSetupContext) {
       if (body.name !== undefined) state.name = body.name;
       if (body.picture !== undefined) state.picture = body.picture;
       if (body.avatarUrl !== undefined) state.avatarUrl = body.avatarUrl;
+      if (body.idClaims !== undefined) state.idClaims = body.idClaims;
+      if (body.accessClaims !== undefined) state.accessClaims = body.accessClaims;
       json(res, 200, state);
       return;
     }
@@ -109,24 +114,32 @@ export default async function setup({ provide }: GlobalSetupContext) {
     if (url.pathname === '/token' && req.method === 'POST') {
       const form = new URLSearchParams(await readBody(req));
       if (form.get('grant_type') === 'authorization_code') {
-        const [prefix, sub, rolesCsv, key] = (form.get('code') ?? '').split('|');
+        const [prefix, sub, rolesCsv, key, nonce] = (form.get('code') ?? '').split('|');
         if (prefix !== 'code' || !sub || !key) {
           json(res, 400, { error: 'invalid_grant' });
           return;
         }
         const state = stateFor(key);
         const roles = state.roles ?? rolesCsv?.split(',').filter(Boolean) ?? [];
-        const accessToken = await new SignJWT({ sub, resource_access: { [CONSOLE_CLIENT_ID]: { roles } } })
+        const withOverrides = (base: Record<string, unknown>, extra: Record<string, unknown>) => {
+          const merged = { ...base, ...extra };
+          for (const [k, v] of Object.entries(merged)) if (v === null) delete merged[k];
+          return merged;
+        };
+        const accessToken = await new SignJWT(
+          withOverrides({ sub, azp: CONSOLE_CLIENT_ID, resource_access: { [CONSOLE_CLIENT_ID]: { roles } } }, state.accessClaims),
+        )
           .setProtectedHeader({ alg: 'RS256', kid: TEST_KID })
           .setIssuer(issuer)
           .setIssuedAt()
           .setExpirationTime('5m')
           .sign(signingKey);
-        const claims: Record<string, string> = { sub };
+        const claims: Record<string, unknown> = { sub, aud: CONSOLE_CLIENT_ID, azp: CONSOLE_CLIENT_ID };
+        if (nonce) claims.nonce = nonce;
         if (state.name !== null) claims.name = state.name;
         if (state.picture !== null) claims.picture = state.picture;
         if (state.avatarUrl !== null) claims.avatar_url = state.avatarUrl;
-        const idToken = await new SignJWT(claims)
+        const idToken = await new SignJWT(withOverrides(claims, state.idClaims))
           .setProtectedHeader({ alg: 'RS256', kid: TEST_KID })
           .setIssuer(issuer)
           .setIssuedAt()
@@ -167,6 +180,7 @@ export default async function setup({ provide }: GlobalSetupContext) {
       const roles = state.roles ?? rolesCsv?.split(',').filter(Boolean) ?? [];
       const accessToken = await new SignJWT({
         sub,
+        azp: CONSOLE_CLIENT_ID,
         resource_access: { [CONSOLE_CLIENT_ID]: { roles } },
       })
         .setProtectedHeader({ alg: 'RS256', kid: TEST_KID })

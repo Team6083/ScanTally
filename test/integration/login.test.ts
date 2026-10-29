@@ -18,22 +18,31 @@ function cookiesFrom(res: Response): string {
  * Drives /auth/login -> mock IdP code -> /auth/callback and returns the resulting session cookies.
  * The mock IdP's authorization code carries the sub, roles and the key its claims are stored under.
  */
-async function login(sub: string, claims: Parameters<typeof controlIdp>[1] = {}) {
+async function attemptLogin(sub: string, claims: Parameters<typeof controlIdp>[1] = {}, nonceOverride?: string) {
   const idpKey = crypto.randomUUID();
   await controlIdp({ idpKey }, { roles: [env.ROLE_MEMBER], ...claims });
 
   const start = await SELF.fetch('https://example.com/auth/login', { redirect: 'manual' });
   expect(start.status).toBe(302);
-  const state = new URL(start.headers.get('location') ?? '').searchParams.get('state');
+  const authUrl = new URL(start.headers.get('location') ?? '');
+  const state = authUrl.searchParams.get('state');
+  const nonce = nonceOverride ?? authUrl.searchParams.get('nonce');
 
   const callback = await SELF.fetch(
-    `https://example.com/auth/callback?code=${encodeURIComponent(`code|${sub}|${env.ROLE_MEMBER}|${idpKey}`)}&state=${state}`,
+    `https://example.com/auth/callback?code=${encodeURIComponent(`code|${sub}|${env.ROLE_MEMBER}|${idpKey}|${nonce}`)}&state=${state}`,
     { redirect: 'manual', headers: { cookie: cookiesFrom(start) } },
   );
-  expect(callback.status).toBe(302);
+  if (callback.status !== 302) return { status: callback.status, cookie: '', row: undefined };
   const cookie = cookiesFrom(callback);
-  const row = await testDb().selectFrom('sessions').selectAll().where('sub', '=', sub).executeTakeFirstOrThrow();
-  return { cookie, row };
+  const row = await testDb().selectFrom('sessions').selectAll().where('sub', '=', sub).executeTakeFirst();
+  return { status: 302, cookie, row };
+}
+
+async function login(sub: string, claims: Parameters<typeof controlIdp>[1] = {}) {
+  const result = await attemptLogin(sub, claims);
+  expect(result.status).toBe(302);
+  if (!result.row) throw new Error('login created no session');
+  return { cookie: result.cookie, row: result.row };
 }
 
 async function me(cookie: string) {
@@ -69,5 +78,45 @@ describe('login profile photo', () => {
   it('stores NULL when the picture claim is an empty string', async () => {
     const { row } = await login('emptypic-sub', { name: 'EmptyPic', picture: '' });
     expect(row.photo_url).toBeNull();
+  });
+});
+
+describe('login token validation', () => {
+  async function sessionCount(sub: string) {
+    const rows = await testDb().selectFrom('sessions').select('id').where('sub', '=', sub).execute();
+    return rows.length;
+  }
+
+  it('sends a nonce in the authorization request', async () => {
+    const start = await SELF.fetch('https://example.com/auth/login', { redirect: 'manual' });
+    expect(new URL(start.headers.get('location') ?? '').searchParams.get('nonce')).toBeTruthy();
+  });
+
+  it('refuses the login when the ID token nonce does not match', async () => {
+    const result = await attemptLogin('nonce-sub', {}, 'attacker-nonce');
+    expect(result.status).toBe(401);
+    expect(await sessionCount('nonce-sub')).toBe(0);
+  });
+
+  it('refuses the login when the ID token audience is not our client', async () => {
+    const result = await attemptLogin('aud-sub', { idClaims: { aud: 'some-other-client', azp: 'some-other-client' } });
+    expect(result.status).toBe(401);
+    expect(await sessionCount('aud-sub')).toBe(0);
+  });
+
+  it('refuses the login when the ID token azp is not our client (multiple audiences)', async () => {
+    const result = await attemptLogin('azp-sub', { idClaims: { aud: [env.OIDC_CLIENT_ID, 'other'], azp: 'other' } });
+    expect(result.status).toBe(401);
+  });
+
+  it('refuses the login when the access token azp is not our client', async () => {
+    const result = await attemptLogin('acc-azp-sub', { accessClaims: { azp: 'some-other-client' } });
+    expect(result.status).toBe(401);
+  });
+
+  it('refuses the login when the access token sub differs from the ID token sub', async () => {
+    const result = await attemptLogin('sub-mismatch', { idClaims: { sub: 'someone-else' } });
+    expect(result.status).toBe(401);
+    expect(await sessionCount('sub-mismatch')).toBe(0);
   });
 });

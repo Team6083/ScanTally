@@ -8,6 +8,7 @@ import { forbidden, unauthorized } from '../worker/errors';
 import { rolesClaimPath, type Env } from '../shared/env';
 import { getClaimRoles, hasRole } from './roles';
 import { getDiscovery } from './discovery';
+import { allowedJwtAlgs, assertAllowedAlg } from './jwtPolicy';
 
 export interface AuthenticatedApiCaller {
   sub: string;
@@ -30,7 +31,7 @@ function jwksFor(url: string): JWTVerifyGetKey {
   return jwks;
 }
 
-type OidcBearerEnv = Pick<Env, 'OIDC_ISSUER' | 'API_AUDIENCE' | 'ROLE_API_READ' | 'OIDC_ROLES_CLAIM' | 'OIDC_CLIENT_ID'>;
+type OidcBearerEnv = Pick<Env, 'OIDC_ISSUER' | 'API_AUDIENCE' | 'ROLE_API_READ' | 'OIDC_ROLES_CLAIM' | 'OIDC_CLIENT_ID' | 'OIDC_JWT_ALGS'>;
 
 export class OidcBearerAuthenticator implements ApiAuthenticator {
   constructor(private readonly env: OidcBearerEnv) {}
@@ -43,20 +44,29 @@ export class OidcBearerAuthenticator implements ApiAuthenticator {
     const discovery = await getDiscovery(this.env.OIDC_ISSUER);
     const jwks = jwksFor(discovery.jwks_uri);
 
+    const algorithms = allowedJwtAlgs(this.env);
     let payload;
     try {
+      assertAllowedAlg(token, algorithms);
       ({ payload } = await jwtVerify(token, jwks, {
         issuer: this.env.OIDC_ISSUER,
         audience: this.env.API_AUDIENCE,
+        algorithms,
+        requiredClaims: ['exp', 'sub'],
         clockTolerance: 60,
       }));
     } catch {
       throw unauthorized('Invalid or expired token');
     }
 
+    // Keycloak marks ID and refresh tokens with typ "ID"/"Refresh"; only access tokens may call the API.
+    if (payload.typ !== undefined && (typeof payload.typ !== 'string' || payload.typ.toLowerCase() !== 'bearer')) {
+      throw unauthorized('Not an access token');
+    }
+    if (typeof payload.sub !== 'string') throw unauthorized('Token has no subject');
+
     const roles = getClaimRoles(payload, rolesClaimPath(this.env));
     if (!hasRole(roles, this.env.ROLE_API_READ)) throw forbidden('Missing required API role');
-    if (typeof payload.sub !== 'string') throw unauthorized('Token has no subject');
 
     return { sub: payload.sub, roles };
   }

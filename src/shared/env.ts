@@ -13,6 +13,8 @@ export interface Env {
   ROLE_ADMIN: string;
   ROLE_API_READ: string;
   API_AUDIENCE: string;
+  /** Optional comma-separated JWT signature algorithm allow-list (asymmetric only); defaults to RS256. */
+  OIDC_JWT_ALGS?: string;
 
   OIDC_CLIENT_SECRET: string;
   SESSION_SECRET: string;
