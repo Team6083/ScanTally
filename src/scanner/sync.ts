@@ -15,18 +15,21 @@ export interface SyncCallbacks {
   onJobRejected(): void;
   /** Number of events parked in the local failed state (permanently rejected by the server). */
   onFailedCountChange(count: number): void;
+  /** Called when an event is parked as failed, so the UI can stop showing it as queued. */
+  onEventFailed(event: QueuedEvent, failure: FailureInfo): void;
 }
 
 /**
  * A permanent failure will never succeed by retrying the same request: any 4xx except 403/404
- * (job gone: handled separately), 408 (timeout) and 429 (rate limit). Network errors, 5xx, 408 and
+ * (job gone: handled separately), 401/407 (gateway or proxy auth, fixable outside the request),
+ * 408 (timeout) and 429 (rate limit). Network errors, 5xx, 408 and
  * 429 are retryable and keep the events queued.
  */
 export function isPermanentFailure(err: unknown): err is ApiError {
   if (!(err instanceof ApiError)) return false;
   const { status } = err;
   if (status < 400 || status >= 500) return false;
-  return status !== 403 && status !== 404 && status !== 408 && status !== 429;
+  return ![401, 403, 404, 407, 408, 429].includes(status);
 }
 
 /** Splits a batch (as built by buildBatch) into its delivery units: a whole group, or a single event. */
@@ -76,6 +79,7 @@ export class SyncLoop {
   private timer: ReturnType<typeof setTimeout> | null = null;
   private stopped = false;
   private running = false;
+  private unconfirmedPark = false;
 
   constructor(
     private readonly token: string,
@@ -116,25 +120,47 @@ export class SyncLoop {
    * Sends the batch; if the server permanently rejects it, retries unit by unit (a group is never
    * split) so the offending unit can be parked as failed while the rest is still delivered.
    * Retryable errors (and 403/404) propagate to the caller with delivered units already removed.
+   *
+   * Parking rule (never lose scans, never loop hot): a unit is only parked when there is evidence
+   * the unit itself is bad, not the path to the server (a WAF/proxy/misconfig answering 400 to
+   * everything). Evidence = another unit in this tick was accepted. Without evidence:
+   *  - if every unit failed with the same status+code, nothing is parked and the error is rethrown
+   *    so the normal backoff applies (events stay queued);
+   *  - otherwise (or for a lone unit) we park, but only once until some request succeeds again
+   *    (`unconfirmedPark`); further unconfirmed failures back off instead of draining the queue
+   *    into the failed state. A wrongly parked unit can always be retried from the menu.
    */
   private async sendBatch(batch: QueuedEvent[]): Promise<void> {
     try {
       await this.deliver(batch);
+      this.unconfirmedPark = false;
     } catch (err) {
       if (!isPermanentFailure(err)) throw err;
       const units = splitUnits(batch);
+      const failures: { unit: QueuedEvent[]; err: ApiError }[] = [];
+      let delivered = false;
       if (units.length === 1) {
-        await this.fail(units[0]!, err);
-        return;
-      }
-      for (const unit of units) {
-        try {
-          await this.deliver(unit);
-        } catch (unitErr) {
-          if (!isPermanentFailure(unitErr)) throw unitErr;
-          await this.fail(unit, unitErr);
+        failures.push({ unit: units[0]!, err });
+      } else {
+        for (const unit of units) {
+          try {
+            await this.deliver(unit);
+            delivered = true;
+            this.unconfirmedPark = false;
+          } catch (unitErr) {
+            if (!isPermanentFailure(unitErr)) throw unitErr;
+            failures.push({ unit, err: unitErr });
+          }
         }
       }
+      if (failures.length === 0) return;
+      if (!delivered) {
+        const first = failures[0]!.err;
+        const sameEverywhere = failures.every((f) => f.err.status === first.status && f.err.code === first.code);
+        if (this.unconfirmedPark || (units.length > 1 && sameEverywhere)) throw first;
+        this.unconfirmedPark = true;
+      }
+      for (const f of failures) await this.fail(f.unit, f.err);
     }
   }
 
@@ -167,6 +193,7 @@ export class SyncLoop {
       unit.map((e) => e.id),
       failure,
     );
+    for (const e of unit) this.callbacks.onEventFailed(e, failure);
   }
 
   /** Requeues every failed event for this token and syncs again right away. */

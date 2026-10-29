@@ -103,6 +103,15 @@ export function setFailedCount(count: number): void {
   }
 }
 
+/** Last-resort way to get the failed scans out: a read-only, pre-selected textarea in the menu. */
+export function showFailedText(json: string): void {
+  const area = el<HTMLTextAreaElement>('menu-failed-text');
+  area.value = json;
+  area.classList.remove('hidden');
+  area.focus();
+  area.select();
+}
+
 export function setQtyOverlayTitle(text: string): void {
   qtyOverlayTitleEl().textContent = text;
 }

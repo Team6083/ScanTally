@@ -22,7 +22,7 @@ interface LocalRecentEntry {
   barcode: string | null;
   quantity: number | null;
   clientScannedAt: string;
-  status: 'queued' | 'inserted' | 'duplicate' | 'rejected';
+  status: 'queued' | 'inserted' | 'duplicate' | 'rejected' | 'failed';
   resolution: Resolution | null;
   skuTotal: number | null;
   voided: boolean;
@@ -132,6 +132,13 @@ class ScannerApp {
         ui.setSyncIndicator(this.pendingCount, this.online, this.failedCount);
       },
       onJobRejected: () => this.onJobRejected(),
+      onEventFailed: (event) => {
+        const entry = this.recentMap.get(event.id);
+        if (entry) {
+          entry.status = 'failed';
+          this.renderRecent();
+        }
+      },
       onFailedCountChange: (count) => {
         this.failedCount = count;
         ui.setFailedCount(count);
@@ -575,24 +582,55 @@ class ScannerApp {
 
   private async copyFailed(): Promise<void> {
     const json = await this.failedJson();
+    let copied: boolean;
     try {
       await navigator.clipboard.writeText(json);
-      ui.showFeedback('queued', 'Copied failed scans', '', '');
+      copied = true;
     } catch {
-      ui.showFeedback('rejected', 'Copy failed', '', 'Use Download instead');
+      copied = this.execCopy(json);
     }
+    if (copied) ui.showFeedback('queued', 'Copied failed scans', '', '');
+    else ui.showFailedText(json);
   }
 
+  /** Old WebViews (and plain http) have no navigator.clipboard: select a hidden textarea and execCommand. */
+  private execCopy(text: string): boolean {
+    const area = document.createElement('textarea');
+    area.value = text;
+    area.setAttribute('readonly', '');
+    area.style.position = 'fixed';
+    area.style.opacity = '0';
+    document.body.appendChild(area);
+    area.select();
+    let ok: boolean;
+    try {
+      ok = document.execCommand('copy');
+    } catch {
+      ok = false;
+    }
+    area.remove();
+    return ok;
+  }
+
+  /**
+   * A blob download is often a silent no-op in old WebViews and cannot be confirmed, so the JSON is
+   * also shown in a read-only textarea in the menu for manual copying.
+   */
   private async downloadFailed(): Promise<void> {
     const json = await this.failedJson();
-    const url = URL.createObjectURL(new Blob([json], { type: 'application/json' }));
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `scantally-failed-${new Date().toISOString().replace(/[:.]/g, '-')}.json`;
-    document.body.appendChild(a);
-    a.click();
-    a.remove();
-    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    ui.showFailedText(json);
+    try {
+      const url = URL.createObjectURL(new Blob([json], { type: 'application/json' }));
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `scantally-failed-${new Date().toISOString().replace(/[:.]/g, '-')}.json`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+    } catch {
+      // the textarea above is the fallback
+    }
   }
 
   private onJobRejected(): void {
@@ -650,6 +688,8 @@ class ScannerApp {
       label = `Void — ${e.barcode ?? ''}`;
     } else if (e.status === 'queued') {
       label = `${e.barcode ?? ''} (queued)`;
+    } else if (e.status === 'failed') {
+      label = `${e.barcode ?? ''} (failed)`;
     } else if (e.status === 'rejected') {
       label = `${e.barcode ?? ''} (rejected)`;
     } else if (e.resolution && e.resolution.sku) {
