@@ -128,15 +128,19 @@ export const authRoutes = new Hono<AppBindings>()
   })
   .post('/logout', async (c) => {
     // Once CSRF passes, works even when the access token is stale or the IdP is down: it never fails.
+    // Without a session row there is no server-side state to protect (and no token to revoke), so
+    // that branch only clears the cookies and never contacts the IdP.
     const cookie = getCookie(c, SESSION_COOKIE);
     const sessionId = cookie ? await readSessionCookie(cookie, c.env.SESSION_SIGNING_KEY) : null;
     const row = sessionId ? await getSession(c.get('db'), sessionId) : undefined;
-    assertLogoutCsrf(c, row?.csrf_token);
-    if (row) {
-      await deleteSession(c.get('db'), row.id);
-      const refreshToken = await decryptToken(row.refresh_token_enc, c.env.TOKEN_ENC_KEY).catch(() => null);
-      if (refreshToken) await revokeRefreshToken(c.env, refreshToken);
+    if (!row) {
+      clearSessionCookies(c);
+      return c.json({ redirectTo: c.env.PUBLIC_BASE_URL });
     }
+    assertLogoutCsrf(c, row.csrf_token);
+    await deleteSession(c.get('db'), row.id);
+    const refreshToken = await decryptToken(row.refresh_token_enc, c.env.TOKEN_ENC_KEY).catch(() => null);
+    if (refreshToken) await revokeRefreshToken(c.env, refreshToken);
     clearSessionCookies(c);
 
     const discovery = await getDiscovery(c.env.OIDC_ISSUER).catch(() => null);

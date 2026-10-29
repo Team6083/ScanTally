@@ -16,7 +16,7 @@ export async function logout(): Promise<void> {
   });
   if (!res.ok) {
     // Typically a missing or stale CSRF cookie; the session is still active, so stay put.
-    window.alert('Sign out failed. Reload the page and try again.');
+    window.alert('Sign out failed. Reload the page and try again, or clear this site\'s cookies.');
     return;
   }
   const { redirectTo } = (await res.json()) as { redirectTo: string };
