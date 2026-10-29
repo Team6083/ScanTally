@@ -1,7 +1,8 @@
 /**
- * Symmetric JWE helpers backing both the console session cookie and the short-lived OAuth state
- * cookie used across the redirect to the IdP and back. "dir" + A256GCM: SESSION_SECRET is used
- * directly as the 256-bit content-encryption key.
+ * Symmetric JWE helpers for the short-lived st_oauth cookie (OAuth state and PKCE verifier) used
+ * across the redirect to the IdP and back. The console session cookie is not a JWE; see
+ * sessionCookie.ts. "dir" + A256GCM: OAUTH_STATE_KEY is used directly as the 256-bit
+ * content-encryption key.
  */
 
 import { EncryptJWT, jwtDecrypt, type JWTPayload } from 'jose';
@@ -9,7 +10,7 @@ import { base64StdToBytes } from './base64';
 
 async function importKey(secret: string): Promise<Uint8Array> {
   const bytes = base64StdToBytes(secret);
-  if (bytes.length !== 32) throw new Error('SESSION_SECRET must decode to 32 bytes (AES-256)');
+  if (bytes.length !== 32) throw new Error('OAUTH_STATE_KEY must decode to 32 bytes (AES-256)');
   return bytes;
 }
 

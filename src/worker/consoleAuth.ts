@@ -137,7 +137,7 @@ export const requireConsoleSession: MiddlewareHandler<AppBindings> = async (c, n
   const cookie = getCookie(c, SESSION_COOKIE);
   if (!cookie) throw unauthorized('Not logged in');
 
-  const id = await readSessionCookie(cookie, c.env.SESSION_SECRET);
+  const id = await readSessionCookie(cookie, c.env.SESSION_SIGNING_KEY);
   if (!id) throw unauthorized('Session invalid');
 
   const row = await getSession(c.get('db'), id);
