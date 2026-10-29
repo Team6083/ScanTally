@@ -42,6 +42,7 @@ interface IdpControl {
   /** Extra/overriding claims for the tokens issued at login (a key set to null is removed). */
   idClaims?: Record<string, unknown>;
   accessClaims?: Record<string, unknown>;
+  malformedAccess?: boolean;
 }
 
 /** Steers how the mock IdP answers this session's refresh requests. */

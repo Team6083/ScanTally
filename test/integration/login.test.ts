@@ -1,5 +1,6 @@
 import { SELF, env } from 'cloudflare:test';
 import { describe, expect, it } from 'vitest';
+import { encryptJwe } from '../../src/auth/sessionJwe';
 import { controlIdp, testDb } from './helpers';
 
 const PHOTO = 'https://idp.example.com/avatars/me.png';
@@ -81,6 +82,8 @@ describe('login profile photo', () => {
   });
 });
 
+// The callback answers every token failure with the same 401 "unauthorized", so these tests cannot
+// tell which check fired; test/unit/oidcTokens.test.ts asserts each check individually.
 describe('login token validation', () => {
   async function sessionCount(sub: string) {
     const rows = await testDb().selectFrom('sessions').select('id').where('sub', '=', sub).execute();
@@ -96,6 +99,29 @@ describe('login token validation', () => {
     const result = await attemptLogin('nonce-sub', {}, 'attacker-nonce');
     expect(result.status).toBe(401);
     expect(await sessionCount('nonce-sub')).toBe(0);
+  });
+
+  it('refuses the login when the ID token has no nonce claim', async () => {
+    const result = await attemptLogin('nonce-missing-sub', {}, '');
+    expect(result.status).toBe(401);
+    expect(await sessionCount('nonce-missing-sub')).toBe(0);
+  });
+
+  it('refuses the callback when the saved OAuth state has no nonce (cookie from before nonces)', async () => {
+    const idpKey = crypto.randomUUID();
+    await controlIdp({ idpKey }, { roles: [env.ROLE_MEMBER] });
+    const cookie = await encryptJwe(
+      { state: 's1', codeVerifier: 'v', redirectUri: 'https://example.com/auth/callback' },
+      env.SESSION_SECRET,
+      '10m',
+    );
+    const res = await SELF.fetch(
+      `https://example.com/auth/callback?code=${encodeURIComponent(`code|old-sub|${env.ROLE_MEMBER}|${idpKey}|n`)}&state=s1`,
+      { redirect: 'manual', headers: { cookie: `st_oauth=${cookie}` } },
+    );
+    expect(res.status).toBe(400);
+    expect((await res.json<{ error: { code: string } }>()).error.code).toBe('invalid_callback');
+    expect(await sessionCount('old-sub')).toBe(0);
   });
 
   it('refuses the login when the ID token audience is not our client', async () => {

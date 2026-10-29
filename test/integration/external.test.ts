@@ -7,7 +7,7 @@ import { seedJob } from './helpers';
 async function mintToken(roles: string[]) {
   const jwk = inject('mockOidcPrivateJwk');
   const key = await importJWK(jwk, 'RS256');
-  return new SignJWT({ resource_access: { [env.OIDC_CLIENT_ID]: { roles } } })
+  return new SignJWT({ typ: 'Bearer', resource_access: { [env.OIDC_CLIENT_ID]: { roles } } })
     .setProtectedHeader({ alg: 'RS256', kid: jwk.kid })
     .setIssuer(env.OIDC_ISSUER)
     .setAudience(env.API_AUDIENCE)
@@ -77,7 +77,7 @@ describe('external API v1', () => {
 });
 
 describe('external API v1 token hardening', () => {
-  const base = () => ({ resource_access: { [env.OIDC_CLIENT_ID]: { roles: [env.ROLE_API_READ] } } });
+  const base = () => ({ typ: 'Bearer', resource_access: { [env.OIDC_CLIENT_ID]: { roles: [env.ROLE_API_READ] } } });
   const call = (token: string) =>
     SELF.fetch('https://example.com/api/v1/jobs', { headers: { authorization: `Bearer ${token}` } });
 
@@ -117,9 +117,11 @@ describe('external API v1 token hardening', () => {
     expect((await call(token)).status).toBe(401);
   });
 
-  it('rejects ID and refresh tokens (typ claim not Bearer) and accepts typ Bearer', async () => {
+  it('accepts only typ exactly Bearer (rejects ID, Refresh, other case, and a missing typ)', async () => {
     expect((await call(await mint({ ...base(), typ: 'ID' }))).status).toBe(401);
     expect((await call(await mint({ ...base(), typ: 'Refresh' }))).status).toBe(401);
+    expect((await call(await mint({ ...base(), typ: 'bearer' }))).status).toBe(401);
+    expect((await call(await mint({ resource_access: base().resource_access }))).status).toBe(401);
     expect((await call(await mint({ ...base(), typ: 'Bearer' }))).status).toBe(200);
   });
 

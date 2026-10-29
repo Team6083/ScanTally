@@ -28,6 +28,8 @@ interface SubState {
   /** Extra/overriding claims for the tokens issued at login (a key set to null is removed). */
   idClaims: Record<string, unknown>;
   accessClaims: Record<string, unknown>;
+  /** Makes refresh responses carry an undecodable access token. */
+  malformedAccess: boolean;
 }
 
 /**
@@ -40,6 +42,12 @@ interface SubState {
  * is kept per <key> (one per test session, so tests and test files never share a rotation chain).
  * Tests steer behavior through POST /__control and read counters from GET /__stats?key=.
  */
+function withOverrides(base: Record<string, unknown>, extra: Record<string, unknown>) {
+  const merged = { ...base, ...extra };
+  for (const [k, v] of Object.entries(merged)) if (v === null) delete merged[k];
+  return merged;
+}
+
 export default async function setup({ provide }: GlobalSetupContext) {
   const { publicKey, privateKey } = await generateKeyPair('RS256', { extractable: true });
   const publicJwk = { ...(await exportJWK(publicKey)), kid: TEST_KID, alg: 'RS256', use: 'sig' };
@@ -57,7 +65,7 @@ export default async function setup({ provide }: GlobalSetupContext) {
   const stateFor = (sub: string): SubState => {
     let state = states.get(sub);
     if (!state) {
-      state = { mode: 'ok', roles: null, delayMs: 0, calls: 0, generation: 0, name: null, picture: null, avatarUrl: null, idClaims: {}, accessClaims: {} };
+      state = { mode: 'ok', roles: null, delayMs: 0, calls: 0, generation: 0, name: null, picture: null, avatarUrl: null, idClaims: {}, accessClaims: {}, malformedAccess: false };
       states.set(sub, state);
     }
     return state;
@@ -103,6 +111,7 @@ export default async function setup({ provide }: GlobalSetupContext) {
       if (body.avatarUrl !== undefined) state.avatarUrl = body.avatarUrl;
       if (body.idClaims !== undefined) state.idClaims = body.idClaims;
       if (body.accessClaims !== undefined) state.accessClaims = body.accessClaims;
+      if (body.malformedAccess !== undefined) state.malformedAccess = body.malformedAccess;
       json(res, 200, state);
       return;
     }
@@ -121,11 +130,6 @@ export default async function setup({ provide }: GlobalSetupContext) {
         }
         const state = stateFor(key);
         const roles = state.roles ?? rolesCsv?.split(',').filter(Boolean) ?? [];
-        const withOverrides = (base: Record<string, unknown>, extra: Record<string, unknown>) => {
-          const merged = { ...base, ...extra };
-          for (const [k, v] of Object.entries(merged)) if (v === null) delete merged[k];
-          return merged;
-        };
         const accessToken = await new SignJWT(
           withOverrides({ sub, azp: CONSOLE_CLIENT_ID, resource_access: { [CONSOLE_CLIENT_ID]: { roles } } }, state.accessClaims),
         )
@@ -178,18 +182,16 @@ export default async function setup({ provide }: GlobalSetupContext) {
       }
       state.generation = Number(generation) + 1;
       const roles = state.roles ?? rolesCsv?.split(',').filter(Boolean) ?? [];
-      const accessToken = await new SignJWT({
-        sub,
-        azp: CONSOLE_CLIENT_ID,
-        resource_access: { [CONSOLE_CLIENT_ID]: { roles } },
-      })
+      const accessToken = await new SignJWT(
+        withOverrides({ sub, azp: CONSOLE_CLIENT_ID, resource_access: { [CONSOLE_CLIENT_ID]: { roles } } }, state.accessClaims),
+      )
         .setProtectedHeader({ alg: 'RS256', kid: TEST_KID })
         .setIssuer(issuer)
         .setIssuedAt()
         .setExpirationTime('5m')
         .sign(signingKey);
       json(res, 200, {
-        access_token: accessToken,
+        access_token: state.malformedAccess ? 'not-a-jwt' : accessToken,
         token_type: 'Bearer',
         expires_in: 300,
         refresh_token: `rt|${sub}|${rolesCsv ?? ''}|${state.generation}|${key ?? sub}`,

@@ -59,8 +59,8 @@ export class OidcBearerAuthenticator implements ApiAuthenticator {
       throw unauthorized('Invalid or expired token');
     }
 
-    // Keycloak marks ID and refresh tokens with typ "ID"/"Refresh"; only access tokens may call the API.
-    if (payload.typ !== undefined && (typeof payload.typ !== 'string' || payload.typ.toLowerCase() !== 'bearer')) {
+    // Keycloak marks access tokens typ "Bearer" (ID and refresh tokens are "ID"/"Refresh"); require it.
+    if (payload.typ !== 'Bearer') {
       throw unauthorized('Not an access token');
     }
     if (typeof payload.sub !== 'string') throw unauthorized('Token has no subject');

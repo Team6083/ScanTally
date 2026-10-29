@@ -25,6 +25,15 @@ export function randomState(): string {
   return bytesToBase64Url(crypto.getRandomValues(new Uint8Array(16)));
 }
 
+/** Constant-time string equality (length is not secret here, content is). */
+function safeEqual(a: string, b: string): boolean {
+  const x = new TextEncoder().encode(a);
+  const y = new TextEncoder().encode(b);
+  let diff = x.length ^ y.length;
+  for (let i = 0; i < Math.max(x.length, y.length); i++) diff |= (x[i] ?? 0) ^ (y[i] ?? 0);
+  return diff === 0;
+}
+
 export function randomNonce(): string {
   return bytesToBase64Url(crypto.getRandomValues(new Uint8Array(16)));
 }
@@ -141,7 +150,7 @@ export async function verifyTokenResponse(
   env: VerifyEnv,
   jwks: JWTVerifyGetKey,
   tokens: Pick<TokenResponse, 'access_token' | 'id_token'>,
-  options: { requireIdToken: boolean; expectedNonce?: string },
+  options: { requireIdToken: boolean; expectedNonce: string | null },
 ): Promise<{ accessPayload: JWTPayload; idPayload: JWTPayload | null }> {
   const algorithms = allowedJwtAlgs(env);
   const common = {
@@ -163,7 +172,11 @@ export async function verifyTokenResponse(
     if ((multipleAud || idPayload.azp !== undefined) && idPayload.azp !== env.OIDC_CLIENT_ID) {
       throw new joseErrors.JWTClaimValidationFailed('unexpected "azp" claim value', idPayload, 'azp', 'check_failed');
     }
-    if (options.expectedNonce !== undefined && idPayload.nonce !== options.expectedNonce) {
+    // expectedNonce is null only for refresh responses; at login an empty expectation never passes.
+    if (
+      options.expectedNonce !== null &&
+      (!options.expectedNonce || typeof idPayload.nonce !== 'string' || !safeEqual(idPayload.nonce, options.expectedNonce))
+    ) {
       throw new joseErrors.JWTClaimValidationFailed('unexpected "nonce" claim value', idPayload, 'nonce', 'check_failed');
     }
   } else if (options.requireIdToken) {
@@ -194,7 +207,7 @@ async function readTokenResponse(
 ): Promise<{ identity: ConsoleIdentity; tokens: SessionTokens; nameFromIdToken: string | null }> {
   const { accessPayload, idPayload } = await verifyTokenResponse(env, jwksFor(discovery.jwks_uri), tokens, {
     requireIdToken: login !== null,
-    expectedNonce: login?.expectedNonce,
+    expectedNonce: login ? login.expectedNonce : null,
   });
 
   let name: string | undefined, photoUrl: string | undefined;
@@ -251,6 +264,8 @@ export async function completeLogin(
   env: ConsoleOidcEnv,
   params: { code: string; redirectUri: string; codeVerifier: string; nonce: string },
 ): Promise<{ identity: ConsoleIdentity; tokens: SessionTokens }> {
+  // A login state without a nonce (e.g. minted before nonces existed) must never complete.
+  if (!params.nonce) throw unauthorized('Login state has no nonce');
   const discovery = await getDiscovery(env.OIDC_ISSUER);
   const response = await exchangeCode({
     discovery,
@@ -286,6 +301,8 @@ function isTokenRejection(err: unknown): boolean {
     err instanceof joseErrors.JWTClaimValidationFailed ||
     err instanceof joseErrors.JWTExpired ||
     err instanceof joseErrors.JWSSignatureVerificationFailed ||
+    // The IdP answered 200 with a body that is not JSON.
+    err instanceof SyntaxError ||
     err instanceof MissingRefreshTokenError
   );
 }

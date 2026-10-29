@@ -1,7 +1,6 @@
-import { SignJWT, createLocalJWKSet, exportJWK, generateKeyPair, type JWTVerifyGetKey } from 'jose';
+import { SignJWT, createLocalJWKSet, errors as joseErrors, exportJWK, generateKeyPair, type JWTVerifyGetKey } from 'jose';
 import { beforeAll, describe, expect, it } from 'vitest';
-import { verifyTokenResponse } from '../../src/auth/oidcConsole';
-import { allowedJwtAlgs } from '../../src/auth/jwtPolicy';
+import { completeLogin, verifyTokenResponse } from '../../src/auth/oidcConsole';
 
 const ISSUER = 'https://idp.example.com/realms/test';
 const CLIENT = 'scantally-console';
@@ -28,7 +27,7 @@ function sign(claims: Record<string, unknown>, opts: { exp?: string | number; al
 const idClaims = (extra: Record<string, unknown> = {}) => ({ sub: 'u1', aud: CLIENT, azp: CLIENT, nonce: 'n1', ...extra });
 const accessClaims = (extra: Record<string, unknown> = {}) => ({ sub: 'u1', azp: CLIENT, ...extra });
 
-async function verify(id: string | undefined, access: string, nonce: string | undefined = 'n1', requireIdToken = true) {
+async function verify(id: string | undefined, access: string, nonce: string | null = 'n1', requireIdToken = true) {
   return verifyTokenResponse(env, jwks, { id_token: id, access_token: access }, { requireIdToken, expectedNonce: nonce });
 }
 
@@ -64,6 +63,23 @@ describe('verifyTokenResponse', () => {
     await expect(verify(await sign(idClaims({ nonce: undefined })), await sign(accessClaims()))).rejects.toThrow();
   });
 
+  it('never accepts an empty expected nonce, and an ID token without a nonce claim', async () => {
+    await expect(verify(await sign(idClaims({ nonce: '' })), await sign(accessClaims()), '')).rejects.toThrow();
+    await expect(verify(await sign(idClaims({ nonce: undefined })), await sign(accessClaims()), 'n1')).rejects.toThrow();
+  });
+
+  it('completeLogin refuses a login state without a nonce before contacting the IdP', async () => {
+    const loginEnv = { ...env, OIDC_CLIENT_SECRET: 's', OIDC_ROLES_CLAIM: 'roles' };
+    await expect(completeLogin(loginEnv, { code: 'c', redirectUri: 'r', codeVerifier: 'v', nonce: '' })).rejects.toMatchObject({
+      status: 401,
+    });
+  });
+
+  it('rejects malformed tokens as JWT errors (a rejection, not an infrastructure failure)', async () => {
+    await expect(verify('garbage', await sign(accessClaims()))).rejects.toBeInstanceOf(joseErrors.JWTInvalid);
+    await expect(verify(await sign(idClaims()), 'a.b.c')).rejects.toBeInstanceOf(joseErrors.JWTInvalid);
+  });
+
   it('rejects an access token whose azp is not our client', async () => {
     await expect(verify(await sign(idClaims()), await sign(accessClaims({ azp: 'other' })))).rejects.toThrow();
     await expect(verify(await sign(idClaims()), await sign(accessClaims({ azp: undefined })))).rejects.toThrow();
@@ -75,11 +91,11 @@ describe('verifyTokenResponse', () => {
 
   it('requires an ID token at login but not on refresh', async () => {
     await expect(verify(undefined, await sign(accessClaims()))).rejects.toThrow();
-    const r = await verify(undefined, await sign(accessClaims()), undefined, false);
+    const r = await verify(undefined, await sign(accessClaims()), null, false);
     expect(r.idPayload).toBeNull();
   });
 
-  it('rejects HS256 tokens, even when signed with the public key material as the secret', async () => {
+  it('rejects HS256 tokens signed with a shared secret', async () => {
     const secret = new TextEncoder().encode('0123456789abcdef0123456789abcdef');
     const hs = await sign(idClaims(), { alg: 'HS256', key: secret });
     await expect(verify(hs, await sign(accessClaims()))).rejects.toThrow();
@@ -91,15 +107,5 @@ describe('verifyTokenResponse', () => {
     const b64 = (o: unknown) => Buffer.from(JSON.stringify(o)).toString('base64url');
     const none = `${b64({ alg: 'none' })}.${b64({ ...idClaims(), iss: ISSUER, exp: Math.floor(Date.now() / 1000) + 300 })}.`;
     await expect(verify(none, await sign(accessClaims()))).rejects.toThrow();
-  });
-});
-
-describe('allowedJwtAlgs', () => {
-  it('defaults to RS256', () => {
-    expect(allowedJwtAlgs({})).toEqual(['RS256']);
-  });
-  it('never allows none or HMAC algorithms', () => {
-    expect(allowedJwtAlgs({ OIDC_JWT_ALGS: 'none, HS256,HS512' })).toEqual(['RS256']);
-    expect(allowedJwtAlgs({ OIDC_JWT_ALGS: 'ES256, HS256, PS256' })).toEqual(['ES256', 'PS256']);
   });
 });

@@ -219,6 +219,34 @@ describe('server-side console sessions', () => {
   });
 });
 
+describe('refresh token validation', () => {
+  const expired = (sub: string) => sessionFor(sub, sub, [env.ROLE_MEMBER], { accessExpiresInMs: EXPIRED });
+
+  it('ends the session when the refreshed access token has a different sub', async () => {
+    const session = await expired('refresh-sub-a');
+    await controlIdp(session, { accessClaims: { sub: 'someone-else' } });
+    expect((await get(session, '/api/console/me')).status).toBe(401);
+    expect(await sessionRow(session.sessionId)).toBeUndefined();
+  });
+
+  it('ends the session when the refreshed access token is malformed', async () => {
+    const session = await expired('refresh-malformed');
+    await controlIdp(session, { malformedAccess: true });
+    expect((await get(session, '/api/console/me')).status).toBe(401);
+    expect(await sessionRow(session.sessionId)).toBeUndefined();
+  });
+
+  it('ends the session when the refreshed access token has no azp', async () => {
+    const session = await expired('refresh-no-azp');
+    await controlIdp(session, { accessClaims: { azp: null } });
+    expect((await get(session, '/api/console/me')).status).toBe(401);
+    expect(await sessionRow(session.sessionId)).toBeUndefined();
+  });
+
+  // The JWKS/network-failure case (session kept) is covered in test/unit/refreshTokens.test.ts:
+  // the mock IdP's JWKS is already cached in the worker by the time these tests run.
+});
+
 describe('session cleanup (cron)', () => {
   it('deletes only sessions that can no longer be refreshed', async () => {
     const db = testDb();

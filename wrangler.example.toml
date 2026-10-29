@@ -55,6 +55,13 @@ ROLE_API_READ = "inventory-api-read"
 # Expected "aud" claim for external API bearer tokens.
 API_AUDIENCE = "scantally-api"
 
+# Optional. Comma-separated JWT signature algorithms accepted from the IdP (console id/access tokens
+# and external API bearer tokens). Unset/empty = "RS256". Setting it REPLACES the default list, so a
+# realm that signs with several keys must list every algorithm in use (e.g. "RS256,ES256"). Only
+# RS256/384/512, PS256/384/512, ES256/384/512 and EdDSA are valid; anything else (none, HS*, typos,
+# wrong case) makes the Worker answer 500 config_error naming the bad entry.
+# OIDC_JWT_ALGS = "RS256"
+
 # Secrets (set with `wrangler secret put <NAME>`, never store these as [vars]):
 #   OIDC_CLIENT_SECRET  - console OIDC confidential client secret
 #   SESSION_SECRET      - signs the console session ID cookie (and the short-lived OAuth state cookie)

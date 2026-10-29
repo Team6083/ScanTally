@@ -83,6 +83,9 @@ export const authRoutes = new Hono<AppBindings>()
       throw badRequest('invalid_callback', 'OAuth state cookie invalid or expired');
     });
     if (saved.state !== state) throw badRequest('invalid_callback', 'State mismatch');
+    if (typeof saved.nonce !== 'string' || !saved.nonce) {
+      throw badRequest('invalid_callback', 'OAuth state cookie invalid or expired');
+    }
 
     const { identity, tokens } = await completeLogin(c.env, {
       code,

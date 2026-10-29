@@ -35,10 +35,46 @@ const REQUIRED_KEYS: Array<keyof Env> = [
   'TOKEN_ENC_KEY',
 ];
 
+/** Signature algorithms the verifiers may be configured to accept: asymmetric only (never none/HS*). */
+export const ASYMMETRIC_JWT_ALGS = [
+  'RS256', 'RS384', 'RS512',
+  'PS256', 'PS384', 'PS512',
+  'ES256', 'ES384', 'ES512',
+  'EdDSA',
+];
+export const DEFAULT_JWT_ALGS = ['RS256'];
+
 export class MissingConfigError extends Error {
   constructor(public readonly key: string) {
     super(`Missing required configuration: ${key}`);
   }
+}
+
+/** A configuration value is present but unusable; reported like a missing one (HTTP 500 config_error). */
+export class InvalidConfigError extends MissingConfigError {
+  constructor(key: string, detail: string) {
+    super(key);
+    this.message = `Invalid configuration ${key}: ${detail}`;
+  }
+}
+
+/**
+ * Parses OIDC_JWT_ALGS strictly: unset/empty means the default (RS256); otherwise every
+ * comma-separated entry must be a recognised asymmetric algorithm, so a typo fails loudly
+ * instead of silently narrowing or widening what is accepted.
+ */
+export function parseJwtAlgs(value: string | undefined): string[] {
+  if (value === undefined || value.trim() === '') return DEFAULT_JWT_ALGS;
+  const algs = value.split(',').map((alg) => alg.trim());
+  for (const alg of algs) {
+    if (!ASYMMETRIC_JWT_ALGS.includes(alg)) {
+      throw new InvalidConfigError(
+        'OIDC_JWT_ALGS',
+        `unsupported algorithm "${alg}" (allowed: ${ASYMMETRIC_JWT_ALGS.join(', ')})`,
+      );
+    }
+  }
+  return algs;
 }
 
 /** Throws MissingConfigError if a required var/secret is absent; callers turn this into a 500. */
@@ -49,6 +85,7 @@ export function assertEnv(env: Env): void {
       throw new MissingConfigError(key);
     }
   }
+  parseJwtAlgs(env.OIDC_JWT_ALGS);
 }
 
 /** Substitutes "{client_id}" in a configured claim path, e.g. "resource_access.{client_id}.roles". */
