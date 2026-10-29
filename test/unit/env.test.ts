@@ -34,7 +34,14 @@ describe('assertEnv key material', () => {
     expect(() => assertEnv(validEnv({ [name]: 'not base64!!' }))).toThrow(/must be base64/);
   });
 
-  it.each(['SESSION_SIGNING_KEY', 'OAUTH_STATE_KEY'])('rejects %s shorter than 32 bytes', (name) => {
-    expect(() => assertEnv(validEnv({ [name]: key(1, 16) }))).toThrow(new RegExp(`${name} must decode to at least 32 bytes`));
+  it.each(['SESSION_SIGNING_KEY', 'OAUTH_STATE_KEY'])('requires %s to be exactly 32 bytes', (name) => {
+    expect(() => assertEnv(validEnv({ [name]: key(9, 31) }))).toThrow(new RegExp(`${name} must decode to exactly 32 bytes`));
+    expect(() => assertEnv(validEnv({ [name]: key(9, 32) }))).not.toThrow();
+    expect(() => assertEnv(validEnv({ [name]: key(9, 33) }))).toThrow(new RegExp(`${name} must decode to exactly 32 bytes`));
+  });
+
+  it('rejects the same value used for two purposes', () => {
+    expect(() => assertEnv(validEnv({ OAUTH_STATE_KEY: key(1) }))).toThrow(/OAUTH_STATE_KEY must differ from SESSION_SIGNING_KEY/);
+    expect(() => assertEnv(validEnv({ TOKEN_ENC_KEY: key(2) }))).toThrow(/TOKEN_ENC_KEY must differ from OAUTH_STATE_KEY/);
   });
 });

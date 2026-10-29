@@ -18,7 +18,7 @@ import { createSessionCookie, readSessionCookie } from '../../auth/sessionCookie
 import { decryptToken, encryptToken } from '../../auth/scannerToken';
 import { deleteSession, getSession, insertSession } from '../../db/sessions';
 import { CSRF_COOKIE, SESSION_COOKIE, clearSessionCookies } from '../consoleAuth';
-import { csrfCookieCheck } from '../csrf';
+import { assertLogoutCsrf } from '../csrf';
 import { AppError, badRequest } from '../errors';
 
 const OAUTH_STATE_COOKIE = 'st_oauth';
@@ -126,11 +126,12 @@ export const authRoutes = new Hono<AppBindings>()
 
     return c.redirect(new URL('/app', c.env.PUBLIC_BASE_URL).toString());
   })
-  .post('/logout', csrfCookieCheck, async (c) => {
-    // Works even when the access token is stale or the IdP is down: logging out must never fail.
+  .post('/logout', async (c) => {
+    // Once CSRF passes, works even when the access token is stale or the IdP is down: it never fails.
     const cookie = getCookie(c, SESSION_COOKIE);
     const sessionId = cookie ? await readSessionCookie(cookie, c.env.SESSION_SIGNING_KEY) : null;
     const row = sessionId ? await getSession(c.get('db'), sessionId) : undefined;
+    assertLogoutCsrf(c, row?.csrf_token);
     if (row) {
       await deleteSession(c.get('db'), row.id);
       const refreshToken = await decryptToken(row.refresh_token_enc, c.env.TOKEN_ENC_KEY).catch(() => null);

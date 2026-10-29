@@ -224,24 +224,42 @@ describe('server-side console sessions', () => {
     expect(res.status).toBe(200);
   });
 
-  it('logout without a CSRF header is rejected and keeps the session', async () => {
-    const session = await sessionFor('logout-nocsrf-sub', 'Logout', [env.ROLE_MEMBER]);
-    const res = await SELF.fetch('https://example.com/auth/logout', {
-      method: 'POST',
-      headers: { cookie: `${session.cookieHeader}; st_csrf=${session.csrfToken}` },
-    });
-    expect(res.status).toBe(403);
-    expect(await sessionRow(session.sessionId)).toBeDefined();
-  });
+  describe('logout CSRF', () => {
+    const logout = (headers: Record<string, string>) =>
+      SELF.fetch('https://example.com/auth/logout', { method: 'POST', headers });
 
-  it('logout with a CSRF header that does not match the cookie is rejected', async () => {
-    const session = await sessionFor('logout-badcsrf-sub', 'Logout', [env.ROLE_MEMBER]);
-    const res = await SELF.fetch('https://example.com/auth/logout', {
-      method: 'POST',
-      headers: { cookie: `${session.cookieHeader}; st_csrf=${session.csrfToken}`, 'x-csrf-token': 'other' },
+    it('rejects a missing header and keeps the session', async () => {
+      const session = await sessionFor('logout-nocsrf-sub', 'Logout', [env.ROLE_MEMBER]);
+      const res = await logout({ cookie: `${session.cookieHeader}; st_csrf=${session.csrfToken}` });
+      expect(res.status).toBe(403);
+      expect(await sessionRow(session.sessionId)).toBeDefined();
     });
-    expect(res.status).toBe(403);
-    expect(await sessionRow(session.sessionId)).toBeDefined();
+
+    it("rejects a header that matches the cookie but not the session's stored token", async () => {
+      const session = await sessionFor('logout-badcsrf-sub', 'Logout', [env.ROLE_MEMBER]);
+      const res = await logout({ cookie: `${session.cookieHeader}; st_csrf=forged`, 'x-csrf-token': 'forged' });
+      expect(res.status).toBe(403);
+      expect(await sessionRow(session.sessionId)).toBeDefined();
+    });
+
+    it('rejects a session cookie without the st_csrf cookie or header', async () => {
+      const session = await sessionFor('logout-nocookie-sub', 'Logout', [env.ROLE_MEMBER]);
+      const res = await logout({ cookie: session.cookieHeader });
+      expect(res.status).toBe(403);
+      expect(await sessionRow(session.sessionId)).toBeDefined();
+    });
+
+    it('rejects a header without any cookie', async () => {
+      expect((await logout({ 'x-csrf-token': 'abc' })).status).toBe(403);
+    });
+
+    it('rejects an empty header with an empty cookie', async () => {
+      expect((await logout({ cookie: 'st_csrf=', 'x-csrf-token': '' })).status).toBe(403);
+    });
+
+    it('rejects a mismatching header when there is no session', async () => {
+      expect((await logout({ cookie: 'st_csrf=abc', 'x-csrf-token': 'abd' })).status).toBe(403);
+    });
   });
 });
 
