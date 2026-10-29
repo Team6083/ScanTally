@@ -22,7 +22,8 @@ export default defineConfig({
               // plus the local mock OIDC provider's issuer URL from global-setup.ts.
               bindings: {
                 OIDC_CLIENT_SECRET: 'test-oidc-client-secret',
-                SESSION_SECRET: 'uvQNQYBKou1qM0Y+5jHvDY/+brxDVUdBR7HU3OM8K7k=',
+                SESSION_SIGNING_KEY: 'uvQNQYBKou1qM0Y+5jHvDY/+brxDVUdBR7HU3OM8K7k=',
+                OAUTH_STATE_KEY: 'H3vZ0q6yRk8nPz1sWc4Jt9LmXb2dFg7aUeYh5oQiN0w=',
                 TOKEN_ENC_KEY: '390wER5grBeHzIWF+t06Fjy21aVn6RO45NHJ/Jtcyf4=',
                 OIDC_ISSUER: ctx.inject('mockOidcIssuer'),
               },

@@ -71,7 +71,8 @@ describe('scanner API', () => {
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ token, deviceId: 'device-1', events }),
     });
-    expect(res.status).toBe(400);
+    expect(res.status).toBe(413);
+    expect((await res.json<{ error: { code: string } }>()).error.code).toBe('payload_too_large');
   });
 
   it('flags events as late while the job is paused', async () => {

@@ -205,7 +205,10 @@ describe('server-side console sessions', () => {
 
   it('logout deletes the session and clears the cookies', async () => {
     const session = await sessionFor('logout-sub', 'Logout', [env.ROLE_MEMBER]);
-    const res = await SELF.fetch('https://example.com/auth/logout', { method: 'POST', headers: { cookie: session.cookieHeader } });
+    const res = await SELF.fetch('https://example.com/auth/logout', {
+      method: 'POST',
+      headers: { cookie: `${session.cookieHeader}; st_csrf=${session.csrfToken}`, 'x-csrf-token': session.csrfToken },
+    });
     expect(res.status).toBe(200);
     expect(await res.json<{ redirectTo: string }>()).toHaveProperty('redirectTo');
     expect(res.headers.get('set-cookie')).toContain('st_session=');
@@ -213,9 +216,32 @@ describe('server-side console sessions', () => {
     expect((await get(session, '/api/console/me')).status).toBe(401);
   });
 
-  it('logout succeeds without a session', async () => {
-    const res = await SELF.fetch('https://example.com/auth/logout', { method: 'POST' });
+  it('logout succeeds without a session when the CSRF header matches the cookie', async () => {
+    const res = await SELF.fetch('https://example.com/auth/logout', {
+      method: 'POST',
+      headers: { cookie: 'st_csrf=abc', 'x-csrf-token': 'abc' },
+    });
     expect(res.status).toBe(200);
+  });
+
+  it('logout without a CSRF header is rejected and keeps the session', async () => {
+    const session = await sessionFor('logout-nocsrf-sub', 'Logout', [env.ROLE_MEMBER]);
+    const res = await SELF.fetch('https://example.com/auth/logout', {
+      method: 'POST',
+      headers: { cookie: `${session.cookieHeader}; st_csrf=${session.csrfToken}` },
+    });
+    expect(res.status).toBe(403);
+    expect(await sessionRow(session.sessionId)).toBeDefined();
+  });
+
+  it('logout with a CSRF header that does not match the cookie is rejected', async () => {
+    const session = await sessionFor('logout-badcsrf-sub', 'Logout', [env.ROLE_MEMBER]);
+    const res = await SELF.fetch('https://example.com/auth/logout', {
+      method: 'POST',
+      headers: { cookie: `${session.cookieHeader}; st_csrf=${session.csrfToken}`, 'x-csrf-token': 'other' },
+    });
+    expect(res.status).toBe(403);
+    expect(await sessionRow(session.sessionId)).toBeDefined();
   });
 });
 

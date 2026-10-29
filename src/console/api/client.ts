@@ -18,7 +18,7 @@ function readCookie(name: string): string | null {
 }
 
 /** Double-submit CSRF cookie set by /auth/callback (see src/worker/consoleAuth.ts CSRF_COOKIE). */
-function csrfToken(): string | null {
+export function csrfToken(): string | null {
   return readCookie('st_csrf');
 }
 

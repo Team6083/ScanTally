@@ -1,3 +1,5 @@
+import { base64StdToBytes } from '../auth/base64';
+
 /** Worker bindings/vars/secrets. */
 export interface Env {
   DB: D1Database;
@@ -15,9 +17,13 @@ export interface Env {
   API_AUDIENCE: string;
 
   OIDC_CLIENT_SECRET: string;
-  SESSION_SECRET: string;
+  SESSION_SIGNING_KEY: string;
+  OAUTH_STATE_KEY: string;
   TOKEN_ENC_KEY: string;
 }
+
+/** Keys that must be base64 and decode to at least 32 bytes; each one serves a single purpose. */
+const KEY_MATERIAL_KEYS: Array<keyof Env> = ['SESSION_SIGNING_KEY', 'OAUTH_STATE_KEY'];
 
 const REQUIRED_KEYS: Array<keyof Env> = [
   'PUBLIC_BASE_URL',
@@ -29,13 +35,17 @@ const REQUIRED_KEYS: Array<keyof Env> = [
   'ROLE_API_READ',
   'API_AUDIENCE',
   'OIDC_CLIENT_SECRET',
-  'SESSION_SECRET',
+  'SESSION_SIGNING_KEY',
+  'OAUTH_STATE_KEY',
   'TOKEN_ENC_KEY',
 ];
 
 export class MissingConfigError extends Error {
-  constructor(public readonly key: string) {
-    super(`Missing required configuration: ${key}`);
+  constructor(
+    public readonly key: string,
+    reason?: string,
+  ) {
+    super(reason ? `Invalid configuration: ${key} ${reason}` : `Missing required configuration: ${key}`);
   }
 }
 
@@ -46,6 +56,15 @@ export function assertEnv(env: Env): void {
     if (typeof value !== 'string' || value.length === 0) {
       throw new MissingConfigError(key);
     }
+  }
+  for (const key of KEY_MATERIAL_KEYS) {
+    let bytes: Uint8Array;
+    try {
+      bytes = base64StdToBytes(env[key] as string);
+    } catch {
+      throw new MissingConfigError(key, 'must be base64');
+    }
+    if (bytes.length < 32) throw new MissingConfigError(key, 'must decode to at least 32 bytes');
   }
 }
 
