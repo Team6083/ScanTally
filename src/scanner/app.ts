@@ -58,6 +58,9 @@ class ScannerApp {
   private readonly menuChangeName = el<HTMLButtonElement>('menu-change-name');
   private readonly menuClose = el<HTMLButtonElement>('menu-close');
   private readonly menuResetDetection = el<HTMLButtonElement>('menu-reset-detection');
+  private readonly menuRetryFailed = el<HTMLButtonElement>('menu-retry-failed');
+  private readonly menuCopyFailed = el<HTMLButtonElement>('menu-copy-failed');
+  private readonly menuDownloadFailed = el<HTMLButtonElement>('menu-download-failed');
 
   private token = '';
   private deviceId = '';
@@ -73,6 +76,7 @@ class ScannerApp {
   private qtyOverlayMode: 'pending' | 'editLast' = 'pending';
   private lastFeedbackEventId: string | null = null;
   private pendingCount = 0;
+  private failedCount = 0;
   private online = typeof navigator === 'undefined' || navigator.onLine;
 
   private undoConfirming = false;
@@ -121,13 +125,18 @@ class ScannerApp {
       onEventResult: (event, result) => this.onEventResult(event, result),
       onPendingCountChange: (count) => {
         this.pendingCount = count;
-        ui.setSyncIndicator(this.pendingCount, this.online);
+        ui.setSyncIndicator(this.pendingCount, this.online, this.failedCount);
       },
       onOnlineStateChange: (online) => {
         this.online = online;
-        ui.setSyncIndicator(this.pendingCount, this.online);
+        ui.setSyncIndicator(this.pendingCount, this.online, this.failedCount);
       },
       onJobRejected: () => this.onJobRejected(),
+      onFailedCountChange: (count) => {
+        this.failedCount = count;
+        ui.setFailedCount(count);
+        ui.setSyncIndicator(this.pendingCount, this.online, this.failedCount);
+      },
     });
     this.poller = new StatePoller(this.token, this.deviceId, {
       onState: (state) => this.onState(state),
@@ -155,11 +164,11 @@ class ScannerApp {
   private wireStaticControls(): void {
     window.addEventListener('online', () => {
       this.online = true;
-      ui.setSyncIndicator(this.pendingCount, this.online);
+      ui.setSyncIndicator(this.pendingCount, this.online, this.failedCount);
     });
     window.addEventListener('offline', () => {
       this.online = false;
-      ui.setSyncIndicator(this.pendingCount, this.online);
+      ui.setSyncIndicator(this.pendingCount, this.online, this.failedCount);
     });
 
     this.scanInput.addEventListener('keydown', (e) => {
@@ -249,6 +258,9 @@ class ScannerApp {
       this.scanInput.value = '';
       ui.setScanMode(false);
     });
+    this.menuRetryFailed.addEventListener('click', () => void this.syncLoop?.retryFailed());
+    this.menuCopyFailed.addEventListener('click', () => void this.copyFailed());
+    this.menuDownloadFailed.addEventListener('click', () => void this.downloadFailed());
     this.menuClose.addEventListener('click', () => {
       ui.hideOverlay('menu-overlay');
       this.overlayOpen = false;
@@ -554,6 +566,33 @@ class ScannerApp {
     this.trimRecentMap();
     this.renderRecent();
     this.updateUndoButton();
+  }
+
+  private async failedJson(): Promise<string> {
+    const failed = this.queue ? await this.queue.listFailed(this.token) : [];
+    return JSON.stringify(failed, null, 2);
+  }
+
+  private async copyFailed(): Promise<void> {
+    const json = await this.failedJson();
+    try {
+      await navigator.clipboard.writeText(json);
+      ui.showFeedback('queued', 'Copied failed scans', '', '');
+    } catch {
+      ui.showFeedback('rejected', 'Copy failed', '', 'Use Download instead');
+    }
+  }
+
+  private async downloadFailed(): Promise<void> {
+    const json = await this.failedJson();
+    const url = URL.createObjectURL(new Blob([json], { type: 'application/json' }));
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `scantally-failed-${new Date().toISOString().replace(/[:.]/g, '-')}.json`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
   }
 
   private onJobRejected(): void {

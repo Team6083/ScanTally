@@ -1,6 +1,6 @@
 import { ApiError, postEvents } from './api';
 import type { Queue } from './lib/queue';
-import type { EventResult, QueuedEvent } from './types';
+import type { EventResult, FailureInfo, QueuedEvent } from './types';
 
 const MIN_BACKOFF_MS = 1000;
 const MAX_BACKOFF_MS = 30000;
@@ -13,6 +13,40 @@ export interface SyncCallbacks {
   onPendingCountChange(count: number): void;
   onOnlineStateChange(online: boolean): void;
   onJobRejected(): void;
+  /** Number of events parked in the local failed state (permanently rejected by the server). */
+  onFailedCountChange(count: number): void;
+}
+
+/**
+ * A permanent failure will never succeed by retrying the same request: any 4xx except 403/404
+ * (job gone: handled separately), 408 (timeout) and 429 (rate limit). Network errors, 5xx, 408 and
+ * 429 are retryable and keep the events queued.
+ */
+export function isPermanentFailure(err: unknown): err is ApiError {
+  if (!(err instanceof ApiError)) return false;
+  const { status } = err;
+  if (status < 400 || status >= 500) return false;
+  return status !== 403 && status !== 404 && status !== 408 && status !== 429;
+}
+
+/** Splits a batch (as built by buildBatch) into its delivery units: a whole group, or a single event. */
+export function splitUnits(batch: QueuedEvent[]): QueuedEvent[][] {
+  const units: QueuedEvent[][] = [];
+  const byGroup = new Map<string, QueuedEvent[]>();
+  for (const event of batch) {
+    if (!event.groupId) {
+      units.push([event]);
+      continue;
+    }
+    let unit = byGroup.get(event.groupId);
+    if (!unit) {
+      unit = [];
+      byGroup.set(event.groupId, unit);
+      units.push(unit);
+    }
+    unit.push(event);
+  }
+  return units;
 }
 
 /**
@@ -78,12 +112,78 @@ export class SyncLoop {
     this.timer = setTimeout(() => void this.tick(), delayMs);
   }
 
+  /**
+   * Sends the batch; if the server permanently rejects it, retries unit by unit (a group is never
+   * split) so the offending unit can be parked as failed while the rest is still delivered.
+   * Retryable errors (and 403/404) propagate to the caller with delivered units already removed.
+   */
+  private async sendBatch(batch: QueuedEvent[]): Promise<void> {
+    try {
+      await this.deliver(batch);
+    } catch (err) {
+      if (!isPermanentFailure(err)) throw err;
+      const units = splitUnits(batch);
+      if (units.length === 1) {
+        await this.fail(units[0]!, err);
+        return;
+      }
+      for (const unit of units) {
+        try {
+          await this.deliver(unit);
+        } catch (unitErr) {
+          if (!isPermanentFailure(unitErr)) throw unitErr;
+          await this.fail(unit, unitErr);
+        }
+      }
+    }
+  }
+
+  private async deliver(events: QueuedEvent[]): Promise<void> {
+    const { results } = await postEvents(this.token, this.deviceId, events);
+    const byId = new Map(events.map((e) => [e.id, e]));
+    const resolvedIds: string[] = [];
+    for (const result of results) {
+      const event = byId.get(result.id);
+      if (!event) continue;
+      this.callbacks.onEventResult(event, result);
+      resolvedIds.push(result.id);
+    }
+    await this.queue.remove(resolvedIds);
+  }
+
+  /**
+   * Parks the unit as failed instead of deleting it. duplicate_event_id is deliberately not treated
+   * as success: the server only returns it (400) when one request repeats an id, so nothing was
+   * stored; an already-stored id comes back as a 200 with result "duplicate" instead.
+   */
+  private async fail(unit: QueuedEvent[], err: ApiError): Promise<void> {
+    const failure: FailureInfo = {
+      status: err.status,
+      code: err.code,
+      message: err.message,
+      failedAt: new Date().toISOString(),
+    };
+    await this.queue.markFailed(
+      unit.map((e) => e.id),
+      failure,
+    );
+  }
+
+  /** Requeues every failed event for this token and syncs again right away. */
+  async retryFailed(): Promise<number> {
+    const count = await this.queue.retryFailed(this.token);
+    this.callbacks.onFailedCountChange(await this.queue.countFailed(this.token));
+    this.notifyNewItem();
+    return count;
+  }
+
   private async tick(): Promise<void> {
     if (this.stopped || this.running) return;
     this.running = true;
     try {
       const pending = await this.queue.listPending(this.token);
       this.callbacks.onPendingCountChange(pending.length);
+      this.callbacks.onFailedCountChange(await this.queue.countFailed(this.token));
       if (pending.length === 0) {
         this.schedule(IDLE_POLL_MS);
         return;
@@ -91,21 +191,13 @@ export class SyncLoop {
 
       const batch = buildBatch(pending);
       try {
-        const { results } = await postEvents(this.token, this.deviceId, batch);
-        const byId = new Map(batch.map((e) => [e.id, e]));
-        const resolvedIds: string[] = [];
-        for (const result of results) {
-          const event = byId.get(result.id);
-          if (!event) continue;
-          this.callbacks.onEventResult(event, result);
-          resolvedIds.push(result.id);
-        }
-        await this.queue.remove(resolvedIds);
+        await this.sendBatch(batch);
 
         this.backoffMs = MIN_BACKOFF_MS;
         this.callbacks.onOnlineStateChange(true);
         const remaining = await this.queue.countPending(this.token);
         this.callbacks.onPendingCountChange(remaining);
+        this.callbacks.onFailedCountChange(await this.queue.countFailed(this.token));
         this.schedule(remaining > 0 ? DRAIN_PAUSE_MS : IDLE_POLL_MS);
       } catch (err) {
         if (err instanceof ApiError && (err.status === 403 || err.status === 404)) {
