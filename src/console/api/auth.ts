@@ -14,6 +14,11 @@ export async function logout(): Promise<void> {
     credentials: 'include',
     headers: token ? { 'X-CSRF-Token': token } : {},
   });
+  if (!res.ok) {
+    // Typically a missing or stale CSRF cookie; the session is still active, so stay put.
+    window.alert('Sign out failed. Reload the page and try again.');
+    return;
+  }
   const { redirectTo } = (await res.json()) as { redirectTo: string };
   window.location.href = redirectTo;
 }

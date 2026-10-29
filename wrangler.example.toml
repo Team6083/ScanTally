@@ -57,7 +57,7 @@ API_AUDIENCE = "scantally-api"
 
 # Secrets (set with `wrangler secret put <NAME>`, never store these as [vars]):
 #   OIDC_CLIENT_SECRET  - console OIDC confidential client secret
-#   SESSION_SIGNING_KEY - HMAC key (base64, >=32 bytes) signing the console session ID cookie
+#   SESSION_SIGNING_KEY - HMAC key (base64, 32 bytes) signing the console session ID cookie
 #   OAUTH_STATE_KEY     - AES-GCM key (base64, 32 bytes) encrypting the short-lived st_oauth cookie
 #   TOKEN_ENC_KEY       - AES-GCM key (base64, 32 bytes) for scanner join tokens and for the IdP
 #                         refresh/access tokens stored in the `sessions` table

@@ -22,7 +22,7 @@ export interface Env {
   TOKEN_ENC_KEY: string;
 }
 
-/** Keys that must be base64 and decode to at least 32 bytes; each one serves a single purpose. */
+/** Keys that must be base64 and decode to exactly 32 bytes; each one serves a single purpose. */
 const KEY_MATERIAL_KEYS: Array<keyof Env> = ['SESSION_SIGNING_KEY', 'OAUTH_STATE_KEY'];
 
 const REQUIRED_KEYS: Array<keyof Env> = [
@@ -43,7 +43,7 @@ const REQUIRED_KEYS: Array<keyof Env> = [
 export class MissingConfigError extends Error {
   constructor(
     public readonly key: string,
-    reason?: string,
+    public readonly reason?: string,
   ) {
     super(reason ? `Invalid configuration: ${key} ${reason}` : `Missing required configuration: ${key}`);
   }
@@ -64,7 +64,13 @@ export function assertEnv(env: Env): void {
     } catch {
       throw new MissingConfigError(key, 'must be base64');
     }
-    if (bytes.length < 32) throw new MissingConfigError(key, 'must decode to at least 32 bytes');
+    if (bytes.length !== 32) throw new MissingConfigError(key, 'must decode to exactly 32 bytes');
+  }
+  // One key, one purpose: reusing a value across purposes defeats the key separation.
+  const distinct: Array<keyof Env> = [...KEY_MATERIAL_KEYS, 'TOKEN_ENC_KEY'];
+  for (const [i, key] of distinct.entries()) {
+    const other = distinct.slice(0, i).find((k) => env[k] === env[key]);
+    if (other) throw new MissingConfigError(key, `must differ from ${other}`);
   }
 }
 
