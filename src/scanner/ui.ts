@@ -40,8 +40,9 @@ export function setBanner(jobName: string, status: JobStatus): void {
   b.classList.add(`status-${status}`);
 }
 
-export function setSyncIndicator(pendingCount: number, online: boolean): void {
-  syncTextEl().textContent = pendingCount > 0 ? `${pendingCount} pending` : 'All synced';
+export function setSyncIndicator(pendingCount: number, online: boolean, failedCount = 0): void {
+  const base = pendingCount > 0 ? `${pendingCount} pending` : 'All synced';
+  syncTextEl().textContent = failedCount > 0 ? `${base} · ${failedCount} failed` : base;
   offlineBadgeEl().classList.toggle('hidden', online);
 }
 
@@ -93,6 +94,13 @@ export function setScanMode(enterOnly: boolean): void {
   el('menu-scan-mode').textContent = enterOnly ? 'Enter' : 'Pause';
   // Nothing to reset while already in Pause mode.
   (el('menu-reset-detection') as HTMLButtonElement).disabled = !enterOnly;
+}
+
+export function setFailedCount(count: number): void {
+  el('menu-failed-count').textContent = String(count);
+  for (const id of ['menu-retry-failed', 'menu-copy-failed', 'menu-download-failed']) {
+    (el(id) as HTMLButtonElement).disabled = count === 0;
+  }
 }
 
 export function setQtyOverlayTitle(text: string): void {
