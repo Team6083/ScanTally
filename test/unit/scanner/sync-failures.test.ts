@@ -47,6 +47,7 @@ function makeCallbacks(h: Harness): SyncCallbacks & { failed: number[] } {
     onOnlineStateChange: () => {},
     onJobRejected: () => {},
     onFailedCountChange: (n) => void failed.push(n),
+    onEventFailed: () => {},
   };
 }
 
@@ -69,8 +70,8 @@ const okResponse = (ids: string[]) =>
 
 describe('failure classification', () => {
   it('treats 4xx other than 403/404/408/429 as permanent, including 413', () => {
-    for (const s of [400, 401, 409, 413, 422]) expect(isPermanentFailure(new ApiError(s, 'x', 'x'))).toBe(true);
-    for (const s of [403, 404, 408, 429, 500, 502, 503]) expect(isPermanentFailure(new ApiError(s, 'x', 'x'))).toBe(false);
+    for (const s of [400, 409, 413, 422]) expect(isPermanentFailure(new ApiError(s, 'x', 'x'))).toBe(true);
+    for (const s of [401, 403, 404, 407, 408, 429, 500, 502, 503]) expect(isPermanentFailure(new ApiError(s, 'x', 'x'))).toBe(false);
     expect(isPermanentFailure(new TypeError('Failed to fetch'))).toBe(false);
   });
 
@@ -200,6 +201,63 @@ describe('SyncLoop with permanent and retryable errors', () => {
     expect((await queue.listFailed('tok')).map((e) => e.id)).toEqual([a.id]);
     expect(h.delivered.sort()).toEqual([b.id, c.id].sort());
     expect(await queue.listPending('tok')).toEqual([]);
+  });
+
+  it('treats 401/407 as retryable: events stay queued and nothing is parked', async () => {
+    const queue = await freshQueue();
+    await queue.enqueueMany([ev(), ev()]);
+    stubFetch(h, () => errorResponse(407, 'proxy_auth'));
+    const loop = new SyncLoop('tok', 'dev', queue, makeCallbacks(h));
+    loop.start();
+    await vi.advanceTimersByTimeAsync(3000);
+    loop.stop();
+    expect(await queue.listFailed('tok')).toEqual([]);
+    expect(await queue.listPending('tok')).toHaveLength(2);
+    expect(h.calls.length).toBeLessThanOrEqual(3); // backing off, not hot
+  });
+
+  it('does not park the queue when every unit fails the same way (WAF-style 400 for everything)', async () => {
+    const queue = await freshQueue();
+    await queue.enqueueMany([ev(), ev(), ev()]);
+    stubFetch(h, () => errorResponse(400, 'waf_block'));
+    const loop = new SyncLoop('tok', 'dev', queue, makeCallbacks(h));
+    loop.start();
+    await vi.advanceTimersByTimeAsync(20000);
+    loop.stop();
+    expect(await queue.listFailed('tok')).toEqual([]);
+    expect(await queue.listPending('tok')).toHaveLength(3);
+    // each tick costs 1 batch + 3 unit probes; backoff keeps the number of ticks small
+    expect(h.calls.length).toBeLessThanOrEqual(4 * 6);
+  });
+
+  it('parks at most one lone unit until something succeeds again', async () => {
+    const queue = await freshQueue();
+    await queue.enqueueMany([ev(), ev()]);
+    stubFetch(h, () => errorResponse(400, 'waf_block'));
+    const loop = new SyncLoop('tok', 'dev', queue, makeCallbacks(h));
+    loop.start();
+    await vi.advanceTimersByTimeAsync(0);
+    // 2 units, same error everywhere -> not parked at all
+    expect(await queue.countFailed('tok')).toBe(0);
+    loop.stop();
+
+    // lone unit: parked once, the next lone unit is held back
+    const q2 = await freshQueue();
+    const lone = ev({ token: 'tok2' });
+    const lone2 = ev({ token: 'tok2', enqueuedAt: '2026-01-01T00:00:01.000Z' });
+    await q2.enqueue(lone);
+    h = { delivered: [], calls: [], results: [] };
+    stubFetch(h, () => errorResponse(400, 'invalid_group'));
+    const l2 = new SyncLoop('tok2', 'dev', q2, makeCallbacks(h));
+    l2.start();
+    await vi.advanceTimersByTimeAsync(100);
+    expect(await q2.countFailed('tok2')).toBe(1);
+    await q2.enqueue(lone2);
+    l2.notifyNewItem();
+    await vi.advanceTimersByTimeAsync(5000);
+    l2.stop();
+    expect(await q2.countFailed('tok2')).toBe(1);
+    expect(await q2.countPending('tok2')).toBe(1);
   });
 
   it('persists failed events across a reload and retries them', async () => {
