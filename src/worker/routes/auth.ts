@@ -18,6 +18,7 @@ import { createSessionCookie, readSessionCookie } from '../../auth/sessionCookie
 import { decryptToken, encryptToken } from '../../auth/scannerToken';
 import { deleteSession, getSession, insertSession } from '../../db/sessions';
 import { CSRF_COOKIE, SESSION_COOKIE, clearSessionCookies } from '../consoleAuth';
+import { csrfCookieCheck } from '../csrf';
 import { AppError, badRequest } from '../errors';
 
 const OAUTH_STATE_COOKIE = 'st_oauth';
@@ -46,7 +47,7 @@ export const authRoutes = new Hono<AppBindings>()
 
     const oauthJwe = await encryptJwe(
       { state, codeVerifier: pkce.verifier, redirectUri } satisfies OAuthStateClaims,
-      c.env.SESSION_SECRET,
+      c.env.OAUTH_STATE_KEY,
       '10m',
     );
     setCookie(c, OAUTH_STATE_COOKIE, oauthJwe, {
@@ -75,7 +76,7 @@ export const authRoutes = new Hono<AppBindings>()
     if (!oauthCookie) throw badRequest('invalid_callback', 'Missing OAuth state cookie');
     deleteCookie(c, OAUTH_STATE_COOKIE, { path: '/' });
 
-    const saved = await decryptJwe<OAuthStateClaims>(oauthCookie, c.env.SESSION_SECRET).catch(() => {
+    const saved = await decryptJwe<OAuthStateClaims>(oauthCookie, c.env.OAUTH_STATE_KEY).catch(() => {
       throw badRequest('invalid_callback', 'OAuth state cookie invalid or expired');
     });
     if (saved.state !== state) throw badRequest('invalid_callback', 'State mismatch');
@@ -90,7 +91,7 @@ export const authRoutes = new Hono<AppBindings>()
     });
 
     const csrfToken = bytesToBase64Url(crypto.getRandomValues(new Uint8Array(24)));
-    const { cookieValue, sessionId } = await createSessionCookie(c.env.SESSION_SECRET);
+    const { cookieValue, sessionId } = await createSessionCookie(c.env.SESSION_SIGNING_KEY);
     const now = new Date().toISOString();
     await insertSession(c.get('db'), {
       id: sessionId,
@@ -125,10 +126,10 @@ export const authRoutes = new Hono<AppBindings>()
 
     return c.redirect(new URL('/app', c.env.PUBLIC_BASE_URL).toString());
   })
-  .post('/logout', async (c) => {
+  .post('/logout', csrfCookieCheck, async (c) => {
     // Works even when the access token is stale or the IdP is down: logging out must never fail.
     const cookie = getCookie(c, SESSION_COOKIE);
-    const sessionId = cookie ? await readSessionCookie(cookie, c.env.SESSION_SECRET) : null;
+    const sessionId = cookie ? await readSessionCookie(cookie, c.env.SESSION_SIGNING_KEY) : null;
     const row = sessionId ? await getSession(c.get('db'), sessionId) : undefined;
     if (row) {
       await deleteSession(c.get('db'), row.id);

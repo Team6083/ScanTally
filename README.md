@@ -45,10 +45,11 @@ Secrets (set with `wrangler secret put <NAME>`; locally, put them in a `.dev.var
 | Secret | Purpose |
 | --- | --- |
 | `OIDC_CLIENT_SECRET` | Console OIDC confidential-client secret |
-| `SESSION_SECRET` | Base64, 32 bytes. Signs the console session ID cookie |
+| `SESSION_SIGNING_KEY` | Base64, at least 32 bytes. HMAC key that signs the console session ID cookie |
+| `OAUTH_STATE_KEY` | Base64, 32 bytes. AES-GCM key that encrypts the short-lived `st_oauth` cookie (OAuth state and PKCE verifier) |
 | `TOKEN_ENC_KEY` | Base64, 32 bytes. AES-GCM key for scanner join tokens and for the IdP tokens stored with console sessions |
 
-Generate a key with `openssl rand -base64 32`.
+Each key serves one purpose only, so generate a separate value for each with `openssl rand -base64 32`. The old `SESSION_SECRET` is no longer read; when upgrading, set both new secrets (existing sessions are invalidated and everyone must sign in again), then `wrangler secret delete SESSION_SECRET`.
 
 Then build and deploy:
 
@@ -68,7 +69,7 @@ npx wrangler deploy
 | `CLOUDFLARE_ACCOUNT_ID` | Secret | Your Cloudflare account ID |
 | `WRANGLER_TOML` | Variable | The full contents of your filled-in `wrangler.toml` |
 
-The runtime secrets (`OIDC_CLIENT_SECRET`, `SESSION_SECRET`, `TOKEN_ENC_KEY`) are set once with `wrangler secret put` and persist on the Worker, so CI doesn't need them. The job uses a `cf-production` environment, so you can require reviewer approval for each deploy. Since migrations run before the new code goes live, keep them backward compatible with the previous Worker version.
+The runtime secrets (`OIDC_CLIENT_SECRET`, `SESSION_SIGNING_KEY`, `OAUTH_STATE_KEY`, `TOKEN_ENC_KEY`) are set once with `wrangler secret put` and persist on the Worker, so CI doesn't need them. The job uses a `cf-production` environment, so you can require reviewer approval for each deploy. Since migrations run before the new code goes live, keep them backward compatible with the previous Worker version.
 
 `wrangler.example.toml` also defines an hourly Cron Trigger (`[triggers]`) that removes console sessions that can no longer be refreshed. Keep it in your `wrangler.toml`.
 
