@@ -375,7 +375,7 @@ describe('job mappings: global page, settings, deletion, external API', () => {
     await scan(token, '7601');
 
     const jwk = inject('mockOidcPrivateJwk');
-    const bearer = await new SignJWT({ resource_access: { [env.OIDC_CLIENT_ID]: { roles: [env.ROLE_API_READ] } } })
+    const bearer = await new SignJWT({ typ: 'Bearer', resource_access: { [env.OIDC_CLIENT_ID]: { roles: [env.ROLE_API_READ] } } })
       .setProtectedHeader({ alg: 'RS256', kid: jwk.kid })
       .setIssuer(env.OIDC_ISSUER)
       .setAudience(env.API_AUDIENCE)

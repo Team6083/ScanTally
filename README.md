@@ -81,6 +81,9 @@ Full instructions, including how session revocation works, are in [`docs/oidc-ke
 
 - **Console**: a confidential client (Authorization Code + PKCE) with redirect URI `<PUBLIC_BASE_URL>/auth/callback`, roles `inventory-member` / `inventory-admin` in the access token at `OIDC_ROLES_CLAIM`, and **refresh tokens allowed**. The access token lifetime sets how long a revocation or role change can take to reach ScanTally; 5 minutes is recommended.
 - **External systems**: a service-account client with the `inventory-api-read` role and an audience mapper so tokens carry `aud = API_AUDIENCE`.
+- **Token checks**: the console login validates the ID token (signature, `iss`, `aud` contains `OIDC_CLIENT_ID`, `azp`, `exp`, `nonce`) and the access token (signature, `iss`, `exp`, `azp` = `OIDC_CLIENT_ID`, same `sub`). External API tokens must have a valid signature, exact `iss`, `aud` = `API_AUDIENCE`, `exp`/`nbf`, a `sub`, and `typ` exactly `Bearer`. `iss` must match `OIDC_ISSUER` exactly (including any trailing slash), and 60 seconds of clock skew are tolerated.
+- **`OIDC_JWT_ALGS`** (optional): comma-separated signature algorithms accepted for those tokens. Unset or empty means `RS256`. Setting it **replaces** the default list, so a realm with keys of several algorithms must list every one (e.g. `RS256,ES256`). Valid values are `RS256/384/512`, `PS256/384/512`, `ES256/384/512` and `EdDSA`; anything else (`none`, `HS*`, a typo, wrong case, or an empty entry such as `RS256,`) is refused instead of silently ignored.
+  > **Warning:** an invalid value makes the Worker return `500 config_error` on **every** route that validates config (the whole app, not just login). Check the value before deploying.
 
 ### Scanner setup
 

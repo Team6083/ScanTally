@@ -9,6 +9,7 @@ import {
   completeLogin,
   generatePkce,
   getDiscovery,
+  randomNonce,
   randomState,
   revokeRefreshToken,
 } from '../../auth/oidcConsole';
@@ -30,6 +31,7 @@ const COOKIE_MAX_AGE = 400 * 24 * 60 * 60;
 
 interface OAuthStateClaims extends JWTPayload {
   state: string;
+  nonce: string;
   codeVerifier: string;
   redirectUri: string;
 }
@@ -43,10 +45,11 @@ export const authRoutes = new Hono<AppBindings>()
     const discovery = await getDiscovery(c.env.OIDC_ISSUER);
     const pkce = await generatePkce();
     const state = randomState();
+    const nonce = randomNonce();
     const redirectUri = redirectUriFor(c.env);
 
     const oauthJwe = await encryptJwe(
-      { state, codeVerifier: pkce.verifier, redirectUri } satisfies OAuthStateClaims,
+      { state, nonce, codeVerifier: pkce.verifier, redirectUri } satisfies OAuthStateClaims,
       c.env.OAUTH_STATE_KEY,
       '10m',
     );
@@ -63,6 +66,7 @@ export const authRoutes = new Hono<AppBindings>()
       clientId: c.env.OIDC_CLIENT_ID,
       redirectUri,
       state,
+      nonce,
       codeChallenge: pkce.challenge,
     });
     return c.redirect(url);
@@ -80,11 +84,15 @@ export const authRoutes = new Hono<AppBindings>()
       throw badRequest('invalid_callback', 'OAuth state cookie invalid or expired');
     });
     if (saved.state !== state) throw badRequest('invalid_callback', 'State mismatch');
+    if (typeof saved.nonce !== 'string' || !saved.nonce) {
+      throw badRequest('invalid_callback', 'OAuth state cookie invalid or expired');
+    }
 
     const { identity, tokens } = await completeLogin(c.env, {
       code,
       redirectUri: saved.redirectUri,
       codeVerifier: saved.codeVerifier,
+      nonce: saved.nonce,
     }).catch((err: unknown) => {
       if (err instanceof MissingRefreshTokenError) throw new AppError(500, 'idp_misconfigured', err.message);
       throw err;
