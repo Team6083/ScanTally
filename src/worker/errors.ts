@@ -50,7 +50,7 @@ export function handleError(err: unknown, c: Context): Response {
     return c.json(errorBody('validation_error', err.issues.map((i) => i.message).join('; ')), 400);
   }
   if (err instanceof MissingConfigError) {
-    console.error(err.message);
+    console.error('Invalid configuration:', err.key, err.reason ?? 'missing');
     return c.json(errorBody('config_error', 'Server is misconfigured'), 500);
   }
   console.error('Unhandled error:', err);

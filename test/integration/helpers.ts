@@ -72,7 +72,7 @@ export async function sessionFor(
 ): Promise<TestSession> {
   const csrfToken = crypto.randomUUID();
   const idpKey = crypto.randomUUID();
-  const { cookieValue, sessionId } = await createSessionCookie(env.SESSION_SECRET);
+  const { cookieValue, sessionId } = await createSessionCookie(env.SESSION_SIGNING_KEY);
   const now = new Date();
   await insertSession(testDb(), {
     id: sessionId,

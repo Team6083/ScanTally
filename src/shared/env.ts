@@ -1,3 +1,5 @@
+import { base64StdToBytes } from '../auth/base64';
+
 /** Worker bindings/vars/secrets. */
 export interface Env {
   DB: D1Database;
@@ -17,9 +19,13 @@ export interface Env {
   OIDC_JWT_ALGS?: string;
 
   OIDC_CLIENT_SECRET: string;
-  SESSION_SECRET: string;
+  SESSION_SIGNING_KEY: string;
+  OAUTH_STATE_KEY: string;
   TOKEN_ENC_KEY: string;
 }
+
+/** Keys that must be base64 and decode to exactly 32 bytes; each one serves a single purpose. */
+const KEY_MATERIAL_KEYS: Array<keyof Env> = ['SESSION_SIGNING_KEY', 'OAUTH_STATE_KEY'];
 
 const REQUIRED_KEYS: Array<keyof Env> = [
   'PUBLIC_BASE_URL',
@@ -31,7 +37,8 @@ const REQUIRED_KEYS: Array<keyof Env> = [
   'ROLE_API_READ',
   'API_AUDIENCE',
   'OIDC_CLIENT_SECRET',
-  'SESSION_SECRET',
+  'SESSION_SIGNING_KEY',
+  'OAUTH_STATE_KEY',
   'TOKEN_ENC_KEY',
 ];
 
@@ -45,16 +52,18 @@ export const ASYMMETRIC_JWT_ALGS = [
 export const DEFAULT_JWT_ALGS = ['RS256'];
 
 export class MissingConfigError extends Error {
-  constructor(public readonly key: string) {
-    super(`Missing required configuration: ${key}`);
+  constructor(
+    public readonly key: string,
+    public readonly reason?: string,
+  ) {
+    super(reason ? `Invalid configuration: ${key} ${reason}` : `Missing required configuration: ${key}`);
   }
 }
 
 /** A configuration value is present but unusable; reported like a missing one (HTTP 500 config_error). */
 export class InvalidConfigError extends MissingConfigError {
   constructor(key: string, detail: string) {
-    super(key);
-    this.message = `Invalid configuration ${key}: ${detail}`;
+    super(key, detail);
   }
 }
 
@@ -84,6 +93,21 @@ export function assertEnv(env: Env): void {
     if (typeof value !== 'string' || value.length === 0) {
       throw new MissingConfigError(key);
     }
+  }
+  for (const key of KEY_MATERIAL_KEYS) {
+    let bytes: Uint8Array;
+    try {
+      bytes = base64StdToBytes(env[key] as string);
+    } catch {
+      throw new MissingConfigError(key, 'must be base64');
+    }
+    if (bytes.length !== 32) throw new MissingConfigError(key, 'must decode to exactly 32 bytes');
+  }
+  // One key, one purpose: reusing a value across purposes defeats the key separation.
+  const distinct: Array<keyof Env> = [...KEY_MATERIAL_KEYS, 'TOKEN_ENC_KEY'];
+  for (const [i, key] of distinct.entries()) {
+    const other = distinct.slice(0, i).find((k) => env[k] === env[key]);
+    if (other) throw new MissingConfigError(key, `must differ from ${other}`);
   }
   parseJwtAlgs(env.OIDC_JWT_ALGS);
 }

@@ -112,7 +112,7 @@ describe('login token validation', () => {
     await controlIdp({ idpKey }, { roles: [env.ROLE_MEMBER] });
     const cookie = await encryptJwe(
       { state: 's1', codeVerifier: 'v', redirectUri: 'https://example.com/auth/callback' },
-      env.SESSION_SECRET,
+      env.OAUTH_STATE_KEY,
       '10m',
     );
     const res = await SELF.fetch(

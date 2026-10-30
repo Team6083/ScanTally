@@ -31,9 +31,13 @@ describe('OIDC_JWT_ALGS parsing', () => {
     const base = Object.fromEntries(
       [
         'PUBLIC_BASE_URL', 'OIDC_ISSUER', 'OIDC_CLIENT_ID', 'OIDC_ROLES_CLAIM', 'ROLE_MEMBER', 'ROLE_ADMIN',
-        'ROLE_API_READ', 'API_AUDIENCE', 'OIDC_CLIENT_SECRET', 'SESSION_SECRET', 'TOKEN_ENC_KEY',
+        'ROLE_API_READ', 'API_AUDIENCE', 'OIDC_CLIENT_SECRET',
       ].map((k) => [k, 'x']),
     ) as unknown as Env;
+    // Key material must be 32 base64 bytes and distinct per purpose.
+    base.SESSION_SIGNING_KEY = btoa('a'.repeat(32));
+    base.OAUTH_STATE_KEY = btoa('b'.repeat(32));
+    base.TOKEN_ENC_KEY = btoa('c'.repeat(32));
     expect(() => assertEnv(base)).not.toThrow();
     expect(() => assertEnv({ ...base, OIDC_JWT_ALGS: 'ES256' })).not.toThrow();
     expect(() => assertEnv({ ...base, OIDC_JWT_ALGS: 'HS256' })).toThrow(MissingConfigError);
