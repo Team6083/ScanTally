@@ -19,17 +19,27 @@ export interface SyncCallbacks {
   onEventFailed(event: QueuedEvent, failure: FailureInfo): void;
 }
 
+export type FailureClass = 'definitive' | 'ambiguous' | 'retryable';
+
+/** Ambiguous 4xx: park a unit that alone fails this many times in a row (see sendBatch). */
+export const AMBIGUOUS_STRIKES = 3;
+
+const DEFINITIVE_STATUSES = [400, 413, 422];
+const RETRYABLE_STATUSES = [401, 403, 404, 407, 408, 429];
+
 /**
- * A permanent failure will never succeed by retrying the same request: any 4xx except 403/404
- * (job gone: handled separately), 401/407 (gateway or proxy auth, fixable outside the request),
- * 408 (timeout) and 429 (rate limit). Network errors, 5xx, 408 and
- * 429 are retryable and keep the events queued.
+ * - definitive (400, 413, 422): the server rejected this specific payload; retrying cannot help.
+ * - retryable: network errors, 5xx, and 401/403/404/407/408/429 (auth, routing, job or rate state,
+ *   not the payload). Backoff, events stay queued. 403/404 are handled as job-rejected by tick.
+ * - ambiguous: any other 4xx (405, 409, 410, 414, 415, ...). Could be the payload or a gateway.
  */
-export function isPermanentFailure(err: unknown): err is ApiError {
-  if (!(err instanceof ApiError)) return false;
+export function classifyFailure(err: unknown): FailureClass {
+  if (!(err instanceof ApiError)) return 'retryable';
   const { status } = err;
-  if (status < 400 || status >= 500) return false;
-  return ![401, 403, 404, 407, 408, 429].includes(status);
+  if (status < 400 || status >= 500) return 'retryable';
+  if (DEFINITIVE_STATUSES.includes(status)) return 'definitive';
+  if (RETRYABLE_STATUSES.includes(status)) return 'retryable';
+  return 'ambiguous';
 }
 
 /** Splits a batch (as built by buildBatch) into its delivery units: a whole group, or a single event. */
@@ -79,7 +89,8 @@ export class SyncLoop {
   private timer: ReturnType<typeof setTimeout> | null = null;
   private stopped = false;
   private running = false;
-  private unconfirmedPark = false;
+  /** Consecutive solo failures with an ambiguous 4xx, per unit. Reset by any successful request. */
+  private readonly strikes = new Map<string, number>();
 
   constructor(
     private readonly token: string,
@@ -117,55 +128,60 @@ export class SyncLoop {
   }
 
   /**
-   * Sends the batch; if the server permanently rejects it, retries unit by unit (a group is never
-   * split) so the offending unit can be parked as failed while the rest is still delivered.
-   * Retryable errors (and 403/404) propagate to the caller with delivered units already removed.
+   * Sends the batch; on a 4xx it retries unit by unit (a group is never split) so the offending
+   * unit can be parked while the rest is still delivered. A 5xx/network/retryable error at any
+   * point stops the tick and leaves everything not yet delivered or parked queued.
    *
-   * Parking rule (never lose scans, never loop hot): a unit is only parked when there is evidence
-   * the unit itself is bad, not the path to the server (a WAF/proxy/misconfig answering 400 to
-   * everything). Evidence = another unit in this tick was accepted. Without evidence:
-   *  - if every unit failed with the same status+code, nothing is parked and the error is rethrown
-   *    so the normal backoff applies (events stay queued);
-   *  - otherwise (or for a lone unit) we park, but only once until some request succeeds again
-   *    (`unconfirmedPark`); further unconfirmed failures back off instead of draining the queue
-   *    into the failed state. A wrongly parked unit can always be retried from the menu.
+   * Parking is decided by status class (see classifyFailure):
+   *  - definitive (400/413/422): park the unit as soon as it fails alone, no sibling success needed.
+   *  - ambiguous 4xx: park immediately if another unit succeeded in this tick (the path works, so
+   *    the unit is the problem); otherwise count a strike for the unit and park on the
+   *    AMBIGUOUS_STRIKES-th consecutive solo failure. Until then it stays queued and the error is
+   *    rethrown so the normal backoff applies (no hot loop).
+   *  - anything else is never parked.
+   * Scans are never deleted; parked units can be retried or exported from the menu.
    */
   private async sendBatch(batch: QueuedEvent[]): Promise<void> {
     try {
       await this.deliver(batch);
-      this.unconfirmedPark = false;
+      return;
     } catch (err) {
-      if (!isPermanentFailure(err)) throw err;
+      if (classifyFailure(err) === 'retryable') throw err;
       const units = splitUnits(batch);
-      const failures: { unit: QueuedEvent[]; err: ApiError }[] = [];
+      const ambiguous: { unit: QueuedEvent[]; err: ApiError }[] = [];
       let delivered = false;
-      if (units.length === 1) {
-        failures.push({ unit: units[0]!, err });
-      } else {
-        for (const unit of units) {
-          try {
-            await this.deliver(unit);
-            delivered = true;
-            this.unconfirmedPark = false;
-          } catch (unitErr) {
-            if (!isPermanentFailure(unitErr)) throw unitErr;
-            failures.push({ unit, err: unitErr });
-          }
+      for (const unit of units) {
+        try {
+          // A single-unit batch has already been sent alone; reuse its error instead of resending.
+          if (units.length === 1) throw err;
+          await this.deliver(unit);
+          delivered = true;
+        } catch (unitErr) {
+          const kind = classifyFailure(unitErr);
+          if (kind === 'retryable') throw unitErr;
+          if (kind === 'definitive') await this.fail(unit, unitErr as ApiError);
+          else ambiguous.push({ unit, err: unitErr as ApiError });
         }
       }
-      if (failures.length === 0) return;
-      if (!delivered) {
-        const first = failures[0]!.err;
-        const sameEverywhere = failures.every((f) => f.err.status === first.status && f.err.code === first.code);
-        if (this.unconfirmedPark || (units.length > 1 && sameEverywhere)) throw first;
-        this.unconfirmedPark = true;
+      let held: ApiError | null = null;
+      for (const { unit, err: unitErr } of ambiguous) {
+        const key = unit.map((e) => e.id).sort().join(',');
+        const count = (this.strikes.get(key) ?? 0) + 1;
+        if (delivered || count >= AMBIGUOUS_STRIKES) {
+          this.strikes.delete(key);
+          await this.fail(unit, unitErr);
+        } else {
+          this.strikes.set(key, count);
+          held = unitErr;
+        }
       }
-      for (const f of failures) await this.fail(f.unit, f.err);
+      if (held) throw held;
     }
   }
 
   private async deliver(events: QueuedEvent[]): Promise<void> {
     const { results } = await postEvents(this.token, this.deviceId, events);
+    this.strikes.clear();
     const byId = new Map(events.map((e) => [e.id, e]));
     const resolvedIds: string[] = [];
     for (const result of results) {
@@ -194,6 +210,7 @@ export class SyncLoop {
       failure,
     );
     for (const e of unit) this.callbacks.onEventFailed(e, failure);
+    this.callbacks.onFailedCountChange(await this.queue.countFailed(this.token));
   }
 
   /** Requeues every failed event for this token and syncs again right away. */
