@@ -55,6 +55,15 @@ export interface ApiErrorBody {
   error: { code: string; message: string };
 }
 
+/** Why an event was moved out of the delivery queue: the server answered with a permanent 4xx. */
+export interface FailureInfo {
+  status: number;
+  code: string;
+  message: string;
+  /** ISO timestamp of when the event was moved to the failed state. */
+  failedAt: string;
+}
+
 /** A scan/void event as kept in the local offline queue, before the server has acknowledged it. */
 export interface QueuedEvent {
   id: string;
@@ -67,6 +76,8 @@ export interface QueuedEvent {
   groupId?: string;
   clientScannedAt: string;
   enqueuedAt: string;
+  /** Set once the server permanently rejected the event's request. Failed events stay stored but are no longer sent. */
+  failure?: FailureInfo;
 }
 
 export type FeedbackKind = 'known' | 'unknown' | 'rejected' | 'queued';

@@ -1,0 +1,350 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { classifyFailure, splitUnits, SyncLoop } from '../../../src/scanner/sync';
+import type { SyncCallbacks } from '../../../src/scanner/sync';
+import { ApiError } from '../../../src/scanner/api';
+import type { Queue } from '../../../src/scanner/lib/queue';
+import type { EventResult, QueuedEvent } from '../../../src/scanner/types';
+
+let seq = 0;
+function ev(over: Partial<QueuedEvent> = {}): QueuedEvent {
+  seq++;
+  return {
+    id: `e${seq}`,
+    token: 'tok',
+    kind: 'scan',
+    barcode: '1',
+    quantity: 1,
+    clientScannedAt: '2026-01-01T00:00:00.000Z',
+    enqueuedAt: `2026-01-01T00:00:00.${String(seq).padStart(3, '0')}Z`,
+    ...over,
+  };
+}
+
+let store: Map<string, string>;
+
+async function freshQueue(): Promise<Queue> {
+  vi.resetModules(); // simulates a page reload: new module state, same localStorage
+  const mod = await import('../../../src/scanner/lib/queue');
+  return mod.getQueue();
+}
+
+function errorResponse(status: number, code: string): Response {
+  return new Response(JSON.stringify({ error: { code, message: code } }), { status });
+}
+
+interface Harness {
+  delivered: string[];
+  calls: string[][];
+  results: EventResult[];
+}
+
+function makeCallbacks(h: Harness): SyncCallbacks & { failed: number[] } {
+  const failed: number[] = [];
+  return {
+    failed,
+    onEventResult: (_e, r) => void h.results.push(r),
+    onPendingCountChange: () => {},
+    onOnlineStateChange: () => {},
+    onJobRejected: () => {},
+    onFailedCountChange: (n) => void failed.push(n),
+    onEventFailed: () => {},
+  };
+}
+
+/** Stubs fetch; `respond` gets the ids in each request and returns a Response, or throws to simulate a network error. */
+function stubFetch(h: Harness, respond: (ids: string[]) => Response) {
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (_url: string, init: { body: string }) => {
+      const ids = (JSON.parse(init.body).events as { id: string }[]).map((e) => e.id);
+      h.calls.push(ids);
+      const res = respond(ids);
+      if (res.ok) h.delivered.push(...ids);
+      return res;
+    }),
+  );
+}
+
+const okResponse = (ids: string[]) =>
+  new Response(JSON.stringify({ results: ids.map((id) => ({ id, result: 'inserted' })) }), { status: 200 });
+
+describe('failure classification', () => {
+  it('classifies by status code', () => {
+    for (const s of [400, 413, 422]) expect(classifyFailure(new ApiError(s, 'x', 'x'))).toBe('definitive');
+    for (const s of [405, 409, 410, 414, 415, 431]) expect(classifyFailure(new ApiError(s, 'x', 'x'))).toBe('ambiguous');
+    for (const s of [401, 403, 404, 407, 408, 429, 500, 502, 503]) {
+      expect(classifyFailure(new ApiError(s, 'x', 'x'))).toBe('retryable');
+    }
+    expect(classifyFailure(new TypeError('Failed to fetch'))).toBe('retryable');
+  });
+
+  it('splits a batch into units without splitting a group', () => {
+    const a = ev();
+    const v = ev({ kind: 'void', voidsEventId: 'x', groupId: 'g' });
+    const b = ev();
+    const s = ev({ groupId: 'g' });
+    expect(splitUnits([v, s, a, b]).map((u) => u.map((e) => e.id))).toEqual([[v.id, s.id], [a.id], [b.id]]);
+  });
+});
+
+describe('SyncLoop with permanent and retryable errors', () => {
+  let h: Harness;
+  beforeEach(() => {
+    vi.useFakeTimers();
+    vi.stubGlobal('window', { addEventListener: () => {}, removeEventListener: () => {} });
+    store = new Map();
+    vi.stubGlobal('localStorage', {
+      getItem: (k: string) => store.get(k) ?? null,
+      setItem: (k: string, v: string) => void store.set(k, v),
+    });
+    h = { delivered: [], calls: [], results: [] };
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+  });
+
+  it('parks a poisoned first unit as failed and still delivers later events', async () => {
+    const queue = await freshQueue();
+    const poison = ev();
+    const later = [ev(), ev()];
+    await queue.enqueueMany([poison, ...later]);
+    stubFetch(h, (ids) => (ids.includes(poison.id) ? errorResponse(400, 'invalid_group') : okResponse(ids)));
+
+    const cb = makeCallbacks(h);
+    const loop = new SyncLoop('tok', 'dev', queue, cb);
+    loop.start();
+    await vi.advanceTimersByTimeAsync(2000);
+    loop.stop();
+
+    expect(h.delivered.sort()).toEqual(later.map((e) => e.id).sort());
+    expect(await queue.listPending('tok')).toEqual([]);
+    const failed = await queue.listFailed('tok');
+    expect(failed.map((e) => e.id)).toEqual([poison.id]);
+    expect(failed[0]!.failure).toMatchObject({ status: 400, code: 'invalid_group' });
+    expect(failed[0]!.failure!.failedAt).toMatch(/^\d{4}-/);
+    expect(cb.failed[cb.failed.length - 1]).toBe(1);
+  });
+
+  it('keeps a group atomic when isolating: both members fail together, neighbours are delivered', async () => {
+    const queue = await freshQueue();
+    const v = ev({ kind: 'void', voidsEventId: 'x', groupId: 'g' });
+    const s = ev({ groupId: 'g' });
+    const other = ev();
+    await queue.enqueueMany([v, s]);
+    await queue.enqueue(other);
+    stubFetch(h, (ids) => (ids.includes(v.id) ? errorResponse(413, 'payload_too_large') : okResponse(ids)));
+
+    const loop = new SyncLoop('tok', 'dev', queue, makeCallbacks(h));
+    loop.start();
+    await vi.advanceTimersByTimeAsync(2000);
+    loop.stop();
+
+    for (const call of h.calls) expect(call.includes(v.id)).toBe(call.includes(s.id));
+    expect(h.delivered).toEqual([other.id]);
+    expect((await queue.listFailed('tok')).map((e) => e.id).sort()).toEqual([v.id, s.id].sort());
+  });
+
+  it('keeps events and backs off on 5xx, 429 and network errors', async () => {
+    const queue = await freshQueue();
+    const e1 = ev();
+    await queue.enqueue(e1);
+    const statuses = [500, 429, 'network', 'ok'] as const;
+    let i = 0;
+    stubFetch(h, (ids) => {
+      const next = statuses[Math.min(i++, statuses.length - 1)]!;
+      if (next === 'network') throw new TypeError('Failed to fetch');
+      return next === 'ok' ? okResponse(ids) : errorResponse(next, 'x');
+    });
+
+    const online: boolean[] = [];
+    const cb = makeCallbacks(h);
+    cb.onOnlineStateChange = (o) => void online.push(o);
+    const loop = new SyncLoop('tok', 'dev', queue, cb);
+    loop.start();
+
+    await vi.advanceTimersByTimeAsync(10);
+    expect(h.calls).toHaveLength(1); // 500
+    expect(await queue.listPending('tok')).toHaveLength(1);
+    expect(await queue.listFailed('tok')).toHaveLength(0);
+
+    await vi.advanceTimersByTimeAsync(1000); // before the 2s backoff elapses
+    expect(h.calls).toHaveLength(1);
+    await vi.advanceTimersByTimeAsync(1500); // 2s backoff -> 429
+    expect(h.calls).toHaveLength(2);
+    await vi.advanceTimersByTimeAsync(4100); // 4s backoff -> network error
+    expect(h.calls).toHaveLength(3);
+    await vi.advanceTimersByTimeAsync(8100); // 8s backoff -> success
+    loop.stop();
+
+    expect(h.delivered).toEqual([e1.id]);
+    expect(await queue.listFailed('tok')).toHaveLength(0);
+    expect(online).toContain(false);
+    expect(online[online.length - 1]).toBe(true);
+  });
+
+  it('does not lose events when a retryable error hits mid-isolation', async () => {
+    const queue = await freshQueue();
+    const a = ev();
+    const b = ev();
+    const c = ev();
+    await queue.enqueueMany([a, b, c]);
+    let n = 0;
+    stubFetch(h, (ids) => {
+      n++;
+      if (ids.length > 1) return errorResponse(400, 'validation_error');
+      if (ids[0] === b.id && n < 5) return errorResponse(503, 'x');
+      return ids[0] === a.id ? errorResponse(400, 'invalid_group') : okResponse(ids);
+    });
+    const loop = new SyncLoop('tok', 'dev', queue, makeCallbacks(h));
+    loop.start();
+    await vi.advanceTimersByTimeAsync(60000);
+    loop.stop();
+
+    expect((await queue.listFailed('tok')).map((e) => e.id)).toEqual([a.id]);
+    expect(h.delivered.sort()).toEqual([b.id, c.id].sort());
+    expect(await queue.listPending('tok')).toEqual([]);
+  });
+
+  it('treats 401/407 as retryable: events stay queued and nothing is parked', async () => {
+    const queue = await freshQueue();
+    await queue.enqueueMany([ev(), ev()]);
+    stubFetch(h, () => errorResponse(407, 'proxy_auth'));
+    const loop = new SyncLoop('tok', 'dev', queue, makeCallbacks(h));
+    loop.start();
+    await vi.advanceTimersByTimeAsync(3000);
+    loop.stop();
+    expect(await queue.listFailed('tok')).toEqual([]);
+    expect(await queue.listPending('tok')).toHaveLength(2);
+    expect(h.calls.length).toBeLessThanOrEqual(3); // backing off, not hot
+  });
+
+  async function runLoop(queue: Queue, ms: number, token = 'tok'): Promise<SyncLoop> {
+    const loop = new SyncLoop(token, 'dev', queue, makeCallbacks(h));
+    loop.start();
+    await vi.advanceTimersByTimeAsync(ms);
+    return loop;
+  }
+
+  for (const status of [400, 413, 422]) {
+    it(`parks a tail poison with ${status} immediately, with no sibling success`, async () => {
+      const queue = await freshQueue();
+      const poison = ev();
+      await queue.enqueue(poison);
+      stubFetch(h, () => errorResponse(status, 'bad'));
+      const loop = await runLoop(queue, 300);
+      loop.stop();
+      expect((await queue.listFailed('tok')).map((e) => e.id)).toEqual([poison.id]);
+      expect(await queue.listPending('tok')).toEqual([]);
+    });
+  }
+
+  it('parks every unit when every single unit comes back definitive', async () => {
+    const queue = await freshQueue();
+    await queue.enqueueMany([ev(), ev(), ev()]);
+    stubFetch(h, () => errorResponse(400, 'bad'));
+    const loop = await runLoop(queue, 500);
+    loop.stop();
+    expect(await queue.countFailed('tok')).toBe(3);
+    expect(await queue.countPending('tok')).toBe(0);
+  });
+
+  for (const status of [401, 407, 408, 429, 500, 503]) {
+    it(`never parks on ${status}, even after many retries`, async () => {
+      const queue = await freshQueue();
+      await queue.enqueueMany([ev(), ev()]);
+      stubFetch(h, () => errorResponse(status, 'x'));
+      const loop = await runLoop(queue, 120000);
+      loop.stop();
+      expect(h.calls.length).toBeGreaterThan(3);
+      expect(await queue.countFailed('tok')).toBe(0);
+      expect(await queue.countPending('tok')).toBe(2);
+    });
+  }
+
+  it('parks an ambiguous 4xx (409) only on the 3rd consecutive solo failure', async () => {
+    const queue = await freshQueue();
+    const e1 = ev();
+    await queue.enqueue(e1);
+    stubFetch(h, () => errorResponse(409, 'conflict'));
+    const loop = await runLoop(queue, 10); // failure 1
+    expect(h.calls).toHaveLength(1);
+    expect(await queue.countFailed('tok')).toBe(0);
+    await vi.advanceTimersByTimeAsync(2100); // backoff -> failure 2
+    expect(h.calls).toHaveLength(2);
+    expect(await queue.countFailed('tok')).toBe(0);
+    await vi.advanceTimersByTimeAsync(4100); // failure 3 -> parked
+    expect(h.calls).toHaveLength(3);
+    expect(await queue.countFailed('tok')).toBe(1);
+    await vi.advanceTimersByTimeAsync(60000);
+    loop.stop();
+    expect(h.calls).toHaveLength(3);
+  });
+
+  it('parks an ambiguous 4xx immediately when a sibling unit succeeds', async () => {
+    const queue = await freshQueue();
+    const bad = ev();
+    const good = ev();
+    await queue.enqueueMany([bad, good]);
+    stubFetch(h, (ids) => (ids.includes(bad.id) ? errorResponse(409, 'conflict') : okResponse(ids)));
+    const loop = await runLoop(queue, 500);
+    loop.stop();
+    expect(h.delivered).toEqual([good.id]);
+    expect((await queue.listFailed('tok')).map((e) => e.id)).toEqual([bad.id]);
+  });
+
+  it('a sibling success after earlier strikes parks the ambiguous unit at once', async () => {
+    const queue = await freshQueue();
+    const a = ev();
+    await queue.enqueue(a);
+    stubFetch(h, () => errorResponse(409, 'conflict'));
+    const loop = await runLoop(queue, 10); // strike 1
+    await vi.advanceTimersByTimeAsync(2100); // strike 2
+    expect(h.calls).toHaveLength(2);
+    // The server recovers for a different unit that is not parked with `a` (a group-less event
+    // queued first would be sent together with `a`, so use a fresh loop sharing the same queue state).
+    loop.stop();
+    const b = ev({ token: 'tok', enqueuedAt: '2000-01-01T00:00:00.000Z' });
+    await queue.enqueue(b); // sorts before `a`
+    stubFetch(h, (ids) => (ids.length === 1 && ids[0] === b.id ? okResponse(ids) : errorResponse(409, 'conflict')));
+    const loop2 = await runLoop(queue, 10); // batch [b, a] -> isolation: b ok => a parked by sibling
+    loop2.stop();
+    expect(h.delivered).toEqual([b.id]);
+    // strikes are per loop instance and cleared on success, so nothing is parked by stale counts
+    expect(await queue.countFailed('tok')).toBe(1);
+  });
+
+  it('persists failed events across a reload and retries them', async () => {
+    let queue = await freshQueue();
+    const poison = ev();
+    await queue.enqueue(poison);
+    stubFetch(h, () => errorResponse(400, 'incomplete_group'));
+    let loop = new SyncLoop('tok', 'dev', queue, makeCallbacks(h));
+    loop.start();
+    await vi.advanceTimersByTimeAsync(500);
+    loop.stop();
+    expect(await queue.countFailed('tok')).toBe(1);
+
+    queue = await freshQueue(); // reload
+    expect(await queue.listPending('tok')).toEqual([]);
+    const failed = await queue.listFailed('tok');
+    expect(failed).toHaveLength(1);
+    expect(failed[0]!.failure?.code).toBe('incomplete_group');
+    expect(await queue.listFailed('other-token')).toEqual([]);
+
+    h = { delivered: [], calls: [], results: [] };
+    stubFetch(h, okResponse);
+    const cb = makeCallbacks(h);
+    loop = new SyncLoop('tok', 'dev', queue, cb);
+    loop.start();
+    await vi.advanceTimersByTimeAsync(500);
+    expect(h.calls).toHaveLength(0); // failed events are not resent on their own
+
+    expect(await loop.retryFailed()).toBe(1);
+    await vi.advanceTimersByTimeAsync(500);
+    loop.stop();
+    expect(h.delivered).toEqual([poison.id]);
+    expect(await queue.countFailed('tok')).toBe(0);
+    expect(cb.failed[cb.failed.length - 1]).toBe(0);
+  });
+});

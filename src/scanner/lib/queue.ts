@@ -1,4 +1,4 @@
-import type { QueuedEvent } from '../types';
+import type { FailureInfo, QueuedEvent } from '../types';
 
 export interface Queue {
   enqueue(item: QueuedEvent): Promise<void>;
@@ -7,6 +7,12 @@ export interface Queue {
   listPending(token: string): Promise<QueuedEvent[]>;
   remove(ids: string[]): Promise<void>;
   countPending(token: string): Promise<number>;
+  /** Keeps the events stored, but flags them as failed so they are no longer returned by listPending. */
+  markFailed(ids: string[], failure: FailureInfo): Promise<void>;
+  listFailed(token: string): Promise<QueuedEvent[]>;
+  countFailed(token: string): Promise<number>;
+  /** Clears the failure flag so the events are sent again; returns how many were requeued. */
+  retryFailed(token: string): Promise<number>;
 }
 
 const DB_NAME = 'scantally';
@@ -16,6 +22,12 @@ const LOCAL_STORAGE_KEY = 'st_queue';
 
 function sortByEnqueuedAt(items: QueuedEvent[]): QueuedEvent[] {
   return items.slice().sort((a, b) => a.enqueuedAt.localeCompare(b.enqueuedAt));
+}
+
+function withoutFailure(e: QueuedEvent): QueuedEvent {
+  const copy = { ...e };
+  delete copy.failure;
+  return copy;
 }
 
 class IndexedDbQueue implements Queue {
@@ -47,9 +59,53 @@ class IndexedDbQueue implements Queue {
     });
   }
 
-  async listPending(token: string): Promise<QueuedEvent[]> {
+  private async listForToken(token: string): Promise<QueuedEvent[]> {
     const all = await this.requestToPromise(this.store('readonly').getAll());
     return sortByEnqueuedAt((all as QueuedEvent[]).filter((e) => e.token === token));
+  }
+
+  async listPending(token: string): Promise<QueuedEvent[]> {
+    return (await this.listForToken(token)).filter((e) => !e.failure);
+  }
+
+  async listFailed(token: string): Promise<QueuedEvent[]> {
+    return (await this.listForToken(token)).filter((e) => !!e.failure);
+  }
+
+  /** Rewrites the stored events in one transaction so a group is never half-flagged. */
+  private updateMany(ids: string[], update: (e: QueuedEvent) => QueuedEvent): Promise<void> {
+    return new Promise((resolve, reject) => {
+      const tx = this.db.transaction(STORE_NAME, 'readwrite');
+      const store = tx.objectStore(STORE_NAME);
+      for (const id of ids) {
+        const req = store.get(id);
+        req.onsuccess = () => {
+          if (req.result) store.put(update(req.result as QueuedEvent));
+        };
+      }
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error);
+      tx.onabort = () => reject(tx.error);
+    });
+  }
+
+  markFailed(ids: string[], failure: FailureInfo): Promise<void> {
+    return this.updateMany(ids, (e) => ({ ...e, failure }));
+  }
+
+  async retryFailed(token: string): Promise<number> {
+    const failed = await this.listFailed(token);
+    await this.updateMany(
+      failed.map((e) => e.id),
+      (e) => {
+        return withoutFailure(e);
+      },
+    );
+    return failed.length;
+  }
+
+  async countFailed(token: string): Promise<number> {
+    return (await this.listFailed(token)).length;
   }
 
   async remove(ids: string[]): Promise<void> {
@@ -88,7 +144,32 @@ class LocalStorageQueue implements Queue {
   }
 
   async listPending(token: string): Promise<QueuedEvent[]> {
-    return sortByEnqueuedAt(this.read().filter((e) => e.token === token));
+    return sortByEnqueuedAt(this.read().filter((e) => e.token === token && !e.failure));
+  }
+
+  async listFailed(token: string): Promise<QueuedEvent[]> {
+    return sortByEnqueuedAt(this.read().filter((e) => e.token === token && !!e.failure));
+  }
+
+  async markFailed(ids: string[], failure: FailureInfo): Promise<void> {
+    const idSet = new Set(ids);
+    this.write(this.read().map((e) => (idSet.has(e.id) ? { ...e, failure } : e)));
+  }
+
+  async retryFailed(token: string): Promise<number> {
+    let count = 0;
+    this.write(
+      this.read().map((e) => {
+        if (e.token !== token || !e.failure) return e;
+        count++;
+        return withoutFailure(e);
+      }),
+    );
+    return count;
+  }
+
+  async countFailed(token: string): Promise<number> {
+    return (await this.listFailed(token)).length;
   }
 
   async remove(ids: string[]): Promise<void> {
