@@ -5,8 +5,8 @@
 
 import { createRemoteJWKSet, jwtVerify, type JWTVerifyGetKey } from 'jose';
 import { forbidden, unauthorized } from '../worker/errors';
-import { rolesClaimPath, type Env } from '../shared/env';
-import { getClaimRoles, hasRole } from './roles';
+import { oidcAudience, parseClockSkewSeconds, rolesClaimPath, roleConfig, type Env } from '../shared/env';
+import { extractRoles, hasAnyRole } from './roles';
 import { getDiscovery } from './discovery';
 import { allowedJwtAlgs, assertAllowedAlg } from './jwtPolicy';
 
@@ -31,7 +31,11 @@ function jwksFor(url: string): JWTVerifyGetKey {
   return jwks;
 }
 
-type OidcBearerEnv = Pick<Env, 'OIDC_ISSUER' | 'API_AUDIENCE' | 'ROLE_API_READ' | 'OIDC_ROLES_CLAIM' | 'OIDC_CLIENT_ID' | 'OIDC_JWT_ALGS'>;
+type OidcBearerEnv = Pick<
+  Env,
+  | 'OIDC_ISSUER' | 'OIDC_AUDIENCE' | 'API_AUDIENCE' | 'API_READ_ROLES' | 'ROLE_API_READ' | 'ALLOWED_ROLES' | 'ADMIN_ROLES' | 'ROLE_MEMBER' | 'ROLE_ADMIN'
+  | 'OIDC_ROLES_CLAIM' | 'OIDC_CLIENT_ID' | 'OIDC_JWT_ALGS' | 'OIDC_CLOCK_SKEW'
+>;
 
 export class OidcBearerAuthenticator implements ApiAuthenticator {
   constructor(private readonly env: OidcBearerEnv) {}
@@ -50,10 +54,10 @@ export class OidcBearerAuthenticator implements ApiAuthenticator {
       assertAllowedAlg(token, algorithms);
       ({ payload } = await jwtVerify(token, jwks, {
         issuer: this.env.OIDC_ISSUER,
-        audience: this.env.API_AUDIENCE,
+        audience: oidcAudience(this.env),
         algorithms,
         requiredClaims: ['exp', 'sub'],
-        clockTolerance: 60,
+        clockTolerance: parseClockSkewSeconds(this.env.OIDC_CLOCK_SKEW),
       }));
     } catch {
       throw unauthorized('Invalid or expired token');
@@ -65,8 +69,8 @@ export class OidcBearerAuthenticator implements ApiAuthenticator {
     }
     if (typeof payload.sub !== 'string') throw unauthorized('Token has no subject');
 
-    const roles = getClaimRoles(payload, rolesClaimPath(this.env));
-    if (!hasRole(roles, this.env.ROLE_API_READ)) throw forbidden('Missing required API role');
+    const roles = extractRoles(payload, rolesClaimPath(this.env));
+    if (!hasAnyRole(roles, roleConfig(this.env).apiRead)) throw forbidden('Missing required API role');
 
     return { sub: payload.sub, roles };
   }

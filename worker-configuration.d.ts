@@ -8,11 +8,10 @@ interface __BaseEnv_Env {
 	PUBLIC_BASE_URL: "https://scantally.example.workers.dev";
 	OIDC_ISSUER: "https://change-me.example.com/realms/scantally";
 	OIDC_CLIENT_ID: "scantally-console";
-	OIDC_ROLES_CLAIM: "resource_access.{client_id}.roles";
-	ROLE_MEMBER: "inventory-member";
-	ROLE_ADMIN: "inventory-admin";
-	ROLE_API_READ: "inventory-api-read";
-	API_AUDIENCE: "scantally-api";
+	ALLOWED_ROLES: "inventory-member";
+	ADMIN_ROLES: "inventory-admin";
+	API_READ_ROLES: "inventory-api-read";
+	OIDC_AUDIENCE: "scantally-api";
 	OIDC_CLIENT_SECRET: string;
 	SESSION_SIGNING_KEY: string;
 	OAUTH_STATE_KEY: string;
@@ -29,7 +28,7 @@ type StringifyValues<EnvType extends Record<string, unknown>> = {
 	[Binding in keyof EnvType]: EnvType[Binding] extends string ? EnvType[Binding] : string;
 };
 declare namespace NodeJS {
-	interface ProcessEnv extends StringifyValues<Pick<Cloudflare.Env, "PUBLIC_BASE_URL" | "OIDC_ISSUER" | "OIDC_CLIENT_ID" | "OIDC_ROLES_CLAIM" | "ROLE_MEMBER" | "ROLE_ADMIN" | "ROLE_API_READ" | "API_AUDIENCE" | "OIDC_CLIENT_SECRET" | "SESSION_SIGNING_KEY" | "OAUTH_STATE_KEY" | "TOKEN_ENC_KEY">> {}
+	interface ProcessEnv extends StringifyValues<Pick<Cloudflare.Env, "PUBLIC_BASE_URL" | "OIDC_ISSUER" | "OIDC_CLIENT_ID" | "ALLOWED_ROLES" | "ADMIN_ROLES" | "API_READ_ROLES" | "OIDC_AUDIENCE" | "OIDC_CLIENT_SECRET" | "SESSION_SIGNING_KEY" | "OAUTH_STATE_KEY" | "TOKEN_ENC_KEY">> {}
 }
 
 // Begin runtime types

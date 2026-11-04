@@ -46,14 +46,25 @@ PUBLIC_BASE_URL = "https://scantally.example.workers.dev"
 OIDC_ISSUER = "https://change-me.example.com/realms/scantally"
 OIDC_CLIENT_ID = "scantally-console"
 
-# Claim path for roles in the ID/access token. "{client_id}" is substituted with OIDC_CLIENT_ID.
-OIDC_ROLES_CLAIM = "resource_access.{client_id}.roles"
-ROLE_MEMBER = "inventory-member"
-ROLE_ADMIN = "inventory-admin"
-ROLE_API_READ = "inventory-api-read"
+# Roles are read from the access token: realm roles by name, client roles as "<client-id>:<role>".
+# Each variable is a comma-separated list and a token matching any entry is enough. Plain names also
+# match roles at OIDC_ROLES_CLAIM (default "resource_access.{client_id}.roles", this client's roles).
+# Who may use the console. Unset = every logged-in user can; admins can always.
+ALLOWED_ROLES = "inventory-member"
+# Admins (required).
+ADMIN_ROLES = "inventory-admin"
+# Who may call the external API.
+API_READ_ROLES = "inventory-api-read"
 
 # Expected "aud" claim for external API bearer tokens.
-API_AUDIENCE = "scantally-api"
+OIDC_AUDIENCE = "scantally-api"
+
+# Optional. Clock skew tolerated when checking exp/nbf of every token, as "60s" or "2m". Default "60s".
+# OIDC_CLOCK_SKEW = "60s"
+
+# Deprecated names, still read when the new variable above is not set (and logged as deprecated):
+# ROLE_MEMBER -> ALLOWED_ROLES, ROLE_ADMIN -> ADMIN_ROLES, ROLE_API_READ -> API_READ_ROLES,
+# API_AUDIENCE -> OIDC_AUDIENCE.
 
 # Optional. Comma-separated JWT signature algorithms accepted from the IdP (console id/access tokens
 # and external API bearer tokens). Unset/empty = "RS256". Setting it REPLACES the default list, so a

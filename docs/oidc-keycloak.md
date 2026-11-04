@@ -6,8 +6,8 @@ ScanTally talks to your identity provider (IdP) in two ways: the admin console s
 
 1. Create a client whose ID matches `OIDC_CLIENT_ID`, with **Client authentication** on (confidential) and the standard flow enabled. Copy its secret into the Worker secret `OIDC_CLIENT_SECRET`.
 2. Set the valid redirect URI to `<PUBLIC_BASE_URL>/auth/callback`.
-3. Create client roles `inventory-member` and `inventory-admin` (names configurable with `ROLE_MEMBER` / `ROLE_ADMIN`) and assign them to users. Admin implies member; users with neither see "No access".
-4. Make sure the roles appear in the **access token** at the path given by `OIDC_ROLES_CLAIM` (Keycloak default: `resource_access.{client_id}.roles`). ScanTally reads roles from the access token, both at login and at every refresh.
+3. Create client roles `inventory-member` and `inventory-admin` (names set with `ALLOWED_ROLES` / `ADMIN_ROLES`, see [Roles](#roles)) and assign them to users. Admin implies member. With `ALLOWED_ROLES` set, users with neither role see "No access".
+4. Make sure the roles appear in the **access token**. ScanTally reads roles from the access token, both at login and at every refresh.
 5. **Allow refresh tokens for this client.** ScanTally keeps the user signed in, and notices revocations, by refreshing the session at the IdP. The client must be allowed to receive and use refresh tokens (in Keycloak: leave **Use refresh tokens** enabled under the client's advanced OpenID Connect compatibility settings, which is the default). If the IdP returns no refresh token, login fails with `idp_misconfigured`.
 6. Optional: enable **Revoke Refresh Token** (realm Tokens settings). ScanTally supports refresh-token rotation, and concurrent requests of one session are serialized so only one refresh is sent to the IdP.
 
@@ -55,10 +55,20 @@ An hourly Cron Trigger (`[triggers]` in `wrangler.example.toml`) deletes only se
 
 OIDC back-channel logout (the IdP notifying ScanTally the moment a session ends) is not implemented; revocation is detected by refreshing, as described above. Because sessions are server-side, it can be added later without changing the data model beyond recording the IdP's `sid`.
 
+## Roles
+
+`ALLOWED_ROLES` (who may use the console), `ADMIN_ROLES` (required) and `API_READ_ROLES` (external API) are comma-separated lists; a token with any one entry matches.
+
+- `name` is a **realm role** (`realm_access.roles`); `client-id:name` is a **client role** (`resource_access.<client-id>.roles`). The token's roles are the union of both.
+- For backwards compatibility, a plain `name` also matches the roles at `OIDC_ROLES_CLAIM` (optional; default `resource_access.{client_id}.roles`, i.e. this client's roles). So `ALLOWED_ROLES=inventory-member` keeps working for a client role of the console client.
+- `ALLOWED_ROLES` unset means every logged-in user can use the console (the Worker log says so); admins always can.
+- Deprecated, still read when the new variable is not set: `ROLE_MEMBER` -> `ALLOWED_ROLES`, `ROLE_ADMIN` -> `ADMIN_ROLES`, `ROLE_API_READ` -> `API_READ_ROLES`, `API_AUDIENCE` -> `OIDC_AUDIENCE`. If both are set, the new one wins. Each deprecated name in use is logged once per Worker start.
+- The login requests the scopes `openid profile email`.
+
 ## External systems (client credentials)
 
-1. Create a service-account client and give it the `inventory-api-read` role (`ROLE_API_READ`).
-2. Add an audience mapper so its access tokens carry `aud = API_AUDIENCE`.
+1. Create a service-account client and give it the `inventory-api-read` role (`API_READ_ROLES`).
+2. Add an audience mapper so its access tokens carry `aud = OIDC_AUDIENCE`.
 3. Fetch tokens with the client-credentials grant and send them as `Authorization: Bearer <token>`. Tokens without the API role get 403.
 
 ## Other OIDC providers

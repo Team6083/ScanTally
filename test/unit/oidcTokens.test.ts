@@ -58,6 +58,18 @@ describe('verifyTokenResponse', () => {
     await expect(verify(await sign(idClaims()), await sign(accessClaims(), { exp: Math.floor(Date.now() / 1000) - 3600 }))).rejects.toThrow();
   });
 
+  it('tolerates the configured clock skew and no more', async () => {
+    const verifyAccess = async (skew: string | undefined, expiredSecondsAgo: number) => {
+      const access_token = await sign(accessClaims(), { exp: Math.floor(Date.now() / 1000) - expiredSecondsAgo });
+      return verifyTokenResponse({ ...env, OIDC_CLOCK_SKEW: skew }, jwks, { access_token }, { requireIdToken: false, expectedNonce: null });
+    };
+    // Default 60s: a token that expired 30s ago passes, 120s ago does not.
+    await expect(verifyAccess(undefined, 30)).resolves.toBeDefined();
+    await expect(verifyAccess(undefined, 120)).rejects.toThrow();
+    await expect(verifyAccess('5m', 120)).resolves.toBeDefined();
+    await expect(verifyAccess('5s', 30)).rejects.toThrow();
+  });
+
   it('rejects a nonce mismatch or missing nonce', async () => {
     await expect(verify(await sign(idClaims({ nonce: 'other' })), await sign(accessClaims()))).rejects.toThrow();
     await expect(verify(await sign(idClaims({ nonce: undefined })), await sign(accessClaims()))).rejects.toThrow();

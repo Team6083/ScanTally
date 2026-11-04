@@ -4,8 +4,8 @@
 
 import { createRemoteJWKSet, errors as joseErrors, jwtVerify, type JWTPayload, type JWTVerifyGetKey } from 'jose';
 import { unauthorized } from '../worker/errors';
-import { rolesClaimPath, type Env } from '../shared/env';
-import { getClaimRoles } from './roles';
+import { parseClockSkewSeconds, rolesClaimPath, type Env } from '../shared/env';
+import { extractRoles } from './roles';
 import { getDiscovery, type OidcDiscovery } from './discovery';
 import { bytesToBase64Url } from './base64';
 import { allowedJwtAlgs, assertAllowedAlg } from './jwtPolicy';
@@ -50,7 +50,7 @@ export function buildAuthorizationUrl(params: {
   url.searchParams.set('response_type', 'code');
   url.searchParams.set('client_id', params.clientId);
   url.searchParams.set('redirect_uri', params.redirectUri);
-  url.searchParams.set('scope', 'openid profile');
+  url.searchParams.set('scope', 'openid profile email');
   url.searchParams.set('state', params.state);
   url.searchParams.set('nonce', params.nonce);
   url.searchParams.set('code_challenge', params.codeChallenge);
@@ -135,10 +135,10 @@ export interface SessionTokens {
 
 type ConsoleOidcEnv = Pick<
   Env,
-  'OIDC_ISSUER' | 'OIDC_CLIENT_ID' | 'OIDC_CLIENT_SECRET' | 'OIDC_ROLES_CLAIM' | 'OIDC_JWT_ALGS'
+  'OIDC_ISSUER' | 'OIDC_CLIENT_ID' | 'OIDC_CLIENT_SECRET' | 'OIDC_ROLES_CLAIM' | 'OIDC_JWT_ALGS' | 'OIDC_CLOCK_SKEW'
 >;
 
-type VerifyEnv = Pick<ConsoleOidcEnv, 'OIDC_ISSUER' | 'OIDC_CLIENT_ID' | 'OIDC_JWT_ALGS'>;
+type VerifyEnv = Pick<ConsoleOidcEnv, 'OIDC_ISSUER' | 'OIDC_CLIENT_ID' | 'OIDC_JWT_ALGS' | 'OIDC_CLOCK_SKEW'>;
 
 /**
  * Fully validates the ID token (signature, iss, aud contains our client id, azp, exp, nonce when
@@ -156,7 +156,7 @@ export async function verifyTokenResponse(
   const common = {
     issuer: env.OIDC_ISSUER,
     algorithms,
-    clockTolerance: 60,
+    clockTolerance: parseClockSkewSeconds(env.OIDC_CLOCK_SKEW),
   };
 
   let idPayload: JWTPayload | null = null;
@@ -241,7 +241,7 @@ async function readTokenResponse(
       sub: accessPayload.sub,
       name: name || accessPayload.sub,
       photoUrl: photoUrl,
-      roles: getClaimRoles(accessPayload, rolesClaimPath(env)),
+      roles: extractRoles(accessPayload, rolesClaimPath(env)),
     },
     tokens: {
       accessToken: tokens.access_token,

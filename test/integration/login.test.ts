@@ -21,7 +21,7 @@ function cookiesFrom(res: Response): string {
  */
 async function attemptLogin(sub: string, claims: Parameters<typeof controlIdp>[1] = {}, nonceOverride?: string) {
   const idpKey = crypto.randomUUID();
-  await controlIdp({ idpKey }, { roles: [env.ROLE_MEMBER], ...claims });
+  await controlIdp({ idpKey }, { roles: [env.ALLOWED_ROLES], ...claims });
 
   const start = await SELF.fetch('https://example.com/auth/login', { redirect: 'manual' });
   expect(start.status).toBe(302);
@@ -30,7 +30,7 @@ async function attemptLogin(sub: string, claims: Parameters<typeof controlIdp>[1
   const nonce = nonceOverride ?? authUrl.searchParams.get('nonce');
 
   const callback = await SELF.fetch(
-    `https://example.com/auth/callback?code=${encodeURIComponent(`code|${sub}|${env.ROLE_MEMBER}|${idpKey}|${nonce}`)}&state=${state}`,
+    `https://example.com/auth/callback?code=${encodeURIComponent(`code|${sub}|${env.ALLOWED_ROLES}|${idpKey}|${nonce}`)}&state=${state}`,
     { redirect: 'manual', headers: { cookie: cookiesFrom(start) } },
   );
   if (callback.status !== 302) return { status: callback.status, cookie: '', row: undefined };
@@ -109,14 +109,14 @@ describe('login token validation', () => {
 
   it('refuses the callback when the saved OAuth state has no nonce (cookie from before nonces)', async () => {
     const idpKey = crypto.randomUUID();
-    await controlIdp({ idpKey }, { roles: [env.ROLE_MEMBER] });
+    await controlIdp({ idpKey }, { roles: [env.ALLOWED_ROLES] });
     const cookie = await encryptJwe(
       { state: 's1', codeVerifier: 'v', redirectUri: 'https://example.com/auth/callback' },
       env.OAUTH_STATE_KEY,
       '10m',
     );
     const res = await SELF.fetch(
-      `https://example.com/auth/callback?code=${encodeURIComponent(`code|old-sub|${env.ROLE_MEMBER}|${idpKey}|n`)}&state=s1`,
+      `https://example.com/auth/callback?code=${encodeURIComponent(`code|old-sub|${env.ALLOWED_ROLES}|${idpKey}|n`)}&state=s1`,
       { redirect: 'manual', headers: { cookie: `st_oauth=${cookie}` } },
     );
     expect(res.status).toBe(400);

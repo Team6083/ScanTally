@@ -24,26 +24,26 @@ async function sessionRow(id: string) {
 
 describe('server-side console sessions', () => {
   it('rejects a cookie whose signature does not verify', async () => {
-    const session = await sessionFor('sig-sub', 'Sig', [env.ROLE_MEMBER]);
+    const session = await sessionFor('sig-sub', 'Sig', [env.ALLOWED_ROLES]);
     const forged = session.cookieHeader.replace(/\.[^.;]+$/, '.AAAA');
     const res = await SELF.fetch('https://example.com/api/console/me', { headers: { cookie: forged } });
     expect(res.status).toBe(401);
   });
 
   it('401s when the session row is gone', async () => {
-    const session = await sessionFor('gone-sub', 'Gone', [env.ROLE_MEMBER]);
+    const session = await sessionFor('gone-sub', 'Gone', [env.ALLOWED_ROLES]);
     await testDb().deleteFrom('sessions').where('id', '=', session.sessionId).execute();
     expect((await get(session, '/api/console/me')).status).toBe(401);
   });
 
   it('does not call the IdP while the access token is still valid', async () => {
-    const session = await sessionFor('fresh-sub', 'Fresh', [env.ROLE_MEMBER]);
+    const session = await sessionFor('fresh-sub', 'Fresh', [env.ALLOWED_ROLES]);
     expect((await get(session, '/api/console/me')).status).toBe(200);
     expect(await idpRefreshCalls(session)).toBe(0);
   });
 
   it('treats a token inside the 30 second buffer as expired and refreshes it', async () => {
-    const session = await sessionFor('buffer-sub', 'Buffer', [env.ROLE_MEMBER], { accessExpiresInMs: 20_000 });
+    const session = await sessionFor('buffer-sub', 'Buffer', [env.ALLOWED_ROLES], { accessExpiresInMs: 20_000 });
     expect((await get(session, '/api/console/me')).status).toBe(200);
     expect(await idpRefreshCalls(session)).toBe(1);
     const row = await sessionRow(session.sessionId);
@@ -51,7 +51,7 @@ describe('server-side console sessions', () => {
   });
 
   it('refreshes an expired access token and stores the rotated refresh token', async () => {
-    const session = await sessionFor('rotate-sub', 'Rotate', [env.ROLE_MEMBER], { accessExpiresInMs: EXPIRED });
+    const session = await sessionFor('rotate-sub', 'Rotate', [env.ALLOWED_ROLES], { accessExpiresInMs: EXPIRED });
     const before = await sessionRow(session.sessionId);
     expect((await get(session, '/api/console/me')).status).toBe(200);
     const after = await sessionRow(session.sessionId);
@@ -62,7 +62,7 @@ describe('server-side console sessions', () => {
   });
 
   it('logs the user out on the first request after expiry when the IdP revoked the session', async () => {
-    const session = await sessionFor('revoked-sub', 'Revoked', [env.ROLE_MEMBER], { accessExpiresInMs: EXPIRED });
+    const session = await sessionFor('revoked-sub', 'Revoked', [env.ALLOWED_ROLES], { accessExpiresInMs: EXPIRED });
     await controlIdp(session, { mode: 'revoked' });
     const res = await get(session, '/api/console/me');
     expect(res.status).toBe(401);
@@ -70,14 +70,14 @@ describe('server-side console sessions', () => {
   });
 
   it('keeps working on an unexpired access token after an IdP revocation (until it expires)', async () => {
-    const session = await sessionFor('grace-sub', 'Grace', [env.ROLE_MEMBER]);
+    const session = await sessionFor('grace-sub', 'Grace', [env.ALLOWED_ROLES]);
     await controlIdp(session, { mode: 'revoked' });
     expect((await get(session, '/api/console/me')).status).toBe(200);
   });
 
   it('rejects a high-risk operation immediately and logs out when the IdP revoked the session', async () => {
     const { job } = await seedJob({ name: 'High risk' });
-    const session = await sessionFor('risk-sub', 'Risk', [env.ROLE_ADMIN]);
+    const session = await sessionFor('risk-sub', 'Risk', [env.ADMIN_ROLES]);
     await controlIdp(session, { mode: 'revoked' });
 
     // The access token is still valid, so ordinary calls pass...
@@ -95,7 +95,7 @@ describe('server-side console sessions', () => {
   });
 
   it('forces a refresh for high-risk operations even though the access token is valid', async () => {
-    const session = await sessionFor('force-sub', 'Force', [env.ROLE_ADMIN]);
+    const session = await sessionFor('force-sub', 'Force', [env.ADMIN_ROLES]);
     const put = await SELF.fetch('https://example.com/api/console/settings', {
       method: 'PUT',
       headers: { cookie: session.cookieHeader, 'x-csrf-token': session.csrfToken, 'content-type': 'application/json' },
@@ -106,7 +106,7 @@ describe('server-side console sessions', () => {
   });
 
   it('does not force a refresh for a CSV preview, only for the commit', async () => {
-    const session = await sessionFor('dry-sub', 'Dry', [env.ROLE_ADMIN]);
+    const session = await sessionFor('dry-sub', 'Dry', [env.ADMIN_ROLES]);
     const send = (dryRun: string) =>
       SELF.fetch(`https://example.com/api/console/skus/import?dryRun=${dryRun}`, {
         method: 'POST',
@@ -120,44 +120,44 @@ describe('server-side console sessions', () => {
   });
 
   it('picks up a removed admin role at the next refresh', async () => {
-    const session = await sessionFor('demoted-sub', 'Demoted', [env.ROLE_ADMIN], { accessExpiresInMs: EXPIRED });
-    await controlIdp(session, { roles: [env.ROLE_MEMBER] });
+    const session = await sessionFor('demoted-sub', 'Demoted', [env.ADMIN_ROLES], { accessExpiresInMs: EXPIRED });
+    await controlIdp(session, { roles: [env.ALLOWED_ROLES] });
     const me = await (await get(session, '/api/console/me')).json<{ isAdmin: boolean; isMember: boolean }>();
     expect(me).toMatchObject({ isAdmin: false, isMember: true });
-    expect(JSON.parse((await sessionRow(session.sessionId))?.roles ?? '[]')).toEqual([env.ROLE_MEMBER]);
+    expect(JSON.parse((await sessionRow(session.sessionId))?.roles ?? '[]')).toEqual([env.ALLOWED_ROLES, `scantally-console:${env.ALLOWED_ROLES}`]);
   });
 
   it('applies the refreshed roles to a high-risk operation in the same request', async () => {
     const { job } = await seedJob({ name: 'Demote mid-flight' });
     // Still-valid access token claims admin, but the IdP has already taken the role away.
-    const session = await sessionFor('demoted2-sub', 'Demoted2', [env.ROLE_ADMIN]);
-    await controlIdp(session, { roles: [env.ROLE_MEMBER] });
+    const session = await sessionFor('demoted2-sub', 'Demoted2', [env.ADMIN_ROLES]);
+    await controlIdp(session, { roles: [env.ALLOWED_ROLES] });
     const res = await post(session, `/api/console/jobs/${job.id}/refreeze`);
     expect(res.status).toBe(403);
   });
 
   it('returns the stored photo URL on /me', async () => {
     const photoUrl = 'https://idp.example.com/avatars/photo.png';
-    const session = await sessionFor('photo-sub', 'Photo', [env.ROLE_MEMBER], { photoUrl });
+    const session = await sessionFor('photo-sub', 'Photo', [env.ALLOWED_ROLES], { photoUrl });
     const me = await (await get(session, '/api/console/me')).json<{ photoUrl?: string }>();
     expect(me.photoUrl).toBe(photoUrl);
   });
 
   it('omits photoUrl on /me when the session has none', async () => {
-    const session = await sessionFor('nophoto-sub', 'NoPhoto', [env.ROLE_MEMBER]);
+    const session = await sessionFor('nophoto-sub', 'NoPhoto', [env.ALLOWED_ROLES]);
     const me = await (await get(session, '/api/console/me')).json<Record<string, unknown>>();
     expect(me).not.toHaveProperty('photoUrl');
   });
 
   it('treats an empty stored photo URL as no photo', async () => {
-    const session = await sessionFor('emptyphoto-sub', 'EmptyPhoto', [env.ROLE_MEMBER], { photoUrl: '' });
+    const session = await sessionFor('emptyphoto-sub', 'EmptyPhoto', [env.ALLOWED_ROLES], { photoUrl: '' });
     const me = await (await get(session, '/api/console/me')).json<Record<string, unknown>>();
     expect(me).not.toHaveProperty('photoUrl');
   });
 
   it('keeps the photo URL across a token refresh', async () => {
     const photoUrl = 'https://idp.example.com/avatars/kept.png';
-    const session = await sessionFor('keepphoto-sub', 'KeepPhoto', [env.ROLE_MEMBER], {
+    const session = await sessionFor('keepphoto-sub', 'KeepPhoto', [env.ALLOWED_ROLES], {
       photoUrl,
       accessExpiresInMs: EXPIRED,
     });
@@ -168,7 +168,7 @@ describe('server-side console sessions', () => {
   });
 
   it('answers 503 and keeps the session when the IdP is unreachable', async () => {
-    const session = await sessionFor('down-sub', 'Down', [env.ROLE_MEMBER], { accessExpiresInMs: EXPIRED });
+    const session = await sessionFor('down-sub', 'Down', [env.ALLOWED_ROLES], { accessExpiresInMs: EXPIRED });
     await controlIdp(session, { mode: 'down' });
     const res = await get(session, '/api/console/me');
     expect(res.status).toBe(503);
@@ -183,7 +183,7 @@ describe('server-side console sessions', () => {
   });
 
   it('calls the IdP once for 10 concurrent requests on one session, and nobody is logged out', async () => {
-    const session = await sessionFor('race-sub', 'Race', [env.ROLE_MEMBER], { accessExpiresInMs: EXPIRED });
+    const session = await sessionFor('race-sub', 'Race', [env.ALLOWED_ROLES], { accessExpiresInMs: EXPIRED });
     // Slow enough that all ten requests overlap; the mock rejects a replayed (rotated) token.
     await controlIdp(session, { delayMs: 300 });
 
@@ -195,8 +195,8 @@ describe('server-side console sessions', () => {
 
   it('calls the IdP once for concurrent high-risk requests on one session', async () => {
     const { job } = await seedJob({ name: 'Concurrent risk' });
-    await post(await sessionFor('x', 'x', [env.ROLE_MEMBER]), `/api/console/jobs/${job.id}/close`);
-    const session = await sessionFor('race2-sub', 'Race2', [env.ROLE_ADMIN]);
+    await post(await sessionFor('x', 'x', [env.ALLOWED_ROLES]), `/api/console/jobs/${job.id}/close`);
+    const session = await sessionFor('race2-sub', 'Race2', [env.ADMIN_ROLES]);
     await controlIdp(session, { delayMs: 300 });
 
     const responses = await Promise.all(Array.from({ length: 5 }, () => post(session, `/api/console/jobs/${job.id}/refreeze`)));
@@ -205,7 +205,7 @@ describe('server-side console sessions', () => {
   });
 
   it('logout deletes the session and clears the cookies', async () => {
-    const session = await sessionFor('logout-sub', 'Logout', [env.ROLE_MEMBER]);
+    const session = await sessionFor('logout-sub', 'Logout', [env.ALLOWED_ROLES]);
     const res = await SELF.fetch('https://example.com/auth/logout', {
       method: 'POST',
       headers: { cookie: `${session.cookieHeader}; st_csrf=${session.csrfToken}`, 'x-csrf-token': session.csrfToken },
@@ -235,42 +235,42 @@ describe('server-side console sessions', () => {
       SELF.fetch('https://example.com/auth/logout', { method: 'POST', headers });
 
     it('rejects a missing header and keeps the session', async () => {
-      const session = await sessionFor('logout-nocsrf-sub', 'Logout', [env.ROLE_MEMBER]);
+      const session = await sessionFor('logout-nocsrf-sub', 'Logout', [env.ALLOWED_ROLES]);
       const res = await logout({ cookie: `${session.cookieHeader}; st_csrf=${session.csrfToken}` });
       expect(res.status).toBe(403);
       expect(await sessionRow(session.sessionId)).toBeDefined();
     });
 
     it("rejects a header that matches the cookie but not the session's stored token", async () => {
-      const session = await sessionFor('logout-badcsrf-sub', 'Logout', [env.ROLE_MEMBER]);
+      const session = await sessionFor('logout-badcsrf-sub', 'Logout', [env.ALLOWED_ROLES]);
       const res = await logout({ cookie: `${session.cookieHeader}; st_csrf=forged`, 'x-csrf-token': 'forged' });
       expect(res.status).toBe(403);
       expect(await sessionRow(session.sessionId)).toBeDefined();
     });
 
     it('rejects a session cookie without the st_csrf cookie or header', async () => {
-      const session = await sessionFor('logout-nocookie-sub', 'Logout', [env.ROLE_MEMBER]);
+      const session = await sessionFor('logout-nocookie-sub', 'Logout', [env.ALLOWED_ROLES]);
       const res = await logout({ cookie: session.cookieHeader });
       expect(res.status).toBe(403);
       expect(await sessionRow(session.sessionId)).toBeDefined();
     });
 
     it('rejects a header that is a strict prefix of the stored token', async () => {
-      const session = await sessionFor('logout-prefix-sub', 'Logout', [env.ROLE_MEMBER]);
+      const session = await sessionFor('logout-prefix-sub', 'Logout', [env.ALLOWED_ROLES]);
       const res = await logout({ cookie: session.cookieHeader, 'x-csrf-token': session.csrfToken.slice(0, -1) });
       expect(res.status).toBe(403);
       expect(await sessionRow(session.sessionId)).toBeDefined();
     });
 
     it('rejects a header longer than the stored token', async () => {
-      const session = await sessionFor('logout-long-sub', 'Logout', [env.ROLE_MEMBER]);
+      const session = await sessionFor('logout-long-sub', 'Logout', [env.ALLOWED_ROLES]);
       const res = await logout({ cookie: session.cookieHeader, 'x-csrf-token': `${session.csrfToken}x` });
       expect(res.status).toBe(403);
       expect(await sessionRow(session.sessionId)).toBeDefined();
     });
 
     it('rejects an empty header', async () => {
-      const session = await sessionFor('logout-empty-sub', 'Logout', [env.ROLE_MEMBER]);
+      const session = await sessionFor('logout-empty-sub', 'Logout', [env.ALLOWED_ROLES]);
       const res = await logout({ cookie: `${session.cookieHeader}; st_csrf=`, 'x-csrf-token': '' });
       expect(res.status).toBe(403);
       expect(await sessionRow(session.sessionId)).toBeDefined();
@@ -279,7 +279,7 @@ describe('server-side console sessions', () => {
 });
 
 describe('refresh token validation', () => {
-  const expired = (sub: string) => sessionFor(sub, sub, [env.ROLE_MEMBER], { accessExpiresInMs: EXPIRED });
+  const expired = (sub: string) => sessionFor(sub, sub, [env.ALLOWED_ROLES], { accessExpiresInMs: EXPIRED });
 
   it('ends the session when the refreshed access token has a different sub', async () => {
     const session = await expired('refresh-sub-a');
@@ -313,7 +313,7 @@ describe('session cleanup (cron)', () => {
     const day = 24 * hour;
     const now = new Date();
     const mk = async (sub: string, refreshExpiresAt: string | null, lastSeenAt: string) => {
-      const s = await sessionFor(sub, sub, [env.ROLE_MEMBER]);
+      const s = await sessionFor(sub, sub, [env.ALLOWED_ROLES]);
       await db
         .updateTable('sessions')
         .set({ refresh_expires_at: refreshExpiresAt, last_seen_at: lastSeenAt })

@@ -1,5 +1,6 @@
 import type { Context, MiddlewareHandler } from 'hono';
 import type { AppBindings } from './app-context';
+import { consoleRoles } from '../auth/roles';
 import { reauthenticate } from './consoleAuth';
 import { forbidden, unauthorized } from './errors';
 
@@ -9,9 +10,8 @@ export type Role = 'member' | 'admin';
 export function sessionHasRole(c: Context<AppBindings>, role: Role): boolean {
   const session = c.get('session');
   if (!session) return false;
-  return role === 'member'
-    ? session.roles.includes(c.env.ROLE_MEMBER) || session.roles.includes(c.env.ROLE_ADMIN)
-    : session.roles.includes(c.env.ROLE_ADMIN);
+  const { isAdmin, isMember } = consoleRoles(session.roles, c.env);
+  return role === 'member' ? isMember : isAdmin;
 }
 
 function assertRole(c: Context<AppBindings>, role: Role): void {

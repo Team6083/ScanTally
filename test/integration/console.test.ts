@@ -2,8 +2,8 @@ import { SELF, env } from 'cloudflare:test';
 import { describe, expect, it } from 'vitest';
 import { seedJob, sessionFor, testDb } from './helpers';
 
-const member = () => sessionFor('member-sub', 'Member Person', [env.ROLE_MEMBER]);
-const admin = () => sessionFor('admin-sub', 'Admin Person', [env.ROLE_ADMIN]);
+const member = () => sessionFor('member-sub', 'Member Person', [env.ALLOWED_ROLES]);
+const admin = () => sessionFor('admin-sub', 'Admin Person', [env.ADMIN_ROLES]);
 
 function headers(session: { cookieHeader: string; csrfToken: string }, includeCsrf = true) {
   const h: Record<string, string> = { 'content-type': 'application/json', cookie: session.cookieHeader };
@@ -23,7 +23,7 @@ describe('console API', () => {
     expect(res.status).toBe(200);
     const body = await res.json<{ sub: string; roles: string[] }>();
     expect(body.sub).toBe('member-sub');
-    expect(body.roles).toContain(env.ROLE_MEMBER);
+    expect(body.roles).toContain(env.ALLOWED_ROLES);
   });
 
   it('rejects a state-changing call without the CSRF header', async () => {
