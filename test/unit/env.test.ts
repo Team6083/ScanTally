@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { MissingConfigError, assertEnv, oidcAudience, parseClockSkewSeconds, roleConfig, type Env } from '../../src/shared/env';
+import { MissingConfigError, assertEnv, parseClockSkewSeconds, roleConfig, type Env } from '../../src/shared/env';
 
 const key = (fill: number, length = 32) => btoa(String.fromCharCode(...new Uint8Array(length).fill(fill)));
 
@@ -51,50 +51,50 @@ describe('role and audience configuration', () => {
     expect(cfg).toEqual({ allowed: ['a', 'realm-b', 'client:c'], admin: ['root'], apiRead: [] });
   });
 
-  it('treats an unset ALLOWED_ROLES as no restriction', () => {
+  it('treats an unset or blank ALLOWED_ROLES as no restriction', () => {
     expect(roleConfig({ ADMIN_ROLES: 'root' }).allowed).toBeNull();
     expect(roleConfig({ ALLOWED_ROLES: '  ', ADMIN_ROLES: 'root' }).allowed).toBeNull();
   });
 
-  it('falls back to the deprecated names, and the new names win', () => {
-    expect(roleConfig({ ROLE_MEMBER: 'm', ROLE_ADMIN: 'a', ROLE_API_READ: 'r' })).toEqual({ allowed: ['m'], admin: ['a'], apiRead: ['r'] });
-    expect(roleConfig({ ALLOWED_ROLES: 'new-m', ROLE_MEMBER: 'old-m', ADMIN_ROLES: 'new-a', ROLE_ADMIN: 'old-a' })).toMatchObject({
-      allowed: ['new-m'],
-      admin: ['new-a'],
-    });
-    expect(oidcAudience({ API_AUDIENCE: 'old' })).toBe('old');
-    expect(oidcAudience({ OIDC_AUDIENCE: 'new', API_AUDIENCE: 'old' })).toBe('new');
+  it('keeps only admins when ALLOWED_ROLES is set but lists nothing', () => {
+    expect(roleConfig({ ALLOWED_ROLES: ',', ADMIN_ROLES: 'root' }).allowed).toEqual([]);
   });
 
-  it('still accepts a deployment that only has the deprecated names', () => {
-    const old = validEnv({ ALLOWED_ROLES: '', ADMIN_ROLES: '', API_READ_ROLES: '', OIDC_AUDIENCE: '' });
-    Object.assign(old, { ROLE_MEMBER: 'member', ROLE_ADMIN: 'admin', ROLE_API_READ: 'api-read', API_AUDIENCE: 'aud' });
-    expect(() => assertEnv(old)).not.toThrow();
-  });
-
-  it('requires an audience and an admin role from either the new or the old name', () => {
+  it('requires an audience and at least one admin role', () => {
     expect(() => assertEnv(validEnv({ OIDC_AUDIENCE: '' }))).toThrow(new MissingConfigError('OIDC_AUDIENCE'));
     expect(() => assertEnv(validEnv({ ADMIN_ROLES: '' }))).toThrow(new MissingConfigError('ADMIN_ROLES'));
+    expect(() => assertEnv(validEnv({ ADMIN_ROLES: ' , ' }))).toThrow(/ADMIN_ROLES must list at least one role/);
+  });
+
+  it('does not read the old variable names any more', () => {
+    const old = validEnv({ ADMIN_ROLES: '', OIDC_AUDIENCE: '' });
+    Object.assign(old, { ROLE_ADMIN: 'admin', API_AUDIENCE: 'aud' });
+    expect(() => assertEnv(old)).toThrow(MissingConfigError);
   });
 
   it('does not require ALLOWED_ROLES or API_READ_ROLES', () => {
     expect(() => assertEnv(validEnv({ ALLOWED_ROLES: '', API_READ_ROLES: '' }))).not.toThrow();
   });
 
-  it('logs which deprecated names are in use (once) and that nothing restricts the console', async () => {
+  it('logs once that nothing restricts the console when ALLOWED_ROLES is unset', async () => {
     vi.resetModules();
     const fresh = await import('../../src/shared/env');
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
-    const env = validEnv({ ALLOWED_ROLES: '' });
-    Object.assign(env, { ROLE_ADMIN: 'old-admin' });
-    fresh.assertEnv(env);
-    fresh.assertEnv(env);
+    fresh.assertEnv(validEnv({ ALLOWED_ROLES: '' }));
+    fresh.assertEnv(validEnv({ ALLOWED_ROLES: '' }));
     const lines = warn.mock.calls.map((c) => String(c[0]));
     warn.mockRestore();
-    expect(lines).toEqual([
-      expect.stringContaining('ROLE_ADMIN is still set; use ADMIN_ROLES (ADMIN_ROLES is set too and wins)'),
-      expect.stringContaining('ALLOWED_ROLES is not set'),
-    ]);
+    expect(lines).toEqual([expect.stringContaining('ALLOWED_ROLES is not set')]);
+  });
+
+  it('stays silent when ALLOWED_ROLES is set', async () => {
+    vi.resetModules();
+    const fresh = await import('../../src/shared/env');
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    fresh.assertEnv(validEnv());
+    const count = warn.mock.calls.length;
+    warn.mockRestore();
+    expect(count).toBe(0);
   });
 });
 

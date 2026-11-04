@@ -3,11 +3,12 @@ import { inject } from 'vitest';
 import { describe, expect, it } from 'vitest';
 import { importJWK, SignJWT } from 'jose';
 import { seedJob } from './helpers';
+import { roleClaims } from './roleClaims';
 
 async function mintToken(roles: string[]) {
   const jwk = inject('mockOidcPrivateJwk');
   const key = await importJWK(jwk, 'RS256');
-  return new SignJWT({ typ: 'Bearer', resource_access: { [env.OIDC_CLIENT_ID]: { roles } } })
+  return new SignJWT({ typ: 'Bearer', ...roleClaims(roles) })
     .setProtectedHeader({ alg: 'RS256', kid: jwk.kid })
     .setIssuer(env.OIDC_ISSUER)
     .setAudience(env.OIDC_AUDIENCE)
@@ -45,7 +46,7 @@ describe('external API v1', () => {
   it('rejects a token signed with an unknown key', async () => {
     const { generateKeyPair, SignJWT: SignJWT2 } = await import('jose');
     const { privateKey } = await generateKeyPair('RS256');
-    const token = await new SignJWT2({ resource_access: { [env.OIDC_CLIENT_ID]: { roles: [env.API_READ_ROLES] } } })
+    const token = await new SignJWT2({ ...roleClaims([env.API_READ_ROLES]) })
       .setProtectedHeader({ alg: 'RS256', kid: 'not-the-real-key' })
       .setIssuer(env.OIDC_ISSUER)
       .setAudience(env.OIDC_AUDIENCE)
@@ -77,7 +78,7 @@ describe('external API v1', () => {
 });
 
 describe('external API v1 token hardening', () => {
-  const base = () => ({ typ: 'Bearer', resource_access: { [env.OIDC_CLIENT_ID]: { roles: [env.API_READ_ROLES] } } });
+  const base = () => ({ typ: 'Bearer', ...roleClaims([env.API_READ_ROLES]) });
   const call = (token: string) =>
     SELF.fetch('https://example.com/api/v1/jobs', { headers: { authorization: `Bearer ${token}` } });
 
@@ -121,7 +122,7 @@ describe('external API v1 token hardening', () => {
     expect((await call(await mint({ ...base(), typ: 'ID' }))).status).toBe(401);
     expect((await call(await mint({ ...base(), typ: 'Refresh' }))).status).toBe(401);
     expect((await call(await mint({ ...base(), typ: 'bearer' }))).status).toBe(401);
-    expect((await call(await mint({ resource_access: base().resource_access }))).status).toBe(401);
+    expect((await call(await mint(roleClaims([env.API_READ_ROLES])))).status).toBe(401);
     expect((await call(await mint({ ...base(), typ: 'Bearer' }))).status).toBe(200);
   });
 

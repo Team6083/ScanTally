@@ -10,26 +10,16 @@ export interface Env {
   PUBLIC_BASE_URL: string;
   OIDC_ISSUER: string;
   OIDC_CLIENT_ID: string;
-  /** Optional claim path for roles; defaults to "resource_access.{client_id}.roles". */
-  OIDC_ROLES_CLAIM?: string;
-  /** Comma-separated roles that may use the console; unset = any logged-in user. */
-  ALLOWED_ROLES?: string;
-  /** Comma-separated admin roles. Admin implies ALLOWED_ROLES. */
-  ADMIN_ROLES?: string;
-  /** Comma-separated roles that may call the external API. */
-  API_READ_ROLES?: string;
   /** "aud" that external API bearer tokens must contain. */
-  OIDC_AUDIENCE?: string;
+  OIDC_AUDIENCE: string;
+  /** Comma-separated roles that may use the console ("role" = realm role, "client-id:role" = client role); unset = any logged-in user. */
+  ALLOWED_ROLES?: string;
+  /** Comma-separated admin roles, same syntax. Admin implies ALLOWED_ROLES. */
+  ADMIN_ROLES: string;
+  /** Comma-separated roles that may call the external API, same syntax. */
+  API_READ_ROLES?: string;
   /** Clock skew tolerated when checking exp/nbf, e.g. "60s" or "2m". Defaults to 60s. */
   OIDC_CLOCK_SKEW?: string;
-  /** @deprecated Use ALLOWED_ROLES. */
-  ROLE_MEMBER?: string;
-  /** @deprecated Use ADMIN_ROLES. */
-  ROLE_ADMIN?: string;
-  /** @deprecated Use API_READ_ROLES. */
-  ROLE_API_READ?: string;
-  /** @deprecated Use OIDC_AUDIENCE. */
-  API_AUDIENCE?: string;
   /** Optional comma-separated JWT signature algorithm allow-list (asymmetric only); defaults to RS256. */
   OIDC_JWT_ALGS?: string;
 
@@ -46,6 +36,8 @@ const REQUIRED_KEYS: Array<keyof Env> = [
   'PUBLIC_BASE_URL',
   'OIDC_ISSUER',
   'OIDC_CLIENT_ID',
+  'OIDC_AUDIENCE',
+  'ADMIN_ROLES',
   'OIDC_CLIENT_SECRET',
   'SESSION_SIGNING_KEY',
   'OAUTH_STATE_KEY',
@@ -111,7 +103,6 @@ export function parseRoleList(value: string | undefined): string[] {
   return (value ?? '').split(',').map((r) => r.trim()).filter((r) => r.length > 0);
 }
 
-const isSet = (value: string | undefined): value is string => typeof value === 'string' && value.trim() !== '';
 
 export interface RoleConfig {
   /** Roles that may use the console; null means no restriction. */
@@ -120,40 +111,21 @@ export interface RoleConfig {
   apiRead: string[];
 }
 
-/** New names win; the old ROLE_* names are still read when the new one is not set. */
-export function roleConfig(env: Pick<Env, 'ALLOWED_ROLES' | 'ADMIN_ROLES' | 'API_READ_ROLES' | 'ROLE_MEMBER' | 'ROLE_ADMIN' | 'ROLE_API_READ'>): RoleConfig {
-  const pick = (current: string | undefined, legacy: string | undefined) => parseRoleList(isSet(current) ? current : legacy);
-  const allowed = isSet(env.ALLOWED_ROLES) ? env.ALLOWED_ROLES : env.ROLE_MEMBER;
+export function roleConfig(env: Pick<Env, 'ALLOWED_ROLES' | 'ADMIN_ROLES' | 'API_READ_ROLES'>): RoleConfig {
+  const allowed = typeof env.ALLOWED_ROLES === 'string' && env.ALLOWED_ROLES.trim() !== '';
   return {
-    allowed: isSet(allowed) ? parseRoleList(allowed) : null,
-    admin: pick(env.ADMIN_ROLES, env.ROLE_ADMIN),
-    apiRead: pick(env.API_READ_ROLES, env.ROLE_API_READ),
+    allowed: allowed ? parseRoleList(env.ALLOWED_ROLES) : null,
+    admin: parseRoleList(env.ADMIN_ROLES),
+    apiRead: parseRoleList(env.API_READ_ROLES),
   };
 }
 
-export function oidcAudience(env: Pick<Env, 'OIDC_AUDIENCE' | 'API_AUDIENCE'>): string {
-  return isSet(env.OIDC_AUDIENCE) ? env.OIDC_AUDIENCE : (env.API_AUDIENCE as string);
-}
+let warnedUnrestricted = false;
 
-const DEPRECATED_NAMES: Array<[old: keyof Env, replacement: keyof Env]> = [
-  ['ROLE_MEMBER', 'ALLOWED_ROLES'],
-  ['ROLE_ADMIN', 'ADMIN_ROLES'],
-  ['ROLE_API_READ', 'API_READ_ROLES'],
-  ['API_AUDIENCE', 'OIDC_AUDIENCE'],
-];
-let warnedDeprecated = false;
-
-/** Logs once per isolate which deprecated variables are still in use. */
-function warnDeprecated(env: Env): void {
-  if (warnedDeprecated) return;
-  warnedDeprecated = true;
-  for (const [old, replacement] of DEPRECATED_NAMES) {
-    if (!isSet(env[old] as string | undefined)) continue;
-    const shadowed = isSet(env[replacement] as string | undefined);
-    console.warn(
-      `Deprecated configuration: ${old} is still set; use ${replacement}` + (shadowed ? ` (${replacement} is set too and wins)` : ''),
-    );
-  }
+/** Logs once per isolate that nothing restricts who may use the console. */
+function warnUnrestricted(env: Env): void {
+  if (warnedUnrestricted) return;
+  warnedUnrestricted = true;
   if (roleConfig(env).allowed === null) console.warn('ALLOWED_ROLES is not set: every logged-in user can use the console');
 }
 
@@ -165,9 +137,7 @@ export function assertEnv(env: Env): void {
       throw new MissingConfigError(key);
     }
   }
-  // The audience and the admin roles have no safe default, so one of the new or old name must be set.
-  if (!isSet(env.OIDC_AUDIENCE) && !isSet(env.API_AUDIENCE)) throw new MissingConfigError('OIDC_AUDIENCE');
-  if (roleConfig(env).admin.length === 0) throw new MissingConfigError('ADMIN_ROLES');
+  if (roleConfig(env).admin.length === 0) throw new MissingConfigError('ADMIN_ROLES', 'must list at least one role');
   for (const key of KEY_MATERIAL_KEYS) {
     let bytes: Uint8Array;
     try {
@@ -185,10 +155,5 @@ export function assertEnv(env: Env): void {
   }
   parseJwtAlgs(env.OIDC_JWT_ALGS);
   parseClockSkewSeconds(env.OIDC_CLOCK_SKEW);
-  warnDeprecated(env);
-}
-
-/** Substitutes "{client_id}" in a configured claim path, e.g. "resource_access.{client_id}.roles". */
-export function rolesClaimPath(env: Pick<Env, 'OIDC_ROLES_CLAIM' | 'OIDC_CLIENT_ID'>): string {
-  return (env.OIDC_ROLES_CLAIM || 'resource_access.{client_id}.roles').replaceAll('{client_id}', env.OIDC_CLIENT_ID);
+  warnUnrestricted(env);
 }

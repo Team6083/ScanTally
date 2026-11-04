@@ -5,7 +5,7 @@
 
 import { createRemoteJWKSet, jwtVerify, type JWTVerifyGetKey } from 'jose';
 import { forbidden, unauthorized } from '../worker/errors';
-import { oidcAudience, parseClockSkewSeconds, rolesClaimPath, roleConfig, type Env } from '../shared/env';
+import { parseClockSkewSeconds, parseRoleList, type Env } from '../shared/env';
 import { extractRoles, hasAnyRole } from './roles';
 import { getDiscovery } from './discovery';
 import { allowedJwtAlgs, assertAllowedAlg } from './jwtPolicy';
@@ -31,11 +31,7 @@ function jwksFor(url: string): JWTVerifyGetKey {
   return jwks;
 }
 
-type OidcBearerEnv = Pick<
-  Env,
-  | 'OIDC_ISSUER' | 'OIDC_AUDIENCE' | 'API_AUDIENCE' | 'API_READ_ROLES' | 'ROLE_API_READ' | 'ALLOWED_ROLES' | 'ADMIN_ROLES' | 'ROLE_MEMBER' | 'ROLE_ADMIN'
-  | 'OIDC_ROLES_CLAIM' | 'OIDC_CLIENT_ID' | 'OIDC_JWT_ALGS' | 'OIDC_CLOCK_SKEW'
->;
+type OidcBearerEnv = Pick<Env, 'OIDC_ISSUER' | 'OIDC_AUDIENCE' | 'API_READ_ROLES' | 'OIDC_JWT_ALGS' | 'OIDC_CLOCK_SKEW'>;
 
 export class OidcBearerAuthenticator implements ApiAuthenticator {
   constructor(private readonly env: OidcBearerEnv) {}
@@ -54,7 +50,7 @@ export class OidcBearerAuthenticator implements ApiAuthenticator {
       assertAllowedAlg(token, algorithms);
       ({ payload } = await jwtVerify(token, jwks, {
         issuer: this.env.OIDC_ISSUER,
-        audience: oidcAudience(this.env),
+        audience: this.env.OIDC_AUDIENCE,
         algorithms,
         requiredClaims: ['exp', 'sub'],
         clockTolerance: parseClockSkewSeconds(this.env.OIDC_CLOCK_SKEW),
@@ -69,8 +65,8 @@ export class OidcBearerAuthenticator implements ApiAuthenticator {
     }
     if (typeof payload.sub !== 'string') throw unauthorized('Token has no subject');
 
-    const roles = extractRoles(payload, rolesClaimPath(this.env));
-    if (!hasAnyRole(roles, roleConfig(this.env).apiRead)) throw forbidden('Missing required API role');
+    const roles = extractRoles(payload);
+    if (!hasAnyRole(roles, parseRoleList(this.env.API_READ_ROLES))) throw forbidden('Missing required API role');
 
     return { sub: payload.sub, roles };
   }

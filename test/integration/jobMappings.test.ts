@@ -1,6 +1,7 @@
 import { SELF, env } from 'cloudflare:test';
 import { importJWK, SignJWT } from 'jose';
 import { describe, expect, inject, it } from 'vitest';
+import { roleClaims } from './roleClaims';
 import { seedJob, sessionFor, testDb, type TestSession } from './helpers';
 
 const member = () => sessionFor('member-sub', 'Member Person', [env.ALLOWED_ROLES]);
@@ -375,7 +376,7 @@ describe('job mappings: global page, settings, deletion, external API', () => {
     await scan(token, '7601');
 
     const jwk = inject('mockOidcPrivateJwk');
-    const bearer = await new SignJWT({ typ: 'Bearer', resource_access: { [env.OIDC_CLIENT_ID]: { roles: [env.API_READ_ROLES] } } })
+    const bearer = await new SignJWT({ typ: 'Bearer', ...roleClaims([env.API_READ_ROLES]) })
       .setProtectedHeader({ alg: 'RS256', kid: jwk.kid })
       .setIssuer(env.OIDC_ISSUER)
       .setAudience(env.OIDC_AUDIENCE)

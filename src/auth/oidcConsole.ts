@@ -4,7 +4,7 @@
 
 import { createRemoteJWKSet, errors as joseErrors, jwtVerify, type JWTPayload, type JWTVerifyGetKey } from 'jose';
 import { unauthorized } from '../worker/errors';
-import { parseClockSkewSeconds, rolesClaimPath, type Env } from '../shared/env';
+import { parseClockSkewSeconds, type Env } from '../shared/env';
 import { extractRoles } from './roles';
 import { getDiscovery, type OidcDiscovery } from './discovery';
 import { bytesToBase64Url } from './base64';
@@ -135,7 +135,7 @@ export interface SessionTokens {
 
 type ConsoleOidcEnv = Pick<
   Env,
-  'OIDC_ISSUER' | 'OIDC_CLIENT_ID' | 'OIDC_CLIENT_SECRET' | 'OIDC_ROLES_CLAIM' | 'OIDC_JWT_ALGS' | 'OIDC_CLOCK_SKEW'
+  'OIDC_ISSUER' | 'OIDC_CLIENT_ID' | 'OIDC_CLIENT_SECRET' | 'OIDC_JWT_ALGS' | 'OIDC_CLOCK_SKEW'
 >;
 
 type VerifyEnv = Pick<ConsoleOidcEnv, 'OIDC_ISSUER' | 'OIDC_CLIENT_ID' | 'OIDC_JWT_ALGS' | 'OIDC_CLOCK_SKEW'>;
@@ -241,7 +241,7 @@ async function readTokenResponse(
       sub: accessPayload.sub,
       name: name || accessPayload.sub,
       photoUrl: photoUrl,
-      roles: extractRoles(accessPayload, rolesClaimPath(env)),
+      roles: extractRoles(accessPayload),
     },
     tokens: {
       accessToken: tokens.access_token,

@@ -38,7 +38,7 @@ cp wrangler.example.toml wrangler.toml     # wrangler.toml is git-ignored
 npx wrangler d1 create scantally           # put the returned database_id in wrangler.toml
 ```
 
-Edit `wrangler.toml`: set `PUBLIC_BASE_URL`, `OIDC_ISSUER`, `OIDC_CLIENT_ID`, `OIDC_AUDIENCE`, and the role lists (`ALLOWED_ROLES`, `ADMIN_ROLES`, `API_READ_ROLES`) if you don't use the defaults. The old names `ROLE_MEMBER`, `ROLE_ADMIN`, `ROLE_API_READ` and `API_AUDIENCE` still work, with a deprecation warning in the Worker log, until you rename them. Never commit real account IDs, database IDs, domains or IdP details.
+Edit `wrangler.toml`: set `PUBLIC_BASE_URL`, `OIDC_ISSUER`, `OIDC_CLIENT_ID`, `OIDC_AUDIENCE`, `ADMIN_ROLES` (required) and, if you want to restrict who may use the console or call the external API, `ALLOWED_ROLES` and `API_READ_ROLES` (see [roles](./docs/oidc-keycloak.md#roles)). `ROLE_MEMBER`, `ROLE_ADMIN`, `ROLE_API_READ`, `API_AUDIENCE` and `OIDC_ROLES_CLAIM` are no longer read. Never commit real account IDs, database IDs, domains or IdP details.
 
 Secrets (set with `wrangler secret put <NAME>`; locally, put them in a `.dev.vars` file):
 
@@ -79,7 +79,7 @@ The `[[ratelimits]]` bindings in `wrangler.example.toml` throttle `/api/scan/*` 
 
 Full instructions, including how session revocation works, are in [`docs/oidc-keycloak.md`](./docs/oidc-keycloak.md). In short:
 
-- **Console**: a confidential client (Authorization Code + PKCE) with redirect URI `<PUBLIC_BASE_URL>/auth/callback`, roles `inventory-member` / `inventory-admin` in the access token (see [roles](./docs/oidc-keycloak.md#roles)), and **refresh tokens allowed**. The access token lifetime sets how long a revocation or role change can take to reach ScanTally; 5 minutes is recommended.
+- **Console**: a confidential client (Authorization Code + PKCE) with redirect URI `<PUBLIC_BASE_URL>/auth/callback`, roles `inventory-member` / `inventory-admin` in the access token, and **refresh tokens allowed**. The access token lifetime sets how long a revocation or role change can take to reach ScanTally; 5 minutes is recommended.
 - **External systems**: a service-account client with the `inventory-api-read` role and an audience mapper so tokens carry `aud = OIDC_AUDIENCE`.
 - **Token checks**: the console login validates the ID token (signature, `iss`, `aud` contains `OIDC_CLIENT_ID`, `azp`, `exp`, `nonce`) and the access token (signature, `iss`, `exp`, `azp` = `OIDC_CLIENT_ID`, same `sub`). External API tokens must have a valid signature, exact `iss`, `aud` = `OIDC_AUDIENCE`, `exp`/`nbf`, a `sub`, and `typ` exactly `Bearer`. `iss` must match `OIDC_ISSUER` exactly (including any trailing slash). `OIDC_CLOCK_SKEW` (optional, `60s` by default, also `2m`) sets the clock skew tolerated for `exp`/`nbf`; an invalid value makes every route return `500 config_error`.
 - **`OIDC_JWT_ALGS`** (optional): comma-separated signature algorithms accepted for those tokens. Unset or empty means `RS256`. Setting it **replaces** the default list, so a realm with keys of several algorithms must list every one (e.g. `RS256,ES256`). Valid values are `RS256/384/512`, `PS256/384/512`, `ES256/384/512` and `EdDSA`; anything else (`none`, `HS*`, a typo, wrong case, or an empty entry such as `RS256,`) is refused instead of silently ignored.

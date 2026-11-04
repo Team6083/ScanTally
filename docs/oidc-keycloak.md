@@ -57,12 +57,13 @@ OIDC back-channel logout (the IdP notifying ScanTally the moment a session ends)
 
 ## Roles
 
-`ALLOWED_ROLES` (who may use the console), `ADMIN_ROLES` (required) and `API_READ_ROLES` (external API) are comma-separated lists; a token with any one entry matches.
+`ALLOWED_ROLES` (who may use the console), `ADMIN_ROLES` (required) and `API_READ_ROLES` (external API) are comma-separated lists; a token with any one entry matches. They are matched against the **access token**:
 
-- `name` is a **realm role** (`realm_access.roles`); `client-id:name` is a **client role** (`resource_access.<client-id>.roles`). The token's roles are the union of both.
-- For backwards compatibility, a plain `name` also matches the roles at `OIDC_ROLES_CLAIM` (optional; default `resource_access.{client_id}.roles`, i.e. this client's roles). So `ALLOWED_ROLES=inventory-member` keeps working for a client role of the console client.
-- `ALLOWED_ROLES` unset means every logged-in user can use the console (the Worker log says so); admins always can.
-- Deprecated, still read when the new variable is not set: `ROLE_MEMBER` -> `ALLOWED_ROLES`, `ROLE_ADMIN` -> `ADMIN_ROLES`, `ROLE_API_READ` -> `API_READ_ROLES`, `API_AUDIENCE` -> `OIDC_AUDIENCE`. If both are set, the new one wins. Each deprecated name in use is logged once per Worker start.
+- `name` is a **realm role** (`realm_access.roles`); `client-id:name` is a **client role** (`resource_access.<client-id>.roles`). A plain name never matches a client role, and the other way round. Role names must not contain `,`; a realm role whose name contains `:` is indistinguishable from a client role.
+- Example for roles that are client roles of the console client: `ALLOWED_ROLES=scantally-console:inventory-member`, `ADMIN_ROLES=scantally-console:inventory-admin`.
+- `ALLOWED_ROLES` unset means every logged-in user can use the console (the Worker log says so once); admins always can. `ADMIN_ROLES` has no default: without at least one entry every route returns `500 config_error`.
+- `ROLE_MEMBER`, `ROLE_ADMIN`, `ROLE_API_READ`, `API_AUDIENCE` and `OIDC_ROLES_CLAIM` are no longer read. A Worker that still has only the old names fails with `500 config_error` (no `OIDC_AUDIENCE` / `ADMIN_ROLES`).
+- Sessions created before the change keep their old role names until the next refresh (up to one access-token lifetime) and may be refused until then.
 - The login requests the scopes `openid profile email`.
 
 ## External systems (client credentials)
@@ -73,4 +74,4 @@ OIDC back-channel logout (the IdP notifying ScanTally the moment a session ends)
 
 ## Other OIDC providers
 
-Any provider that offers a discovery document, JWKS, the authorization-code flow with PKCE, refresh tokens and a roles claim at a configurable path will do. Point `OIDC_ISSUER` at its issuer URL and set `OIDC_ROLES_CLAIM` to the claim path that holds the role names. A `revocation_endpoint` and `end_session_endpoint` in the discovery document are used at logout when present, and are optional.
+Any provider that offers a discovery document, JWKS, the authorization-code flow with PKCE, refresh tokens and Keycloak-style role claims (`realm_access.roles`, `resource_access.<client>.roles`) will do. Point `OIDC_ISSUER` at its issuer URL. A `revocation_endpoint` and `end_session_endpoint` in the discovery document are used at logout when present, and are optional.

@@ -17,7 +17,7 @@ afterEach(() => vi.unstubAllGlobals());
 
 interface Idp {
   issuer: string;
-  env: { OIDC_ISSUER: string; OIDC_CLIENT_ID: string; OIDC_CLIENT_SECRET: string; OIDC_ROLES_CLAIM: string };
+  env: { OIDC_ISSUER: string; OIDC_CLIENT_ID: string; OIDC_CLIENT_SECRET: string };
 }
 
 /** A fake IdP behind a stubbed fetch; the issuer is unique so jose's JWKS and discovery caches never leak between tests. */
@@ -37,7 +37,7 @@ function idp(options: { token: () => Response | Promise<Response>; jwks?: () => 
     if (url === `${issuer}/jwks`) return options.jwks ? options.jwks() : Response.json({ keys: [publicJwk] });
     return new Response('not found', { status: 404 });
   });
-  return { issuer, env: { OIDC_ISSUER: issuer, OIDC_CLIENT_ID: CLIENT, OIDC_CLIENT_SECRET: 's', OIDC_ROLES_CLAIM: 'roles' } };
+  return { issuer, env: { OIDC_ISSUER: issuer, OIDC_CLIENT_ID: CLIENT, OIDC_CLIENT_SECRET: 's' } };
 }
 
 function jwt(issuer: string, claims: Record<string, unknown>) {

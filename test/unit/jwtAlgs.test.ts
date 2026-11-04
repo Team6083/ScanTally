@@ -30,8 +30,7 @@ describe('OIDC_JWT_ALGS parsing', () => {
   it('is validated by assertEnv like other config', () => {
     const base = Object.fromEntries(
       [
-        'PUBLIC_BASE_URL', 'OIDC_ISSUER', 'OIDC_CLIENT_ID', 'OIDC_ROLES_CLAIM', 'ROLE_MEMBER', 'ROLE_ADMIN',
-        'ROLE_API_READ', 'API_AUDIENCE', 'OIDC_CLIENT_SECRET',
+        'PUBLIC_BASE_URL', 'OIDC_ISSUER', 'OIDC_CLIENT_ID', 'OIDC_AUDIENCE', 'ADMIN_ROLES', 'OIDC_CLIENT_SECRET',
       ].map((k) => [k, 'x']),
     ) as unknown as Env;
     // Key material must be 32 base64 bytes and distinct per purpose.

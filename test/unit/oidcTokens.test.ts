@@ -81,7 +81,7 @@ describe('verifyTokenResponse', () => {
   });
 
   it('completeLogin refuses a login state without a nonce before contacting the IdP', async () => {
-    const loginEnv = { ...env, OIDC_CLIENT_SECRET: 's', OIDC_ROLES_CLAIM: 'roles' };
+    const loginEnv = { ...env, OIDC_CLIENT_SECRET: 's' };
     await expect(completeLogin(loginEnv, { code: 'c', redirectUri: 'r', codeVerifier: 'v', nonce: '' })).rejects.toMatchObject({
       status: 401,
     });

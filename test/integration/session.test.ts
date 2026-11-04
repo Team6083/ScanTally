@@ -124,7 +124,7 @@ describe('server-side console sessions', () => {
     await controlIdp(session, { roles: [env.ALLOWED_ROLES] });
     const me = await (await get(session, '/api/console/me')).json<{ isAdmin: boolean; isMember: boolean }>();
     expect(me).toMatchObject({ isAdmin: false, isMember: true });
-    expect(JSON.parse((await sessionRow(session.sessionId))?.roles ?? '[]')).toEqual([env.ALLOWED_ROLES, `scantally-console:${env.ALLOWED_ROLES}`]);
+    expect(JSON.parse((await sessionRow(session.sessionId))?.roles ?? '[]')).toEqual([env.ALLOWED_ROLES]);
   });
 
   it('applies the refreshed roles to a high-risk operation in the same request', async () => {

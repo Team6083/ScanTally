@@ -8,22 +8,20 @@ const payload = {
     other: { roles: ['viewer'] },
   },
 };
-const PATH = 'resource_access.scantally-console.roles';
 
 describe('extractRoles', () => {
-  it('returns the union of realm roles and client roles ("client:role")', () => {
-    expect(extractRoles(payload, PATH).sort()).toEqual(
-      ['inventory-member', 'offline_access', 'other:viewer', 'scantally-console:inventory-member', 'staff'].sort(),
-    );
+  it('returns realm roles by name and client roles as "client:role", nothing else', () => {
+    expect(extractRoles(payload).sort()).toEqual(['offline_access', 'other:viewer', 'scantally-console:inventory-member', 'staff'].sort());
   });
 
-  it('keeps roles at a custom claim path under their plain name', () => {
-    expect(extractRoles({ roles: ['x'] }, 'roles')).toEqual(['x']);
+  it('does not expose a client role under its plain name', () => {
+    expect(extractRoles(payload)).not.toContain('inventory-member');
   });
 
-  it('ignores malformed claims', () => {
-    expect(extractRoles({ realm_access: 'nope', resource_access: { a: 1, b: { roles: 'x' }, c: null } }, PATH)).toEqual([]);
-    expect(extractRoles({}, PATH)).toEqual([]);
+  it('ignores a top-level "roles" claim and malformed claims', () => {
+    expect(extractRoles({ roles: ['x'] })).toEqual([]);
+    expect(extractRoles({ realm_access: 'nope', resource_access: { a: 1, b: { roles: 'x' }, c: null } })).toEqual([]);
+    expect(extractRoles({})).toEqual([]);
   });
 });
 
@@ -52,15 +50,16 @@ describe('consoleRoles', () => {
     expect(consoleRoles([], { ADMIN_ROLES: 'boss' })).toEqual({ isAdmin: false, isMember: true });
   });
 
-  it('matches client roles written as "client:role" and realm roles by plain name', () => {
-    const env = { ALLOWED_ROLES: 'realm-role,app:client-role', ADMIN_ROLES: 'boss' };
-    expect(consoleRoles(['app:client-role'], env).isMember).toBe(true);
-    expect(consoleRoles(['realm-role'], env).isMember).toBe(true);
-    expect(consoleRoles(['client-role'], env).isMember).toBe(false);
+  it('a plain name is a realm role: a client role of the same name does not match', () => {
+    const env = { ALLOWED_ROLES: 'admin', ADMIN_ROLES: 'admin' };
+    expect(consoleRoles(extractRoles({ realm_access: { roles: ['admin'] } }), env).isAdmin).toBe(true);
+    expect(consoleRoles(extractRoles({ resource_access: { app: { roles: ['admin'] } } }), env)).toEqual({ isAdmin: false, isMember: false });
   });
 
-  it('works with the deprecated ROLE_* names', () => {
-    expect(consoleRoles(['m'], { ROLE_MEMBER: 'm', ROLE_ADMIN: 'a' })).toEqual({ isAdmin: false, isMember: true });
-    expect(consoleRoles(['a'], { ROLE_MEMBER: 'm', ROLE_ADMIN: 'a' })).toEqual({ isAdmin: true, isMember: true });
+  it('"client:role" is a client role: a realm role of the same name does not match another client', () => {
+    const env = { ALLOWED_ROLES: 'app:member', ADMIN_ROLES: 'app:admin' };
+    expect(consoleRoles(extractRoles({ resource_access: { app: { roles: ['member'] } } }), env)).toEqual({ isAdmin: false, isMember: true });
+    expect(consoleRoles(extractRoles({ resource_access: { other: { roles: ['member'] } } }), env).isMember).toBe(false);
+    expect(consoleRoles(extractRoles({ realm_access: { roles: ['member'] } }), env).isMember).toBe(false);
   });
 });

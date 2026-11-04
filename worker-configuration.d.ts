@@ -8,9 +8,9 @@ interface __BaseEnv_Env {
 	PUBLIC_BASE_URL: "https://scantally.example.workers.dev";
 	OIDC_ISSUER: "https://change-me.example.com/realms/scantally";
 	OIDC_CLIENT_ID: "scantally-console";
-	ALLOWED_ROLES: "inventory-member";
-	ADMIN_ROLES: "inventory-admin";
-	API_READ_ROLES: "inventory-api-read";
+	ALLOWED_ROLES: "scantally-console:inventory-member";
+	ADMIN_ROLES: "scantally-console:inventory-admin";
+	API_READ_ROLES: "scantally-console:inventory-api-read";
 	OIDC_AUDIENCE: "scantally-api";
 	OIDC_CLIENT_SECRET: string;
 	SESSION_SIGNING_KEY: string;
