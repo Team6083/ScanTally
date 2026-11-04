@@ -382,11 +382,12 @@ describe('SyncLoop with permanent and retryable errors', () => {
       expect(h.results.map((r) => r.result)).toEqual(['rejected', 'duplicate', 'inserted']);
     });
 
-    it('parks every member of a rejected group', async () => {
+    it('parks every member of a rejected group in one write, with the root reason', async () => {
       const queue = await freshQueue();
       const v = ev({ kind: 'void', voidsEventId: 'x', groupId: 'g' });
       const s = ev({ groupId: 'g' });
       await queue.enqueueMany([v, s]);
+      const markFailed = vi.spyOn(queue, 'markFailed');
       stubFetch(h, () =>
         resultsResponse([
           { id: v.id, result: 'rejected', reason: 'void_target_not_found' },
@@ -401,8 +402,8 @@ describe('SyncLoop with permanent and retryable errors', () => {
 
       const failed = await queue.listFailed('tok');
       expect(failed.map((e) => e.id).sort()).toEqual([v.id, s.id].sort());
-      expect(failed.find((e) => e.id === v.id)!.failure!.message).toBe('void_target_not_found');
-      expect(failed.find((e) => e.id === s.id)!.failure!.message).toBe('group_rejected');
+      expect(failed.map((e) => e.failure!.message)).toEqual(['void_target_not_found', 'void_target_not_found']);
+      expect(markFailed).toHaveBeenCalledTimes(1);
     });
 
     it('uses "unknown" when the server gives no reason, and lets the user retry the parked event', async () => {

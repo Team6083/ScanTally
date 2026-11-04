@@ -189,20 +189,26 @@ export class SyncLoop {
     this.strikes.clear();
     const byId = new Map(events.map((e) => [e.id, e]));
     const accepted: string[] = [];
-    const rejected: { event: QueuedEvent; failure: FailureInfo }[] = [];
+    const rejected: QueuedEvent[] = [];
+    const reasonById = new Map<string, string>();
     for (const result of results) {
       const event = byId.get(result.id);
       if (!event) continue;
       this.callbacks.onEventResult(event, result);
       if (result.result === 'rejected') {
-        const reason = result.reason ?? 'unknown';
-        rejected.push({ event, failure: { status: 200, code: 'rejected', message: reason, failedAt: new Date().toISOString() } });
+        rejected.push(event);
+        reasonById.set(event.id, result.reason ?? 'unknown');
       } else {
         accepted.push(result.id);
       }
     }
     await this.queue.remove(accepted);
-    for (const { event, failure } of rejected) await this.park([event], failure);
+    // One park per unit so a group is never half-parked; its members share the root reason.
+    for (const unit of splitUnits(rejected)) {
+      const reasons = unit.map((e) => reasonById.get(e.id)!);
+      const message = reasons.find((r) => r !== 'group_rejected') ?? reasons[0]!;
+      await this.park(unit, { status: 200, code: 'rejected', message, failedAt: new Date().toISOString() });
+    }
   }
 
   /**
