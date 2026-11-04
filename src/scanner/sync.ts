@@ -179,18 +179,30 @@ export class SyncLoop {
     }
   }
 
+  /**
+   * A 200 can still carry per-event `rejected` results (bad barcode, unknown void target, a rejected
+   * group, ...). Those never applied and resending cannot help, so they are parked like a permanent
+   * 4xx instead of being dropped. `duplicate` is a separate result and stays a silent success.
+   */
   private async deliver(events: QueuedEvent[]): Promise<void> {
     const { results } = await postEvents(this.token, this.deviceId, events);
     this.strikes.clear();
     const byId = new Map(events.map((e) => [e.id, e]));
-    const resolvedIds: string[] = [];
+    const accepted: string[] = [];
+    const rejected: { event: QueuedEvent; failure: FailureInfo }[] = [];
     for (const result of results) {
       const event = byId.get(result.id);
       if (!event) continue;
       this.callbacks.onEventResult(event, result);
-      resolvedIds.push(result.id);
+      if (result.result === 'rejected') {
+        const reason = result.reason ?? 'unknown';
+        rejected.push({ event, failure: { status: 200, code: 'rejected', message: reason, failedAt: new Date().toISOString() } });
+      } else {
+        accepted.push(result.id);
+      }
     }
-    await this.queue.remove(resolvedIds);
+    await this.queue.remove(accepted);
+    for (const { event, failure } of rejected) await this.park([event], failure);
   }
 
   /**
@@ -199,12 +211,10 @@ export class SyncLoop {
    * stored; an already-stored id comes back as a 200 with result "duplicate" instead.
    */
   private async fail(unit: QueuedEvent[], err: ApiError): Promise<void> {
-    const failure: FailureInfo = {
-      status: err.status,
-      code: err.code,
-      message: err.message,
-      failedAt: new Date().toISOString(),
-    };
+    await this.park(unit, { status: err.status, code: err.code, message: err.message, failedAt: new Date().toISOString() });
+  }
+
+  private async park(unit: QueuedEvent[], failure: FailureInfo): Promise<void> {
     await this.queue.markFailed(
       unit.map((e) => e.id),
       failure,

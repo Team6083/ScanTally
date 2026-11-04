@@ -347,4 +347,85 @@ describe('SyncLoop with permanent and retryable errors', () => {
     expect(await queue.countFailed('tok')).toBe(0);
     expect(cb.failed[cb.failed.length - 1]).toBe(0);
   });
+  describe('200 responses with per-event results', () => {
+    const resultsResponse = (results: EventResult[]) => new Response(JSON.stringify({ results }), { status: 200 });
+
+    it('parks a rejected event instead of dropping it, and removes inserted and duplicate ones', async () => {
+      const queue = await freshQueue();
+      const bad = ev();
+      const dup = ev();
+      const good = ev();
+      await queue.enqueueMany([bad, dup, good]);
+      stubFetch(h, () =>
+        resultsResponse([
+          { id: bad.id, result: 'rejected', reason: 'invalid_quantity' },
+          { id: dup.id, result: 'duplicate' },
+          { id: good.id, result: 'inserted' },
+        ]),
+      );
+
+      const failedEvents: string[] = [];
+      const cb = makeCallbacks(h);
+      cb.onEventFailed = (e) => void failedEvents.push(e.id);
+      const loop = new SyncLoop('tok', 'dev', queue, cb);
+      loop.start();
+      await vi.advanceTimersByTimeAsync(2000);
+      loop.stop();
+
+      expect(h.calls).toHaveLength(1); // no resend of the parked event
+      expect(await queue.listPending('tok')).toEqual([]);
+      const failed = await queue.listFailed('tok');
+      expect(failed.map((e) => e.id)).toEqual([bad.id]);
+      expect(failed[0]!.failure).toMatchObject({ status: 200, code: 'rejected', message: 'invalid_quantity' });
+      expect(failedEvents).toEqual([bad.id]);
+      expect(cb.failed[cb.failed.length - 1]).toBe(1);
+      expect(h.results.map((r) => r.result)).toEqual(['rejected', 'duplicate', 'inserted']);
+    });
+
+    it('parks every member of a rejected group', async () => {
+      const queue = await freshQueue();
+      const v = ev({ kind: 'void', voidsEventId: 'x', groupId: 'g' });
+      const s = ev({ groupId: 'g' });
+      await queue.enqueueMany([v, s]);
+      stubFetch(h, () =>
+        resultsResponse([
+          { id: v.id, result: 'rejected', reason: 'void_target_not_found' },
+          { id: s.id, result: 'rejected', reason: 'group_rejected' },
+        ]),
+      );
+
+      const loop = new SyncLoop('tok', 'dev', queue, makeCallbacks(h));
+      loop.start();
+      await vi.advanceTimersByTimeAsync(2000);
+      loop.stop();
+
+      const failed = await queue.listFailed('tok');
+      expect(failed.map((e) => e.id).sort()).toEqual([v.id, s.id].sort());
+      expect(failed.find((e) => e.id === v.id)!.failure!.message).toBe('void_target_not_found');
+      expect(failed.find((e) => e.id === s.id)!.failure!.message).toBe('group_rejected');
+    });
+
+    it('uses "unknown" when the server gives no reason, and lets the user retry the parked event', async () => {
+      const queue = await freshQueue();
+      const bad = ev();
+      await queue.enqueue(bad);
+      let accept = false;
+      stubFetch(h, (ids) =>
+        resultsResponse(ids.map((id) => (accept ? { id, result: 'inserted' as const } : { id, result: 'rejected' as const }))),
+      );
+
+      const loop = new SyncLoop('tok', 'dev', queue, makeCallbacks(h));
+      loop.start();
+      await vi.advanceTimersByTimeAsync(2000);
+      expect((await queue.listFailed('tok'))[0]!.failure!.message).toBe('unknown');
+
+      accept = true;
+      expect(await loop.retryFailed()).toBe(1);
+      await vi.advanceTimersByTimeAsync(2000);
+      loop.stop();
+
+      expect(await queue.countFailed('tok')).toBe(0);
+      expect(await queue.listPending('tok')).toEqual([]);
+    });
+  });
 });
