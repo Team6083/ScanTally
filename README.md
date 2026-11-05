@@ -4,7 +4,7 @@ ScanTally is an open-source, Cloudflare-hosted web app for barcode-based stockta
 
 - **Scanner client** (`/s/<token>`): open a job's QR code on a handheld scanner and start scanning. No login; the URL token is the credential. Works offline and syncs later.
 - **Admin console** (`/app`): create and manage jobs, map barcodes to SKUs (globally, or per job), review unknown barcodes and late events, correct results, export CSV. Sign-in via OIDC.
-- **External API** (`/api/v1`): read-only, bearer-token API for syncing job results into another system. Documented in [`openapi/openapi.yaml`](./openapi/openapi.yaml).
+- **External API** (`/api/v1`): read-only, bearer-token API for syncing job results into another system. Documented in [`api/openapi.yaml`](./api/openapi.yaml).
 
 ## How it works
 
@@ -18,7 +18,7 @@ ScanTally is an open-source, Cloudflare-hosted web app for barcode-based stockta
 ## Stack
 
 - Cloudflare Workers ([Hono](https://hono.dev/)) + D1, queried with [Kysely](https://kysely.dev/) (`kysely-d1`)
-- Zod for validation; the external API is defined with `@hono/zod-openapi`, and `openapi/openapi.yaml` is generated from the same schemas (`npm run openapi:generate`)
+- Zod for validation; the external API is defined with `@hono/zod-openapi`, and `api/openapi.yaml` is generated from the same schemas (`npm run openapi:generate`)
 - `jose` for OIDC (Authorization Code + PKCE for the console, bearer/JWKS for external systems)
 - Console sessions are stored server-side in D1; the Worker refreshes them at the IdP to detect revocations (see [`docs/oidc-keycloak.md`](./docs/oidc-keycloak.md))
 - Scanner client: vanilla TypeScript bundled to an ES2017 IIFE with esbuild, no framework, targeting the old Android Chrome found on handheld scanners

@@ -29,6 +29,9 @@ jobs:
       - name: Lint
         run: npm run lint
 
+      - name: Check api/openapi.yaml is up to date
+        run: npm run openapi:check
+
       - name: Unit tests
         run: npm test
 
