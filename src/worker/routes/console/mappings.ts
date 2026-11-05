@@ -1,6 +1,6 @@
 import { Hono, type Context } from 'hono';
 import type { AppBindings } from '../../app-context';
-import { badRequest, forbidden, notFound } from '../../errors';
+import { badRequest, forbidden, notFound, readJson } from '../../errors';
 import { requireRole, requireRoleFresh } from '../../roleGuard';
 import {
   applyMappingCsvImport,
@@ -45,7 +45,7 @@ export const mappingsRoutes = new Hono<AppBindings>()
   })
   .post('/', requireRoleFresh('admin'), async (c) => {
     const db = c.get('db');
-    const body = mappingCreateBody.parse(await c.req.json());
+    const body = mappingCreateBody.parse(await readJson(c));
     const normalized = normalizeBarcode(body.barcode);
     if (!normalized.ok) throw badRequest('invalid_barcode', 'Barcode failed normalization');
     const locationPrefix = await getLocationPrefix(db);
@@ -71,7 +71,7 @@ export const mappingsRoutes = new Hono<AppBindings>()
     const db = c.get('db');
     const existing = await getMappingById(db, c.req.param('id'));
     if (!existing) throw notFound('Mapping not found');
-    const body = mappingUpdateBody.parse(await c.req.json());
+    const body = mappingUpdateBody.parse(await readJson(c));
     const session = c.get('session');
     if (!session) throw forbidden();
     await updateMapping(c.env.DB, db, existing.id, body, session.sub, new Date().toISOString());

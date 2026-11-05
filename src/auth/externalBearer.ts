@@ -4,7 +4,7 @@
  */
 
 import { createRemoteJWKSet, jwtVerify, type JWTVerifyGetKey } from 'jose';
-import { forbidden, unauthorized } from '../worker/errors';
+import { missingRole, unauthorized } from '../worker/errors';
 import { parseClockSkewSeconds, parseRoleList, type Env } from '../shared/env';
 import { extractRoles, hasAnyRole } from './roles';
 import { getDiscovery } from './discovery';
@@ -66,7 +66,7 @@ export class OidcBearerAuthenticator implements ApiAuthenticator {
     if (typeof payload.sub !== 'string') throw unauthorized('Token has no subject');
 
     const roles = extractRoles(payload);
-    if (!hasAnyRole(roles, parseRoleList(this.env.API_READ_ROLES))) throw forbidden('Missing required API role');
+    if (!hasAnyRole(roles, parseRoleList(this.env.API_READ_ROLES))) throw missingRole('Missing required API role');
 
     return { sub: payload.sub, roles };
   }

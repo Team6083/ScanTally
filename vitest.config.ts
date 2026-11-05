@@ -26,6 +26,8 @@ export default defineConfig({
                 OAUTH_STATE_KEY: btoa('test-oauth-state-key-0123456789a'),
                 TOKEN_ENC_KEY: '390wER5grBeHzIWF+t06Fjy21aVn6RO45NHJ/Jtcyf4=',
                 OIDC_ISSUER: ctx.inject('mockOidcIssuer'),
+                APP_VERSION: '9.9.9-test',
+                APP_COMMIT: 'abc1234test',
               },
             },
           })),

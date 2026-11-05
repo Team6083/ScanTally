@@ -172,7 +172,7 @@ describe('server-side console sessions', () => {
     await controlIdp(session, { mode: 'down' });
     const res = await get(session, '/api/console/me');
     expect(res.status).toBe(503);
-    expect((await res.json<{ error: { code: string } }>()).error.code).toBe('idp_unavailable');
+    expect((await res.json<{ error: { code: string } }>()).error.code).toBe('upstream_unavailable');
     const row = await sessionRow(session.sessionId);
     expect(row).toBeDefined();
     expect(row?.refresh_lock_until).toBeNull();

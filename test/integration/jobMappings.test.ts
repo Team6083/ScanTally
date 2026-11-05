@@ -278,9 +278,9 @@ describe('job mappings: promote to global', () => {
 
     const conflict = await call(a, 'POST', path, { mappingIds: [keepId, replaceId, freshId] });
     expect(conflict.status).toBe(409);
-    const body = await conflict.json<{ error: { code: string }; conflicts: Array<{ mappingId: string; jobSku: string; globalSku: string }> }>();
+    const body = await conflict.json<{ error: { code: string; details: { conflicts: Array<{ mappingId: string; jobSku: string; globalSku: string }> } } }>();
     expect(body.error.code).toBe('promote_conflict');
-    expect(body.conflicts.map((c) => [c.mappingId, c.jobSku, c.globalSku]).sort()).toEqual(
+    expect(body.error.details.conflicts.map((c) => [c.mappingId, c.jobSku, c.globalSku]).sort()).toEqual(
       [[keepId, 'JOB-1', 'GLOBAL-1'], [replaceId, 'JOB-2', 'GLOBAL-2']].sort(),
     );
     expect(await testDb().selectFrom('barcode_mappings').select('id').where('barcode_norm', '=', '7312').executeTakeFirst()).toBeUndefined();
@@ -396,5 +396,18 @@ describe('job mappings: global page, settings, deletion, external API', () => {
     const changes = await (await get('/changes?limit=1000')).json<{ changes: Array<{ entityType: string; jobId: string | null }> }>();
     expect(changes.changes.some((c) => c.entityType === 'job_mapping' && c.jobId === job.id)).toBe(true);
     expect((await get('/jobs/does-not-exist/mappings')).status).toBe(404);
+  });
+});
+
+describe('malformed JSON in text-read bodies', () => {
+  it('answers 400 invalid_request for a non-JSON DELETE body on a job mapping', async () => {
+    const { job } = await seedJob();
+    const session = await admin();
+    const created = await addJobMapping(session, job.id, { barcode: '4710088410610', sku: 'SKU-DEL' });
+    expect(created.status).toBe(201);
+    const { id } = await created.json<{ id: string }>();
+    const res = await call(session, 'DELETE', `/api/console/jobs/${job.id}/mappings/${id}`, '{not json');
+    expect(res.status).toBe(400);
+    expect((await res.json<{ error: { code: string } }>()).error.code).toBe('invalid_request');
   });
 });

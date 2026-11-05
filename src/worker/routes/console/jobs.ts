@@ -1,6 +1,6 @@
 import { Hono, type Context } from 'hono';
 import type { AppBindings } from '../../app-context';
-import { badRequest, forbidden, invalidTransition, notFound } from '../../errors';
+import { badRequest, forbidden, invalidTransition, missingRole, notFound, readJson } from '../../errors';
 import { reauthenticateAndRecheck, requireRole, requireRoleFresh, sessionHasRole } from '../../roleGuard';
 import { jobDto, requireJob } from './helpers';
 import { jobMappingsRoutes } from './jobMappings';
@@ -58,7 +58,7 @@ export const jobsRoutes = new Hono<AppBindings>()
     return c.json({ jobs: withTotals });
   })
   .post('/', requireRole('member'), async (c) => {
-    const body = createJobBody.parse(await c.req.json());
+    const body = createJobBody.parse(await readJson(c));
     const session = c.get('session');
     if (!session) throw forbidden();
     const now = new Date().toISOString();
@@ -82,7 +82,7 @@ export const jobsRoutes = new Hono<AppBindings>()
   .patch('/:id', requireRole('member'), async (c) => {
     const db = c.get('db');
     const job = await requireJob(db, c.req.param('id'));
-    const body = patchJobBody.parse(await c.req.json());
+    const body = patchJobBody.parse(await readJson(c));
     if (body.normalizeUpcEan !== undefined && job.status === 'closed') {
       throw invalidTransition('Cannot change normalization switch on a closed job');
     }
@@ -187,9 +187,9 @@ export const jobsRoutes = new Hono<AppBindings>()
     const session = c.get('session');
     if (!session) throw forbidden();
     const requiredRole = lateDecisionRequiredRole(job.status);
-    if (!sessionHasRole(c, requiredRole)) throw forbidden(`Requires the ${requiredRole} role`);
+    if (!sessionHasRole(c, requiredRole)) throw missingRole(`Requires the ${requiredRole} role`);
 
-    const body = lateDecisionsBody.parse(await c.req.json());
+    const body = lateDecisionsBody.parse(await readJson(c));
     // Deciding late events on a finished job changes its frozen result, i.e. it is a correction.
     if (job.status === 'closed') await reauthenticateAndRecheck(c, 'admin');
     const now = new Date().toISOString();
@@ -209,7 +209,7 @@ export const jobsRoutes = new Hono<AppBindings>()
     const session = c.get('session');
     if (!session) throw forbidden();
 
-    const body = correctionBody.parse(await c.req.json());
+    const body = correctionBody.parse(await readJson(c));
     const now = new Date().toISOString();
     const id = crypto.randomUUID();
 
@@ -296,7 +296,7 @@ export const jobsRoutes = new Hono<AppBindings>()
   .delete('/:id', requireRoleFresh('admin'), async (c) => {
     const db = c.get('db');
     const job = await requireJob(db, c.req.param('id'));
-    const body = deleteJobBody.parse(await c.req.json());
+    const body = deleteJobBody.parse(await readJson(c));
     if (body.confirmName !== job.name) throw badRequest('name_mismatch', 'confirmName does not match the job name');
     const session = c.get('session');
     if (!session) throw forbidden();

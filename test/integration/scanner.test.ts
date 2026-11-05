@@ -75,6 +75,16 @@ describe('scanner API', () => {
     expect((await res.json<{ error: { code: string } }>()).error.code).toBe('payload_too_large');
   });
 
+  it('answers 400 invalid_request, not 500, for a /events body that is not JSON', async () => {
+    const res = await SELF.fetch('https://example.com/api/scan/events', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: '{not json',
+    });
+    expect(res.status).toBe(400);
+    expect((await res.json<{ error: { code: string } }>()).error.code).toBe('invalid_request');
+  });
+
   it('flags events as late while the job is paused', async () => {
     const { token, job } = await seedJob();
     const db = (await import('./helpers')).testDb();
@@ -111,6 +121,7 @@ describe('scanner API', () => {
 
     const res = await SELF.fetch(`https://example.com/api/scan/state?token=${token}&deviceId=device-1`);
     expect(res.status).toBe(403);
+    expect((await res.json<{ error: { code: string } }>()).error.code).toBe('device_revoked');
   });
 });
 

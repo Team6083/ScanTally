@@ -74,18 +74,18 @@ export const authRoutes = new Hono<AppBindings>()
   .get('/callback', async (c) => {
     const code = c.req.query('code');
     const state = c.req.query('state');
-    if (!code || !state) throw badRequest('invalid_callback', 'Missing code or state');
+    if (!code || !state) throw badRequest('invalid_request', 'Missing code or state');
 
     const oauthCookie = getCookie(c, OAUTH_STATE_COOKIE);
-    if (!oauthCookie) throw badRequest('invalid_callback', 'Missing OAuth state cookie');
+    if (!oauthCookie) throw badRequest('invalid_request', 'Missing OAuth state cookie');
     deleteCookie(c, OAUTH_STATE_COOKIE, { path: '/' });
 
     const saved = await decryptJwe<OAuthStateClaims>(oauthCookie, c.env.OAUTH_STATE_KEY).catch(() => {
-      throw badRequest('invalid_callback', 'OAuth state cookie invalid or expired');
+      throw badRequest('invalid_request', 'OAuth state cookie invalid or expired');
     });
-    if (saved.state !== state) throw badRequest('invalid_callback', 'State mismatch');
+    if (saved.state !== state) throw badRequest('invalid_request', 'State mismatch');
     if (typeof saved.nonce !== 'string' || !saved.nonce) {
-      throw badRequest('invalid_callback', 'OAuth state cookie invalid or expired');
+      throw badRequest('invalid_request', 'OAuth state cookie invalid or expired');
     }
 
     const { identity, tokens } = await completeLogin(c.env, {
@@ -94,7 +94,10 @@ export const authRoutes = new Hono<AppBindings>()
       codeVerifier: saved.codeVerifier,
       nonce: saved.nonce,
     }).catch((err: unknown) => {
-      if (err instanceof MissingRefreshTokenError) throw new AppError(500, 'idp_misconfigured', err.message);
+      if (err instanceof MissingRefreshTokenError) {
+        console.error(JSON.stringify({ msg: 'config_error', request_id: c.get('requestId'), reason: err.message }));
+        throw new AppError(500, 'config_error', 'Server is misconfigured');
+      }
       throw err;
     });
 

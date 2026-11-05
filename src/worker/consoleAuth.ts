@@ -6,7 +6,7 @@ import { decryptToken, encryptToken } from '../auth/scannerToken';
 import { refreshTokens } from '../auth/oidcConsole';
 import { claimRefresh, completeRefresh, deleteSession, getSession, releaseRefresh, touchSession } from '../db/sessions';
 import type { SessionsTable } from '../db/schema';
-import { serviceUnavailable, unauthorized } from './errors';
+import { serviceUnavailable, unauthorized, upstreamTimeout } from './errors';
 
 export const SESSION_COOKIE = 'st_session';
 export const CSRF_COOKIE = 'st_csrf';
@@ -75,7 +75,7 @@ async function ensureFresh(c: Context<AppBindings>, row: SessionsTable, force: b
     }
 
     // Someone else holds the lease (or refreshed already): wait, then look at the row again.
-    if (Date.now() - startedAt > REFRESH_LEASE_MS * 2) throw serviceUnavailable('Timed out waiting for the identity provider');
+    if (Date.now() - startedAt > REFRESH_LEASE_MS * 2) throw upstreamTimeout('Timed out waiting for the identity provider');
     await sleep(WAIT_POLL_MS);
     const latest = await getSession(db, current.id);
     if (!latest) {

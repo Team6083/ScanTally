@@ -1,6 +1,6 @@
 import { Hono, type Context } from 'hono';
 import type { AppBindings } from '../../app-context';
-import { badRequest, forbidden, notFound, AppError } from '../../errors';
+import { badRequest, forbidden, missingRole, notFound, AppError, parseJsonText, readJson } from '../../errors';
 import { reauthenticateAndRecheck, requireRole, requireRoleFresh, sessionHasRole } from '../../roleGuard';
 import { requireJob } from './helpers';
 import {
@@ -36,7 +36,7 @@ import type { Db } from '../../../db/client';
  */
 function assertCanWrite(c: Context<AppBindings>, job: JobsTable): void {
   const role = job.status === 'closed' ? 'admin' : 'member';
-  if (!sessionHasRole(c, role)) throw forbidden(`Requires the ${role} role`);
+  if (!sessionHasRole(c, role)) throw missingRole(`Requires the ${role} role`);
 }
 
 async function confirmWrite(
@@ -47,7 +47,7 @@ async function confirmWrite(
 ): Promise<string | null> {
   const closed = job.status === 'closed';
   if (closed && !reason) throw badRequest('reason_required', 'A reason is required to change the mappings of a closed job');
-  if (options.alsoGlobal && !sessionHasRole(c, 'admin')) throw forbidden('Adding to the global mappings requires the admin role');
+  if (options.alsoGlobal && !sessionHasRole(c, 'admin')) throw missingRole('Adding to the global mappings requires the admin role');
   // Closed-job corrections and anything touching the global table are high-risk operations.
   if (closed || options.alsoGlobal) await reauthenticateAndRecheck(c, 'admin');
   return reason ?? null;
@@ -94,7 +94,7 @@ export const jobMappingsRoutes = new Hono<AppBindings>()
     const db = c.get('db');
     const job = await requireJob(db, c.req.param('id'));
     assertCanWrite(c, job);
-    const body = jobMappingCreateBody.parse(await c.req.json());
+    const body = jobMappingCreateBody.parse(await readJson(c));
     const barcodeNorm = await checkBarcode(db, body.barcode);
     if (await getJobMappingByNorm(db, job.id, barcodeNorm)) {
       throw badRequest('duplicate_mapping', 'This job already has a mapping for this barcode');
@@ -102,7 +102,7 @@ export const jobMappingsRoutes = new Hono<AppBindings>()
 
     let globalExists = false;
     if (body.alsoGlobal) {
-      if (!sessionHasRole(c, 'admin')) throw forbidden('Adding to the global mappings requires the admin role');
+      if (!sessionHasRole(c, 'admin')) throw missingRole('Adding to the global mappings requires the admin role');
       const global = await getMappingByNorm(db, barcodeNorm);
       if (global && global.sku !== body.sku) {
         throw new AppError(409, 'global_mapping_exists', `A global mapping for this barcode already points to ${global.sku}`);
@@ -170,7 +170,7 @@ export const jobMappingsRoutes = new Hono<AppBindings>()
   .post('/promote', requireRoleFresh('admin'), async (c) => {
     const db = c.get('db');
     const job = await requireJob(db, c.req.param('id'));
-    const body = promoteBody.parse(await c.req.json());
+    const body = promoteBody.parse(await readJson(c));
 
     const mappings = await getJobMappingsByIds(db, job.id, body.mappingIds);
     if (mappings.length !== new Set(body.mappingIds).size) throw notFound('Mapping not found');
@@ -222,7 +222,7 @@ export const jobMappingsRoutes = new Hono<AppBindings>()
     assertCanWrite(c, job);
     const existing = await getJobMapping(db, job.id, c.req.param('mappingId'));
     if (!existing) throw notFound('Mapping not found');
-    const { reason: bodyReason, ...changes } = jobMappingUpdateBody.parse(await c.req.json());
+    const { reason: bodyReason, ...changes } = jobMappingUpdateBody.parse(await readJson(c));
     const reason = await confirmWrite(c, job, bodyReason);
     const session = c.get('session');
     if (!session) throw forbidden();
@@ -237,7 +237,7 @@ export const jobMappingsRoutes = new Hono<AppBindings>()
     if (!existing) throw notFound('Mapping not found');
     // DELETE bodies are optional; the reason may also come as ?reason=.
     const text = await c.req.text();
-    const bodyReason = text ? jobMappingDeleteBody.parse(JSON.parse(text)).reason : undefined;
+    const bodyReason = text ? jobMappingDeleteBody.parse(parseJsonText(text)).reason : undefined;
     const reason = await confirmWrite(c, job, bodyReason ?? (c.req.query('reason')?.trim() || undefined));
     const session = c.get('session');
     if (!session) throw forbidden();

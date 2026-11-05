@@ -15,6 +15,27 @@ describe('console API', () => {
   it('rejects /me without a session', async () => {
     const res = await SELF.fetch('https://example.com/api/console/me');
     expect(res.status).toBe(401);
+    expect((await res.json<{ error: { code: string } }>()).error.code).toBe('unauthenticated');
+  });
+
+  it('answers a body that fails validation with invalid_request and details.fields', async () => {
+    const session = await member();
+    const res = await SELF.fetch('https://example.com/api/console/jobs', {
+      method: 'POST',
+      headers: headers(session),
+      body: JSON.stringify({ name: '' }),
+    });
+    expect(res.status).toBe(400);
+    const body = await res.json<{ error: { code: string; message: string; details: { fields: Array<{ field: string; message: string }> } } }>();
+    expect(body.error.code).toBe('invalid_request');
+    expect(body.error.details.fields.map((f) => f.field)).toContain('name');
+  });
+
+  it('answers a body that is not JSON with invalid_request', async () => {
+    const session = await member();
+    const res = await SELF.fetch('https://example.com/api/console/jobs', { method: 'POST', headers: headers(session), body: '{nope' });
+    expect(res.status).toBe(400);
+    expect((await res.json<{ error: { code: string } }>()).error.code).toBe('invalid_request');
   });
 
   it('returns the session on /me', async () => {
@@ -70,6 +91,7 @@ describe('console API', () => {
       headers: headers(session),
     });
     expect(res.status).toBe(403);
+    expect((await res.json<{ error: { code: string } }>()).error.code).toBe('missing_role');
   });
 
   it('closing a job freezes job_result_lines, and corrections only work afterward', async () => {

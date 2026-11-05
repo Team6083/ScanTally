@@ -2,7 +2,7 @@ import type { Context, MiddlewareHandler } from 'hono';
 import type { AppBindings } from './app-context';
 import { consoleRoles } from '../auth/roles';
 import { reauthenticate } from './consoleAuth';
-import { forbidden, unauthorized } from './errors';
+import { missingRole, unauthorized } from './errors';
 
 export type Role = 'member' | 'admin';
 
@@ -16,7 +16,7 @@ export function sessionHasRole(c: Context<AppBindings>, role: Role): boolean {
 
 function assertRole(c: Context<AppBindings>, role: Role): void {
   if (!c.get('session')) throw unauthorized('Not logged in');
-  if (!sessionHasRole(c, role)) throw forbidden(`Requires the ${role} role`);
+  if (!sessionHasRole(c, role)) throw missingRole(`Requires the ${role} role`);
 }
 
 export function requireRole(role: Role): MiddlewareHandler<AppBindings> {

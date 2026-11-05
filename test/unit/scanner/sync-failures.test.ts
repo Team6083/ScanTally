@@ -192,7 +192,7 @@ describe('SyncLoop with permanent and retryable errors', () => {
     let n = 0;
     stubFetch(h, (ids) => {
       n++;
-      if (ids.length > 1) return errorResponse(400, 'validation_error');
+      if (ids.length > 1) return errorResponse(400, 'invalid_request');
       if (ids[0] === b.id && n < 5) return errorResponse(503, 'x');
       return ids[0] === a.id ? errorResponse(400, 'invalid_group') : okResponse(ids);
     });

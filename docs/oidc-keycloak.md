@@ -8,7 +8,7 @@ ScanTally talks to your identity provider (IdP) in two ways: the admin console s
 2. Set the valid redirect URI to `<PUBLIC_BASE_URL>/auth/callback`.
 3. Create client roles `inventory-member` and `inventory-admin` (names set with `ALLOWED_ROLES` / `ADMIN_ROLES`, see [Roles](#roles)) and assign them to users. Admin implies member. With `ALLOWED_ROLES` set, users with neither role see "No access".
 4. Make sure the roles appear in the **access token**. ScanTally reads roles from the access token, both at login and at every refresh.
-5. **Allow refresh tokens for this client.** ScanTally keeps the user signed in, and notices revocations, by refreshing the session at the IdP. The client must be allowed to receive and use refresh tokens (in Keycloak: leave **Use refresh tokens** enabled under the client's advanced OpenID Connect compatibility settings, which is the default). If the IdP returns no refresh token, login fails with `idp_misconfigured`.
+5. **Allow refresh tokens for this client.** ScanTally keeps the user signed in, and notices revocations, by refreshing the session at the IdP. The client must be allowed to receive and use refresh tokens (in Keycloak: leave **Use refresh tokens** enabled under the client's advanced OpenID Connect compatibility settings, which is the default). If the IdP returns no refresh token, login fails with `500 config_error` (the Worker log line names the reason).
 6. Optional: enable **Revoke Refresh Token** (realm Tokens settings). ScanTally supports refresh-token rotation, and concurrent requests of one session are serialized so only one refresh is sent to the IdP.
 
 ## How sessions work, and how fast a revocation takes effect
@@ -19,7 +19,7 @@ On every console request ScanTally checks the access token's expiry (with a 30 s
 
 - **Refresh succeeds**: the new tokens are stored and the user's roles are re-read from the new access token.
 - **The IdP rejects the refresh** (`invalid_grant`, e.g. the user was signed out or the session was revoked in the Keycloak admin console): the session is deleted and the request gets a 401, so the browser goes back to the login page.
-- **The IdP is unreachable or returns 5xx**: the request gets a 503 (`idp_unavailable`) and the session is **kept**, so a short IdP outage does not sign everyone out.
+- **The IdP is unreachable or returns 5xx**: the request gets a 503 (`upstream_unavailable`) and the session is **kept**, so a short IdP outage does not sign everyone out.
 
 This means:
 

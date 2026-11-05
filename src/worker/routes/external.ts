@@ -14,7 +14,9 @@ import { listChangesAfter } from '../../db/changeLogQueries';
 import type { JobsTable } from '../../db/schema';
 
 const errorSchema = z
-  .object({ error: z.object({ code: z.string(), message: z.string() }) })
+  .object({
+    error: z.object({ code: z.string(), message: z.string(), details: z.record(z.string(), z.unknown()).optional() }),
+  })
   .openapi('Error');
 
 const jobSchema = z
@@ -134,8 +136,8 @@ const listJobsRoute = createRoute({
   request: {
     query: z.object({
       status: z.enum(['open', 'paused', 'closed']).optional(),
-      updated_since: z.string().optional(),
-      include_archived: z.enum(['true', 'false']).optional(),
+      updatedSince: z.string().optional(),
+      includeArchived: z.enum(['true', 'false']).optional(),
       cursor: z.string().optional(),
       limit: z.string().optional(),
     }),
@@ -143,7 +145,7 @@ const listJobsRoute = createRoute({
   responses: {
     200: {
       content: { 'application/json': { schema: z.object({ jobs: z.array(jobSchema), nextCursor: z.string().nullable() }) } },
-      description: 'Jobs ordered by updated_at',
+      description: 'Jobs ordered by updatedAt',
     },
     ...authResponses,
   },
@@ -218,7 +220,7 @@ const getDeletionsRoute = createRoute({
 const getMappingsRoute = createRoute({
   method: 'get',
   path: '/mappings',
-  request: { query: z.object({ updated_since: z.string().optional(), cursor: z.string().optional(), limit: z.string().optional() }) },
+  request: { query: z.object({ updatedSince: z.string().optional(), cursor: z.string().optional(), limit: z.string().optional() }) },
   responses: {
     200: {
       content: { 'application/json': { schema: z.object({ mappings: z.array(mappingSchema), nextCursor: z.string().nullable() }) } },
@@ -240,14 +242,19 @@ const getSkusRoute = createRoute({
 const getChangesRoute = createRoute({
   method: 'get',
   path: '/changes',
-  request: { query: z.object({ after_seq: z.string().optional(), limit: z.string().optional() }) },
+  request: { query: z.object({ afterSeq: z.string().optional(), limit: z.string().optional() }) },
   responses: {
     200: { content: { 'application/json': { schema: z.object({ changes: z.array(changeSchema) }) } }, description: 'Raw change_log feed' },
     ...authResponses,
   },
 });
 
-const externalApp = new OpenAPIHono<AppBindings>();
+// A failed query validation is thrown so it leaves through handleError in the standard error format.
+const externalApp = new OpenAPIHono<AppBindings>({
+  defaultHook: (result) => {
+    if (!result.success) throw result.error;
+  },
+});
 externalApp.use('*', requireApiRole);
 
 export const externalRoutes = externalApp
@@ -256,8 +263,8 @@ export const externalRoutes = externalApp
     const limit = Math.min(Number(q.limit ?? '200') || 200, 200);
     const { rows, nextCursor } = await listJobsForExternalApi(c.get('db'), {
       status: q.status,
-      updatedSince: q.updated_since,
-      includeArchived: q.include_archived === 'true',
+      updatedSince: q.updatedSince,
+      includeArchived: q.includeArchived === 'true',
       cursor: q.cursor,
       limit,
     });
@@ -340,7 +347,7 @@ export const externalRoutes = externalApp
   .openapi(getMappingsRoute, async (c) => {
     const q = c.req.valid('query');
     const limit = Math.min(Number(q.limit ?? '200') || 200, 200);
-    const { rows, nextCursor } = await listMappingsUpdatedSince(c.get('db'), q.updated_since, q.cursor, limit);
+    const { rows, nextCursor } = await listMappingsUpdatedSince(c.get('db'), q.updatedSince, q.cursor, limit);
     return c.json({
       mappings: rows.map((m) => ({
         id: m.id,
@@ -360,7 +367,7 @@ export const externalRoutes = externalApp
   })
   .openapi(getChangesRoute, async (c) => {
     const q = c.req.valid('query');
-    const afterSeq = Number(q.after_seq ?? '0') || 0;
+    const afterSeq = Number(q.afterSeq ?? '0') || 0;
     const limit = Math.min(Number(q.limit ?? '200') || 200, 1000);
     const rows = await listChangesAfter(c.get('db'), afterSeq, limit);
     return c.json({

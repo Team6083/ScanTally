@@ -57,6 +57,9 @@ components:
               type: string
             message:
               type: string
+            details:
+              type: object
+              additionalProperties: {}
           required:
             - code
             - message
@@ -323,7 +326,7 @@ paths:
         - schema:
             type: string
           required: false
-          name: updated_since
+          name: updatedSince
           in: query
         - schema:
             type: string
@@ -331,7 +334,7 @@ paths:
               - "true"
               - "false"
           required: false
-          name: include_archived
+          name: includeArchived
           in: query
         - schema:
             type: string
@@ -345,7 +348,7 @@ paths:
           in: query
       responses:
         "200":
-          description: Jobs ordered by updated_at
+          description: Jobs ordered by updatedAt
           content:
             application/json:
               schema:
@@ -592,7 +595,7 @@ paths:
         - schema:
             type: string
           required: false
-          name: updated_since
+          name: updatedSince
           in: query
         - schema:
             type: string
@@ -669,7 +672,7 @@ paths:
         - schema:
             type: string
           required: false
-          name: after_seq
+          name: afterSeq
           in: query
         - schema:
             type: string
