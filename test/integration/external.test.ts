@@ -3,14 +3,15 @@ import { inject } from 'vitest';
 import { describe, expect, it } from 'vitest';
 import { importJWK, SignJWT } from 'jose';
 import { seedJob } from './helpers';
+import { roleClaims } from './roleClaims';
 
 async function mintToken(roles: string[]) {
   const jwk = inject('mockOidcPrivateJwk');
   const key = await importJWK(jwk, 'RS256');
-  return new SignJWT({ typ: 'Bearer', resource_access: { [env.OIDC_CLIENT_ID]: { roles } } })
+  return new SignJWT({ typ: 'Bearer', ...roleClaims(roles) })
     .setProtectedHeader({ alg: 'RS256', kid: jwk.kid })
     .setIssuer(env.OIDC_ISSUER)
-    .setAudience(env.API_AUDIENCE)
+    .setAudience(env.OIDC_AUDIENCE)
     .setSubject('external-system')
     .setIssuedAt()
     .setExpirationTime('5m')
@@ -33,7 +34,7 @@ describe('external API v1', () => {
 
   it('accepts a token with the API role and lists jobs', async () => {
     await seedJob({ name: 'Visible to external API' });
-    const token = await mintToken([env.ROLE_API_READ]);
+    const token = await mintToken([env.API_READ_ROLES]);
     const res = await SELF.fetch('https://example.com/api/v1/jobs', {
       headers: { authorization: `Bearer ${token}` },
     });
@@ -45,10 +46,10 @@ describe('external API v1', () => {
   it('rejects a token signed with an unknown key', async () => {
     const { generateKeyPair, SignJWT: SignJWT2 } = await import('jose');
     const { privateKey } = await generateKeyPair('RS256');
-    const token = await new SignJWT2({ resource_access: { [env.OIDC_CLIENT_ID]: { roles: [env.ROLE_API_READ] } } })
+    const token = await new SignJWT2({ ...roleClaims([env.API_READ_ROLES]) })
       .setProtectedHeader({ alg: 'RS256', kid: 'not-the-real-key' })
       .setIssuer(env.OIDC_ISSUER)
-      .setAudience(env.API_AUDIENCE)
+      .setAudience(env.OIDC_AUDIENCE)
       .setSubject('attacker')
       .setIssuedAt()
       .setExpirationTime('5m')
@@ -67,7 +68,7 @@ describe('external API v1', () => {
     const db = testDb();
     await deleteJobCascade(env.DB, db, job, 'admin-sub', new Date().toISOString());
 
-    const token = await mintToken([env.ROLE_API_READ]);
+    const token = await mintToken([env.API_READ_ROLES]);
     const res = await SELF.fetch('https://example.com/api/v1/deletions', {
       headers: { authorization: `Bearer ${token}` },
     });
@@ -77,7 +78,7 @@ describe('external API v1', () => {
 });
 
 describe('external API v1 token hardening', () => {
-  const base = () => ({ typ: 'Bearer', resource_access: { [env.OIDC_CLIENT_ID]: { roles: [env.ROLE_API_READ] } } });
+  const base = () => ({ typ: 'Bearer', ...roleClaims([env.API_READ_ROLES]) });
   const call = (token: string) =>
     SELF.fetch('https://example.com/api/v1/jobs', { headers: { authorization: `Bearer ${token}` } });
 
@@ -87,7 +88,7 @@ describe('external API v1 token hardening', () => {
     const jwt = new SignJWT(claims)
       .setProtectedHeader({ alg: 'RS256', kid: jwk.kid })
       .setIssuer(env.OIDC_ISSUER)
-      .setAudience(env.API_AUDIENCE)
+      .setAudience(env.OIDC_AUDIENCE)
       .setSubject('external-system')
       .setIssuedAt()
       .setExpirationTime('5m');
@@ -98,7 +99,7 @@ describe('external API v1 token hardening', () => {
     const token = await new SignJWT(base())
       .setProtectedHeader({ alg: 'HS256', kid: 'test-key' })
       .setIssuer(env.OIDC_ISSUER)
-      .setAudience(env.API_AUDIENCE)
+      .setAudience(env.OIDC_AUDIENCE)
       .setSubject('attacker')
       .setExpirationTime('5m')
       .sign(new TextEncoder().encode('0123456789abcdef0123456789abcdef'));
@@ -110,7 +111,7 @@ describe('external API v1 token hardening', () => {
     const token = `${b64({ alg: 'none' })}.${b64({
       ...base(),
       iss: env.OIDC_ISSUER,
-      aud: env.API_AUDIENCE,
+      aud: env.OIDC_AUDIENCE,
       sub: 'attacker',
       exp: Math.floor(Date.now() / 1000) + 300,
     })}.`;
@@ -121,7 +122,7 @@ describe('external API v1 token hardening', () => {
     expect((await call(await mint({ ...base(), typ: 'ID' }))).status).toBe(401);
     expect((await call(await mint({ ...base(), typ: 'Refresh' }))).status).toBe(401);
     expect((await call(await mint({ ...base(), typ: 'bearer' }))).status).toBe(401);
-    expect((await call(await mint({ resource_access: base().resource_access }))).status).toBe(401);
+    expect((await call(await mint(roleClaims([env.API_READ_ROLES])))).status).toBe(401);
     expect((await call(await mint({ ...base(), typ: 'Bearer' }))).status).toBe(200);
   });
 
@@ -133,7 +134,7 @@ describe('external API v1 token hardening', () => {
     const noSub = await new SignJWT(base())
       .setProtectedHeader({ alg: 'RS256', kid: jwk.kid })
       .setIssuer(env.OIDC_ISSUER)
-      .setAudience(env.API_AUDIENCE)
+      .setAudience(env.OIDC_AUDIENCE)
       .setExpirationTime('5m')
       .sign(await importJWK(jwk, 'RS256'));
     expect((await call(noSub)).status).toBe(401);

@@ -10,11 +10,16 @@ export interface Env {
   PUBLIC_BASE_URL: string;
   OIDC_ISSUER: string;
   OIDC_CLIENT_ID: string;
-  OIDC_ROLES_CLAIM: string;
-  ROLE_MEMBER: string;
-  ROLE_ADMIN: string;
-  ROLE_API_READ: string;
-  API_AUDIENCE: string;
+  /** "aud" that external API bearer tokens must contain. */
+  OIDC_AUDIENCE: string;
+  /** Comma-separated roles that may use the console ("role" = realm role, "client-id:role" = client role); unset = any logged-in user. */
+  ALLOWED_ROLES?: string;
+  /** Comma-separated admin roles, same syntax. Admin implies ALLOWED_ROLES. */
+  ADMIN_ROLES: string;
+  /** Comma-separated roles that may call the external API, same syntax. */
+  API_READ_ROLES?: string;
+  /** Clock skew tolerated when checking exp/nbf, e.g. "60s" or "2m". Defaults to 60s. */
+  OIDC_CLOCK_SKEW?: string;
   /** Optional comma-separated JWT signature algorithm allow-list (asymmetric only); defaults to RS256. */
   OIDC_JWT_ALGS?: string;
 
@@ -31,11 +36,8 @@ const REQUIRED_KEYS: Array<keyof Env> = [
   'PUBLIC_BASE_URL',
   'OIDC_ISSUER',
   'OIDC_CLIENT_ID',
-  'OIDC_ROLES_CLAIM',
-  'ROLE_MEMBER',
-  'ROLE_ADMIN',
-  'ROLE_API_READ',
-  'API_AUDIENCE',
+  'OIDC_AUDIENCE',
+  'ADMIN_ROLES',
   'OIDC_CLIENT_SECRET',
   'SESSION_SIGNING_KEY',
   'OAUTH_STATE_KEY',
@@ -86,6 +88,47 @@ export function parseJwtAlgs(value: string | undefined): string[] {
   return algs;
 }
 
+export const DEFAULT_CLOCK_SKEW_SECONDS = 60;
+
+/** Parses OIDC_CLOCK_SKEW ("60s", "2m", or bare seconds) into seconds; unset/empty means 60s. */
+export function parseClockSkewSeconds(value: string | undefined): number {
+  if (value === undefined || value.trim() === '') return DEFAULT_CLOCK_SKEW_SECONDS;
+  const match = /^(\d+)(s|m)?$/.exec(value.trim());
+  if (!match) throw new InvalidConfigError('OIDC_CLOCK_SKEW', `must look like "60s" or "2m", got "${value}"`);
+  return Number(match[1]) * (match[2] === 'm' ? 60 : 1);
+}
+
+/** Splits a comma-separated role list; blank entries are dropped. */
+export function parseRoleList(value: string | undefined): string[] {
+  return (value ?? '').split(',').map((r) => r.trim()).filter((r) => r.length > 0);
+}
+
+
+export interface RoleConfig {
+  /** Roles that may use the console; null means no restriction. */
+  allowed: string[] | null;
+  admin: string[];
+  apiRead: string[];
+}
+
+export function roleConfig(env: Pick<Env, 'ALLOWED_ROLES' | 'ADMIN_ROLES' | 'API_READ_ROLES'>): RoleConfig {
+  const allowed = typeof env.ALLOWED_ROLES === 'string' && env.ALLOWED_ROLES.trim() !== '';
+  return {
+    allowed: allowed ? parseRoleList(env.ALLOWED_ROLES) : null,
+    admin: parseRoleList(env.ADMIN_ROLES),
+    apiRead: parseRoleList(env.API_READ_ROLES),
+  };
+}
+
+let warnedUnrestricted = false;
+
+/** Logs once per isolate that nothing restricts who may use the console. */
+function warnUnrestricted(env: Env): void {
+  if (warnedUnrestricted) return;
+  warnedUnrestricted = true;
+  if (roleConfig(env).allowed === null) console.warn('ALLOWED_ROLES is not set: every logged-in user can use the console');
+}
+
 /** Throws MissingConfigError if a required var/secret is absent; callers turn this into a 500. */
 export function assertEnv(env: Env): void {
   for (const key of REQUIRED_KEYS) {
@@ -94,6 +137,7 @@ export function assertEnv(env: Env): void {
       throw new MissingConfigError(key);
     }
   }
+  if (roleConfig(env).admin.length === 0) throw new MissingConfigError('ADMIN_ROLES', 'must list at least one role');
   for (const key of KEY_MATERIAL_KEYS) {
     let bytes: Uint8Array;
     try {
@@ -110,9 +154,6 @@ export function assertEnv(env: Env): void {
     if (other) throw new MissingConfigError(key, `must differ from ${other}`);
   }
   parseJwtAlgs(env.OIDC_JWT_ALGS);
-}
-
-/** Substitutes "{client_id}" in a configured claim path, e.g. "resource_access.{client_id}.roles". */
-export function rolesClaimPath(env: Pick<Env, 'OIDC_ROLES_CLAIM' | 'OIDC_CLIENT_ID'>): string {
-  return env.OIDC_ROLES_CLAIM.replaceAll('{client_id}', env.OIDC_CLIENT_ID);
+  parseClockSkewSeconds(env.OIDC_CLOCK_SKEW);
+  warnUnrestricted(env);
 }

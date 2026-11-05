@@ -1,9 +1,11 @@
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import { once } from 'node:events';
 import { SignJWT, exportJWK, generateKeyPair, importJWK } from 'jose';
+import { roleClaims } from './roleClaims';
 
 const TEST_KID = 'test-key';
 const CONSOLE_CLIENT_ID = 'scantally-console';
+
 
 interface GlobalSetupContext {
   provide: (key: string, value: unknown) => void;
@@ -131,7 +133,7 @@ export default async function setup({ provide }: GlobalSetupContext) {
         const state = stateFor(key);
         const roles = state.roles ?? rolesCsv?.split(',').filter(Boolean) ?? [];
         const accessToken = await new SignJWT(
-          withOverrides({ sub, azp: CONSOLE_CLIENT_ID, resource_access: { [CONSOLE_CLIENT_ID]: { roles } } }, state.accessClaims),
+          withOverrides({ sub, azp: CONSOLE_CLIENT_ID, ...roleClaims(roles) }, state.accessClaims),
         )
           .setProtectedHeader({ alg: 'RS256', kid: TEST_KID })
           .setIssuer(issuer)
@@ -183,7 +185,7 @@ export default async function setup({ provide }: GlobalSetupContext) {
       state.generation = Number(generation) + 1;
       const roles = state.roles ?? rolesCsv?.split(',').filter(Boolean) ?? [];
       const accessToken = await new SignJWT(
-        withOverrides({ sub, azp: CONSOLE_CLIENT_ID, resource_access: { [CONSOLE_CLIENT_ID]: { roles } } }, state.accessClaims),
+        withOverrides({ sub, azp: CONSOLE_CLIENT_ID, ...roleClaims(roles) }, state.accessClaims),
       )
         .setProtectedHeader({ alg: 'RS256', kid: TEST_KID })
         .setIssuer(issuer)

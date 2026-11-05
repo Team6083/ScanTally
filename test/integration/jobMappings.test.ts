@@ -1,10 +1,11 @@
 import { SELF, env } from 'cloudflare:test';
 import { importJWK, SignJWT } from 'jose';
 import { describe, expect, inject, it } from 'vitest';
+import { roleClaims } from './roleClaims';
 import { seedJob, sessionFor, testDb, type TestSession } from './helpers';
 
-const member = () => sessionFor('member-sub', 'Member Person', [env.ROLE_MEMBER]);
-const admin = () => sessionFor('admin-sub', 'Admin Person', [env.ROLE_ADMIN]);
+const member = () => sessionFor('member-sub', 'Member Person', [env.ALLOWED_ROLES]);
+const admin = () => sessionFor('admin-sub', 'Admin Person', [env.ADMIN_ROLES]);
 
 function call(session: TestSession, method: string, path: string, body?: unknown, contentType = 'application/json') {
   return SELF.fetch(`https://example.com${path}`, {
@@ -375,10 +376,10 @@ describe('job mappings: global page, settings, deletion, external API', () => {
     await scan(token, '7601');
 
     const jwk = inject('mockOidcPrivateJwk');
-    const bearer = await new SignJWT({ typ: 'Bearer', resource_access: { [env.OIDC_CLIENT_ID]: { roles: [env.ROLE_API_READ] } } })
+    const bearer = await new SignJWT({ typ: 'Bearer', ...roleClaims([env.API_READ_ROLES]) })
       .setProtectedHeader({ alg: 'RS256', kid: jwk.kid })
       .setIssuer(env.OIDC_ISSUER)
-      .setAudience(env.API_AUDIENCE)
+      .setAudience(env.OIDC_AUDIENCE)
       .setSubject('external-system')
       .setIssuedAt()
       .setExpirationTime('5m')

@@ -1,14 +1,14 @@
 import { Hono } from 'hono';
 import type { AppBindings } from '../../app-context';
+import { consoleRoles } from '../../../auth/roles';
 import { unauthorized } from '../../errors';
 
 export const meRoutes = new Hono<AppBindings>().get('/', (c) => {
   const session = c.get('session');
   if (!session) throw unauthorized('Not logged in');
-  // Role *names* are deployment-configurable (ROLE_MEMBER/ROLE_ADMIN), so the client can't infer
+  // Role *names* are deployment-configurable (ALLOWED_ROLES/ADMIN_ROLES), so the client can't infer
   // these from session.roles itself; compute them here the same way roleGuard.ts does.
-  const isAdmin = session.roles.includes(c.env.ROLE_ADMIN);
-  const isMember = isAdmin || session.roles.includes(c.env.ROLE_MEMBER);
+  const { isAdmin, isMember } = consoleRoles(session.roles, c.env);
   return c.json({
     sub: session.sub,
     name: session.name,

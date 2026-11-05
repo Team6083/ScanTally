@@ -18,6 +18,11 @@ jobs:
 
       - run: npm ci
 
+      # Production dependencies only: the high advisories that remain are in dev tooling (wrangler,
+      # @cloudflare/vitest-pool-workers) and are left to Dependabot. Drop --omit=dev once they are clean.
+      - name: Audit dependencies
+        run: npm audit --omit=dev --audit-level=high
+
       - name: Typecheck
         run: npm run typecheck
 
