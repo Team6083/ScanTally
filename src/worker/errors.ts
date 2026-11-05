@@ -70,6 +70,15 @@ export async function readJson(c: Context): Promise<unknown> {
   }
 }
 
+/** For routes that read the body as text first (size check, optional body); same 400 as readJson. */
+export function parseJsonText(text: string): unknown {
+  try {
+    return JSON.parse(text);
+  } catch {
+    throw badRequest('invalid_request', 'Request body is not valid JSON');
+  }
+}
+
 export function handleError(err: unknown, c: Context): Response {
   if (err instanceof AppError) {
     return c.json(errorBody(err.code, err.message, err.details), err.status as 400);

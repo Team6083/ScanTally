@@ -398,3 +398,16 @@ describe('job mappings: global page, settings, deletion, external API', () => {
     expect((await get('/jobs/does-not-exist/mappings')).status).toBe(404);
   });
 });
+
+describe('malformed JSON in text-read bodies', () => {
+  it('answers 400 invalid_request for a non-JSON DELETE body on a job mapping', async () => {
+    const { job } = await seedJob();
+    const session = await admin();
+    const created = await addJobMapping(session, job.id, { barcode: '4710088410610', sku: 'SKU-DEL' });
+    expect(created.status).toBe(201);
+    const { id } = await created.json<{ id: string }>();
+    const res = await call(session, 'DELETE', `/api/console/jobs/${job.id}/mappings/${id}`, '{not json');
+    expect(res.status).toBe(400);
+    expect((await res.json<{ error: { code: string } }>()).error.code).toBe('invalid_request');
+  });
+});

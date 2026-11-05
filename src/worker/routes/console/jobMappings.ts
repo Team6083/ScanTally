@@ -1,6 +1,6 @@
 import { Hono, type Context } from 'hono';
 import type { AppBindings } from '../../app-context';
-import { badRequest, forbidden, missingRole, notFound, AppError, readJson } from '../../errors';
+import { badRequest, forbidden, missingRole, notFound, AppError, parseJsonText, readJson } from '../../errors';
 import { reauthenticateAndRecheck, requireRole, requireRoleFresh, sessionHasRole } from '../../roleGuard';
 import { requireJob } from './helpers';
 import {
@@ -237,7 +237,7 @@ export const jobMappingsRoutes = new Hono<AppBindings>()
     if (!existing) throw notFound('Mapping not found');
     // DELETE bodies are optional; the reason may also come as ?reason=.
     const text = await c.req.text();
-    const bodyReason = text ? jobMappingDeleteBody.parse(JSON.parse(text)).reason : undefined;
+    const bodyReason = text ? jobMappingDeleteBody.parse(parseJsonText(text)).reason : undefined;
     const reason = await confirmWrite(c, job, bodyReason ?? (c.req.query('reason')?.trim() || undefined));
     const session = c.get('session');
     if (!session) throw forbidden();

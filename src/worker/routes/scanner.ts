@@ -1,6 +1,6 @@
 import { Hono, type Context } from 'hono';
 import type { AppBindings } from '../app-context';
-import { AppError, badRequest, deviceRevoked, notFound, readJson } from '../errors';
+import { AppError, badRequest, deviceRevoked, notFound, parseJsonText, readJson } from '../errors';
 import { enforceBadTokenRateLimit } from '../rate-limit';
 import { hashToken } from '../../auth/scannerToken';
 import { getJobByTokenHash } from '../../db/jobs';
@@ -56,7 +56,7 @@ export const scannerRoutes = new Hono<AppBindings>()
     if (new TextEncoder().encode(rawText).length > MAX_BODY_BYTES) {
       throw new AppError(413, 'payload_too_large', 'Request body exceeds 64 KB');
     }
-    const body = eventsBody.parse(JSON.parse(rawText));
+    const body = eventsBody.parse(parseJsonText(rawText));
     const job = await resolveJobOrFail(c, body.token);
     c.set('logJobId', job.id);
 
