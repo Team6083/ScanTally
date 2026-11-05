@@ -5,6 +5,7 @@ import { getLocationPrefix, LOCATION_PREFIX_KEY, setSetting } from '../../../db/
 import { listMappings } from '../../../db/barcodeMappings';
 import { jobMappingsUsingPrefix } from '../../../db/jobBarcodeMappings';
 import { settingsBody } from '../../../shared/schemas/console';
+import { readJson } from '../../errors';
 
 export const settingsRoutes = new Hono<AppBindings>()
   .get('/', requireRole('admin'), async (c) => {
@@ -12,7 +13,7 @@ export const settingsRoutes = new Hono<AppBindings>()
   })
   .put('/', requireRoleFresh('admin'), async (c) => {
     const db = c.get('db');
-    const body = settingsBody.parse(await c.req.json());
+    const body = settingsBody.parse(await readJson(c));
     await setSetting(db, LOCATION_PREFIX_KEY, body.locationPrefix);
 
     const affected =

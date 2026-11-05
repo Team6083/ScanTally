@@ -1,6 +1,6 @@
 import { Hono, type Context } from 'hono';
 import type { AppBindings } from '../app-context';
-import { AppError, badRequest, deviceRevoked, notFound } from '../errors';
+import { AppError, badRequest, deviceRevoked, notFound, readJson } from '../errors';
 import { enforceBadTokenRateLimit } from '../rate-limit';
 import { hashToken } from '../../auth/scannerToken';
 import { getJobByTokenHash } from '../../db/jobs';
@@ -26,7 +26,7 @@ async function resolveJobOrFail(c: Context<AppBindings>, token: string): Promise
 
 export const scannerRoutes = new Hono<AppBindings>()
   .post('/session', async (c) => {
-    const body = sessionBody.parse(await c.req.json());
+    const body = sessionBody.parse(await readJson(c));
     const job = await resolveJobOrFail(c, body.token);
     c.set('logJobId', job.id);
 
@@ -315,7 +315,7 @@ export const scannerRoutes = new Hono<AppBindings>()
     });
   })
   .post('/undo-last', async (c) => {
-    const body = sessionBody.pick({ token: true, deviceId: true }).parse(await c.req.json());
+    const body = sessionBody.pick({ token: true, deviceId: true }).parse(await readJson(c));
     const job = await resolveJobOrFail(c, body.token);
     c.set('logJobId', job.id);
     const db = c.get('db');

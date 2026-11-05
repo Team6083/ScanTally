@@ -1,5 +1,7 @@
 import { SELF, env } from 'cloudflare:test';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { Hono } from 'hono';
+import { handleError } from '../../src/worker/errors';
 import { seedJob, sessionFor } from './helpers';
 
 /** The JSON lines the Worker wrote with console.log during the callback, parsed. */
@@ -119,10 +121,35 @@ describe('http_request access log', () => {
     expect(line.route).toBe('unmatched');
   });
 
-  it('logs a failing request too, and a 500 carries the request ID in the error log', async () => {
+  it('logs a failing request too', async () => {
     const logs = await captureLogs(async () => {
       await SELF.fetch('https://example.com/api/v1/jobs', { headers: { 'x-request-id': 'fail-1' } });
     });
     expect(accessLogs(logs)[0]).toMatchObject({ status: 401, route: '/api/v1/jobs', request_id: 'fail-1' });
+  });
+});
+
+describe('malformed JSON', () => {
+  it('answers 400 invalid_request when the request body is not JSON', async () => {
+    const res = await SELF.fetch('https://example.com/api/scan/session', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: '{not json',
+    });
+    expect(res.status).toBe(400);
+    const body = await res.json<{ error: { code: string } }>();
+    expect(body.error.code).toBe('invalid_request');
+  });
+
+  it('keeps a SyntaxError from server-side parsing a 500, not a client error', async () => {
+    const app = new Hono();
+    app.onError(handleError);
+    app.get('/boom', () => JSON.parse('{broken'));
+    const spy = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const res = await app.request('/boom');
+    spy.mockRestore();
+    expect(res.status).toBe(500);
+    const body = await res.json<{ error: { code: string } }>();
+    expect(body.error.code).toBe('internal_error');
   });
 });

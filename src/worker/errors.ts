@@ -61,6 +61,15 @@ function logError(c: Context, msg: string, fields: Record<string, unknown>): voi
   console.error(JSON.stringify({ msg, request_id: c.get('requestId') ?? null, ...fields }));
 }
 
+/** Parses the request body, turning malformed JSON into a 400 (other SyntaxErrors stay server errors). */
+export async function readJson(c: Context): Promise<unknown> {
+  try {
+    return await c.req.json();
+  } catch {
+    throw badRequest('invalid_request', 'Request body is not valid JSON');
+  }
+}
+
 export function handleError(err: unknown, c: Context): Response {
   if (err instanceof AppError) {
     return c.json(errorBody(err.code, err.message, err.details), err.status as 400);
@@ -68,9 +77,6 @@ export function handleError(err: unknown, c: Context): Response {
   if (err instanceof ZodError) {
     const fields = err.issues.map((i) => ({ field: i.path.join('.'), message: i.message }));
     return c.json(errorBody('invalid_request', 'Request validation failed', { fields }), 400);
-  }
-  if (err instanceof SyntaxError) {
-    return c.json(errorBody('invalid_request', 'Request body is not valid JSON'), 400);
   }
   if (err instanceof MissingConfigError) {
     logError(c, 'config_error', { key: err.key, reason: err.reason ?? 'missing' });

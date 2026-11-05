@@ -1,6 +1,6 @@
 import { Hono, type Context } from 'hono';
 import type { AppBindings } from '../../app-context';
-import { badRequest, forbidden, missingRole, notFound, AppError } from '../../errors';
+import { badRequest, forbidden, missingRole, notFound, AppError, readJson } from '../../errors';
 import { reauthenticateAndRecheck, requireRole, requireRoleFresh, sessionHasRole } from '../../roleGuard';
 import { requireJob } from './helpers';
 import {
@@ -94,7 +94,7 @@ export const jobMappingsRoutes = new Hono<AppBindings>()
     const db = c.get('db');
     const job = await requireJob(db, c.req.param('id'));
     assertCanWrite(c, job);
-    const body = jobMappingCreateBody.parse(await c.req.json());
+    const body = jobMappingCreateBody.parse(await readJson(c));
     const barcodeNorm = await checkBarcode(db, body.barcode);
     if (await getJobMappingByNorm(db, job.id, barcodeNorm)) {
       throw badRequest('duplicate_mapping', 'This job already has a mapping for this barcode');
@@ -170,7 +170,7 @@ export const jobMappingsRoutes = new Hono<AppBindings>()
   .post('/promote', requireRoleFresh('admin'), async (c) => {
     const db = c.get('db');
     const job = await requireJob(db, c.req.param('id'));
-    const body = promoteBody.parse(await c.req.json());
+    const body = promoteBody.parse(await readJson(c));
 
     const mappings = await getJobMappingsByIds(db, job.id, body.mappingIds);
     if (mappings.length !== new Set(body.mappingIds).size) throw notFound('Mapping not found');
@@ -222,7 +222,7 @@ export const jobMappingsRoutes = new Hono<AppBindings>()
     assertCanWrite(c, job);
     const existing = await getJobMapping(db, job.id, c.req.param('mappingId'));
     if (!existing) throw notFound('Mapping not found');
-    const { reason: bodyReason, ...changes } = jobMappingUpdateBody.parse(await c.req.json());
+    const { reason: bodyReason, ...changes } = jobMappingUpdateBody.parse(await readJson(c));
     const reason = await confirmWrite(c, job, bodyReason);
     const session = c.get('session');
     if (!session) throw forbidden();
