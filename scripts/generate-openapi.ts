@@ -1,6 +1,8 @@
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { stringify } from 'yaml';
 import { externalRoutes } from '../src/worker/routes/external';
+
+const OUTPUT = 'api/openapi.yaml';
 
 const document = externalRoutes.getOpenAPI31Document({
   openapi: '3.1.0',
@@ -11,7 +13,18 @@ const document = externalRoutes.getOpenAPI31Document({
   },
   servers: [{ url: '/api/v1' }],
 });
+const generated = stringify(document);
 
-mkdirSync('openapi', { recursive: true });
-writeFileSync('openapi/openapi.yaml', stringify(document), 'utf8');
-console.log('Wrote openapi/openapi.yaml');
+// `--check` is the CI mode: fail when the committed file no longer matches the routes' schemas.
+if (process.argv.includes('--check')) {
+  const committed = existsSync(OUTPUT) ? readFileSync(OUTPUT, 'utf8') : null;
+  if (committed !== generated) {
+    console.error(`${OUTPUT} is out of date. Run \`npm run openapi:generate\` and commit the result.`);
+    process.exit(1);
+  }
+  console.log(`${OUTPUT} is up to date`);
+} else {
+  mkdirSync('api', { recursive: true });
+  writeFileSync(OUTPUT, generated, 'utf8');
+  console.log(`Wrote ${OUTPUT}`);
+}

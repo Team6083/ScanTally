@@ -22,6 +22,7 @@
     "migrations:apply:local": "wrangler d1 migrations apply DB --local",
     "migrations:apply:remote": "wrangler d1 migrations apply DB --remote",
     "openapi:generate": "tsx scripts/generate-openapi.ts",
+    "openapi:check": "tsx scripts/generate-openapi.ts --check",
     "wrangler:types": "wrangler types --config wrangler.example.toml"
   },
   "dependencies": {
