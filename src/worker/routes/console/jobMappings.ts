@@ -1,6 +1,6 @@
 import { Hono, type Context } from 'hono';
 import type { AppBindings } from '../../app-context';
-import { badRequest, forbidden, notFound, AppError } from '../../errors';
+import { badRequest, forbidden, missingRole, notFound, AppError } from '../../errors';
 import { reauthenticateAndRecheck, requireRole, requireRoleFresh, sessionHasRole } from '../../roleGuard';
 import { requireJob } from './helpers';
 import {
@@ -36,7 +36,7 @@ import type { Db } from '../../../db/client';
  */
 function assertCanWrite(c: Context<AppBindings>, job: JobsTable): void {
   const role = job.status === 'closed' ? 'admin' : 'member';
-  if (!sessionHasRole(c, role)) throw forbidden(`Requires the ${role} role`);
+  if (!sessionHasRole(c, role)) throw missingRole(`Requires the ${role} role`);
 }
 
 async function confirmWrite(
@@ -47,7 +47,7 @@ async function confirmWrite(
 ): Promise<string | null> {
   const closed = job.status === 'closed';
   if (closed && !reason) throw badRequest('reason_required', 'A reason is required to change the mappings of a closed job');
-  if (options.alsoGlobal && !sessionHasRole(c, 'admin')) throw forbidden('Adding to the global mappings requires the admin role');
+  if (options.alsoGlobal && !sessionHasRole(c, 'admin')) throw missingRole('Adding to the global mappings requires the admin role');
   // Closed-job corrections and anything touching the global table are high-risk operations.
   if (closed || options.alsoGlobal) await reauthenticateAndRecheck(c, 'admin');
   return reason ?? null;
@@ -102,7 +102,7 @@ export const jobMappingsRoutes = new Hono<AppBindings>()
 
     let globalExists = false;
     if (body.alsoGlobal) {
-      if (!sessionHasRole(c, 'admin')) throw forbidden('Adding to the global mappings requires the admin role');
+      if (!sessionHasRole(c, 'admin')) throw missingRole('Adding to the global mappings requires the admin role');
       const global = await getMappingByNorm(db, barcodeNorm);
       if (global && global.sku !== body.sku) {
         throw new AppError(409, 'global_mapping_exists', `A global mapping for this barcode already points to ${global.sku}`);

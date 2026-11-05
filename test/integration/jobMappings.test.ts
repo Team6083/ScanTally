@@ -278,9 +278,9 @@ describe('job mappings: promote to global', () => {
 
     const conflict = await call(a, 'POST', path, { mappingIds: [keepId, replaceId, freshId] });
     expect(conflict.status).toBe(409);
-    const body = await conflict.json<{ error: { code: string }; conflicts: Array<{ mappingId: string; jobSku: string; globalSku: string }> }>();
+    const body = await conflict.json<{ error: { code: string; details: { conflicts: Array<{ mappingId: string; jobSku: string; globalSku: string }> } } }>();
     expect(body.error.code).toBe('promote_conflict');
-    expect(body.conflicts.map((c) => [c.mappingId, c.jobSku, c.globalSku]).sort()).toEqual(
+    expect(body.error.details.conflicts.map((c) => [c.mappingId, c.jobSku, c.globalSku]).sort()).toEqual(
       [[keepId, 'JOB-1', 'GLOBAL-1'], [replaceId, 'JOB-2', 'GLOBAL-2']].sort(),
     );
     expect(await testDb().selectFrom('barcode_mappings').select('id').where('barcode_norm', '=', '7312').executeTakeFirst()).toBeUndefined();

@@ -7,6 +7,10 @@ export interface Env {
   RATE_LIMIT_SCAN: RateLimit;
   RATE_LIMIT_BAD_TOKEN: RateLimit;
 
+  /** Release version and git commit of this deploy, injected by the deploy workflow; echoed in X-App-Version / X-App-Commit. */
+  APP_VERSION?: string;
+  APP_COMMIT?: string;
+
   PUBLIC_BASE_URL: string;
   OIDC_ISSUER: string;
   OIDC_CLIENT_ID: string;

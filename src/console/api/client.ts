@@ -5,7 +5,7 @@ export class ApiError extends Error {
     public readonly status: number,
     public readonly code: string,
     message: string,
-    /** Extra top-level fields of the error body (e.g. `conflicts` on a 409 promote_conflict). */
+    /** The `details` member of the error body (e.g. `conflicts` on a 409 promote_conflict). */
     public readonly details: Record<string, unknown> = {},
   ) {
     super(message);
@@ -28,10 +28,10 @@ async function parseJsonOrThrow<T>(res: Response): Promise<T> {
   let message = `Request failed with status ${res.status}`;
   let details: Record<string, unknown> = {};
   try {
-    const { error, ...rest } = (await res.json()) as ApiErrorBody & Record<string, unknown>;
+    const { error } = (await res.json()) as ApiErrorBody;
     code = error.code;
     message = error.message;
-    details = rest;
+    details = error.details ?? {};
   } catch {
     // body wasn't JSON; keep the generic message
   }

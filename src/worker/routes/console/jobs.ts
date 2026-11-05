@@ -1,6 +1,6 @@
 import { Hono, type Context } from 'hono';
 import type { AppBindings } from '../../app-context';
-import { badRequest, forbidden, invalidTransition, notFound } from '../../errors';
+import { badRequest, forbidden, invalidTransition, missingRole, notFound } from '../../errors';
 import { reauthenticateAndRecheck, requireRole, requireRoleFresh, sessionHasRole } from '../../roleGuard';
 import { jobDto, requireJob } from './helpers';
 import { jobMappingsRoutes } from './jobMappings';
@@ -187,7 +187,7 @@ export const jobsRoutes = new Hono<AppBindings>()
     const session = c.get('session');
     if (!session) throw forbidden();
     const requiredRole = lateDecisionRequiredRole(job.status);
-    if (!sessionHasRole(c, requiredRole)) throw forbidden(`Requires the ${requiredRole} role`);
+    if (!sessionHasRole(c, requiredRole)) throw missingRole(`Requires the ${requiredRole} role`);
 
     const body = lateDecisionsBody.parse(await c.req.json());
     // Deciding late events on a finished job changes its frozen result, i.e. it is a correction.

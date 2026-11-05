@@ -140,5 +140,5 @@ export type MappingUpdateBody = z.infer<typeof mappingUpdateBody>;
 export type SettingsBody = z.infer<typeof settingsBody>;
 
 export interface ApiErrorBody {
-  error: { code: string; message: string };
+  error: { code: string; message: string; details?: Record<string, unknown> };
 }

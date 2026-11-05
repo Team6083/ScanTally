@@ -4,7 +4,7 @@ import { createDb } from '../db/client';
 import { assertEnv, type Env } from '../shared/env';
 import { deleteUnrefreshableSessions } from '../db/sessions';
 import { handleError } from './errors';
-import { requestLogging } from './logging';
+import { requestObservability } from './logging';
 import { securityHeaders, scannerRouteHeaders, consoleRouteHeaders } from './security-headers';
 import { scanRateLimit } from './rate-limit';
 import { authRoutes } from './routes/auth';
@@ -14,13 +14,13 @@ import { externalRoutes } from './routes/external';
 
 const app = new Hono<AppBindings>();
 
+app.use('*', requestObservability);
 app.use('*', securityHeaders);
 app.use('*', async (c, next) => {
   assertEnv(c.env);
   c.set('db', createDb(c.env.DB));
   await next();
 });
-app.use('*', requestLogging);
 
 app.use('/api/scan/*', scannerRouteHeaders);
 app.use('/api/scan/*', scanRateLimit);

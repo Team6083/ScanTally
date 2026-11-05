@@ -52,7 +52,7 @@ export interface StateResponse {
 }
 
 export interface ApiErrorBody {
-  error: { code: string; message: string };
+  error: { code: string; message: string; details?: Record<string, unknown> };
 }
 
 /** Why an event was moved out of the delivery queue: the server answered with a permanent 4xx. */

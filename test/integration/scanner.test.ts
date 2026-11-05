@@ -111,6 +111,7 @@ describe('scanner API', () => {
 
     const res = await SELF.fetch(`https://example.com/api/scan/state?token=${token}&deviceId=device-1`);
     expect(res.status).toBe(403);
+    expect((await res.json<{ error: { code: string } }>()).error.code).toBe('device_revoked');
   });
 });
 

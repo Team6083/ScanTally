@@ -71,6 +71,8 @@ npx wrangler deploy
 
 The runtime secrets (`OIDC_CLIENT_SECRET`, `SESSION_SIGNING_KEY`, `OAUTH_STATE_KEY`, `TOKEN_ENC_KEY`) are set once with `wrangler secret put` and persist on the Worker, so CI doesn't need them. The job uses a `cf-production` environment, so you can require reviewer approval for each deploy. Since migrations run before the new code goes live, keep them backward compatible with the previous Worker version.
 
+The workflow passes `--var APP_VERSION:<package.json version> --var APP_COMMIT:<tested commit SHA>` to `wrangler deploy`; they become the `X-App-Version` and `X-App-Commit` response headers, so nothing needs adding to `WRANGLER_TOML`. A manual `npx wrangler deploy` without those flags serves `unknown` for both. Each request also logs one `http_request` JSON line (`method`, `route` pattern, `status`, `duration_ms`, `request_id`); there is no health endpoint, so nothing is excluded from it.
+
 `wrangler.example.toml` also defines an hourly Cron Trigger (`[triggers]`) that removes console sessions that can no longer be refreshed. Keep it in your `wrangler.toml`.
 
 The `[[ratelimits]]` bindings in `wrangler.example.toml` throttle `/api/scan/*` per client IP (120 requests/minute, and 10/minute for invalid tokens). Cloudflare WAF rate-limiting rules in front are a sensible extra layer. Back up D1 with Time Travel or `wrangler d1 export`.
@@ -91,24 +93,24 @@ The scanner must act as a keyboard wedge: keyboard output enabled, **Enter** as 
 
 ## External API
 
-Authenticate with `Authorization: Bearer <access token>` obtained from your IdP via client-credentials. Errors use `{ "error": { "code", "message" } }`; lists use opaque cursors.
+Authenticate with `Authorization: Bearer <access token>` obtained from your IdP via client-credentials. Errors use `{ "error": { "code", "message", "details" } }` (`details` only when there is extra data; field errors of a `400 invalid_request` are in `details.fields`); lists use opaque cursors. Query parameters and JSON fields are camelCase. Every response, errors included, carries `X-App-Version`, `X-App-Commit` and `X-Request-ID` (a caller-supplied `X-Request-ID` of up to 128 letters, digits, `.`, `_`, `-` is echoed back; otherwise one is generated).
 
 | Endpoint | Purpose |
 | --- | --- |
-| `GET /api/v1/jobs` | Jobs ordered by `updated_at` (`status`, `updated_since`, `include_archived`, `cursor`, `limit`) |
+| `GET /api/v1/jobs` | Jobs ordered by `updatedAt` (`status`, `updatedSince`, `includeArchived`, `cursor`, `limit`) |
 | `GET /api/v1/jobs/:id` | Job info |
 | `GET /api/v1/jobs/:id/summary` | Per-SKU and unknown-barcode totals, each barcode with its resolution source (`job_mapping`, `global_mapping`, `sku_ref`); `frozen: true` for closed jobs |
 | `GET /api/v1/jobs/:id/mappings` | Mappings that apply only to this job |
 | `GET /api/v1/jobs/:id/events` | Raw events, ordered by server receive time |
 | `GET /api/v1/deletions?since=` | Tombstones for deleted jobs |
 | `GET /api/v1/mappings`, `GET /api/v1/skus` | Global barcode mappings and SKU reference list |
-| `GET /api/v1/changes?after_seq=` | Raw change log |
+| `GET /api/v1/changes?afterSeq=` | Raw change log |
 
-Suggested sync loop: poll `/jobs?updated_since=<last sync>` and `/deletions?since=<last sync>`, then fetch `/jobs/:id/summary` for each job that changed. `updated_since` is inclusive, so de-duplicate by ID.
+Suggested sync loop: poll `/jobs?updatedSince=<last sync>` and `/deletions?since=<last sync>`, then fetch `/jobs/:id/summary` for each job that changed. `updatedSince` is inclusive, so de-duplicate by ID.
 
 ```sh
 curl -H "Authorization: Bearer $TOKEN" \
-  "https://your-host/api/v1/jobs?updated_since=2026-10-01T00:00:00Z"
+  "https://your-host/api/v1/jobs?updatedSince=2026-10-01T00:00:00Z"
 ```
 
 ## Development

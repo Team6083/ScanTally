@@ -64,9 +64,15 @@ jobs:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
 
+      # X-App-Version / X-App-Commit come from these two vars, which override any same-named entry
+      # in WRANGLER_TOML. The commit is the one CI tested, not the tip of main at deploy time.
       - name: Deploy
         if: steps.creds.outputs.enabled == 'true'
-        run: npx wrangler deploy
+        run: |
+          npx wrangler deploy \
+            --var "APP_VERSION:$(node -p "require('./package.json').version")" \
+            --var "APP_COMMIT:$COMMIT_SHA"
         env:
+          COMMIT_SHA: ${{ github.event.workflow_run.head_sha || github.sha }}
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}

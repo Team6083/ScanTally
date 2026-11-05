@@ -82,7 +82,7 @@ describe('login profile photo', () => {
   });
 });
 
-// The callback answers every token failure with the same 401 "unauthorized", so these tests cannot
+// The callback answers every token failure with the same 401 "unauthenticated", so these tests cannot
 // tell which check fired; test/unit/oidcTokens.test.ts asserts each check individually.
 describe('login token validation', () => {
   async function sessionCount(sub: string) {
@@ -120,7 +120,7 @@ describe('login token validation', () => {
       { redirect: 'manual', headers: { cookie: `st_oauth=${cookie}` } },
     );
     expect(res.status).toBe(400);
-    expect((await res.json<{ error: { code: string } }>()).error.code).toBe('invalid_callback');
+    expect((await res.json<{ error: { code: string } }>()).error.code).toBe('invalid_request');
     expect(await sessionCount('old-sub')).toBe(0);
   });
 

@@ -2,7 +2,7 @@ import { SELF, env } from 'cloudflare:test';
 import { inject } from 'vitest';
 import { describe, expect, it } from 'vitest';
 import { importJWK, SignJWT } from 'jose';
-import { seedJob } from './helpers';
+import { seedJob, testDb } from './helpers';
 import { roleClaims } from './roleClaims';
 
 async function mintToken(roles: string[]) {
@@ -22,6 +22,7 @@ describe('external API v1', () => {
   it('rejects requests without a bearer token', async () => {
     const res = await SELF.fetch('https://example.com/api/v1/jobs');
     expect(res.status).toBe(401);
+    expect((await res.json<{ error: { code: string } }>()).error.code).toBe('unauthenticated');
   });
 
   it('rejects a validly-signed token missing the API role', async () => {
@@ -30,6 +31,34 @@ describe('external API v1', () => {
       headers: { authorization: `Bearer ${token}` },
     });
     expect(res.status).toBe(403);
+    expect((await res.json<{ error: { code: string } }>()).error.code).toBe('missing_role');
+  });
+
+  it('takes camelCase query parameters and ignores the old snake_case names', async () => {
+    const old = await seedJob({ name: 'Old job' });
+    const db = testDb();
+    await db.updateTable('jobs').set({ updated_at: '2020-01-01T00:00:00.000Z', archived: 1 }).where('id', '=', old.job.id).execute();
+    await seedJob({ name: 'Fresh job' });
+    const token = await mintToken([env.API_READ_ROLES]);
+    const list = async (query: string) => {
+      const res = await SELF.fetch(`https://example.com/api/v1/jobs?${query}`, { headers: { authorization: `Bearer ${token}` } });
+      expect(res.status).toBe(200);
+      return (await res.json<{ jobs: Array<{ id: string }> }>()).jobs.map((j) => j.id);
+    };
+    expect(await list('includeArchived=true')).toContain(old.job.id);
+    expect(await list('includeArchived=false')).not.toContain(old.job.id);
+    expect(await list('include_archived=true')).not.toContain(old.job.id);
+    expect(await list('includeArchived=true&updatedSince=2021-01-01T00:00:00Z')).not.toContain(old.job.id);
+    expect(await list('includeArchived=true&updated_since=2021-01-01T00:00:00Z')).toContain(old.job.id);
+  });
+
+  it('answers a bad query value with invalid_request and details.fields', async () => {
+    const token = await mintToken([env.API_READ_ROLES]);
+    const res = await SELF.fetch('https://example.com/api/v1/jobs?status=bogus', { headers: { authorization: `Bearer ${token}` } });
+    expect(res.status).toBe(400);
+    const body = await res.json<{ error: { code: string; details: { fields: Array<{ field: string }> } } }>();
+    expect(body.error.code).toBe('invalid_request');
+    expect(body.error.details.fields.map((f) => f.field)).toContain('status');
   });
 
   it('accepts a token with the API role and lists jobs', async () => {

@@ -1,6 +1,6 @@
 import { Hono, type Context } from 'hono';
 import type { AppBindings } from '../app-context';
-import { AppError, badRequest, forbidden, notFound } from '../errors';
+import { AppError, badRequest, deviceRevoked, notFound } from '../errors';
 import { enforceBadTokenRateLimit } from '../rate-limit';
 import { hashToken } from '../../auth/scannerToken';
 import { getJobByTokenHash } from '../../db/jobs';
@@ -32,7 +32,7 @@ export const scannerRoutes = new Hono<AppBindings>()
 
     const db = c.get('db');
     const existingDevice = await getDevice(db, job.id, body.deviceId);
-    if (existingDevice?.revoked_at) throw forbidden('device_revoked');
+    if (existingDevice?.revoked_at) throw deviceRevoked();
 
     const now = new Date().toISOString();
     await upsertDeviceOnJoin(db, {
@@ -62,7 +62,7 @@ export const scannerRoutes = new Hono<AppBindings>()
 
     const db = c.get('db');
     const device = await getDevice(db, job.id, body.deviceId);
-    if (device?.revoked_at) throw forbidden('device_revoked');
+    if (device?.revoked_at) throw deviceRevoked();
 
     const now = new Date().toISOString();
     const late = isLateArrival(job.status);
@@ -272,14 +272,14 @@ export const scannerRoutes = new Hono<AppBindings>()
   .get('/state', async (c) => {
     const token = c.req.query('token');
     const deviceId = c.req.query('deviceId');
-    if (!token || !deviceId) throw badRequest('missing_params', 'token and deviceId are required');
+    if (!token || !deviceId) throw badRequest('invalid_request', 'token and deviceId are required');
 
     const job = await resolveJobOrFail(c, token);
     c.set('logJobId', job.id);
     const db = c.get('db');
 
     const device = await getDevice(db, job.id, deviceId);
-    if (device?.revoked_at) throw forbidden('device_revoked');
+    if (device?.revoked_at) throw deviceRevoked();
 
     const recent = await lastEventsForDevice(db, job.id, deviceId, 10);
     const allVoids = (await listAllEvents(db, job.id)).filter((e) => e.kind === 'void');
@@ -321,7 +321,7 @@ export const scannerRoutes = new Hono<AppBindings>()
     const db = c.get('db');
 
     const device = await getDevice(db, job.id, body.deviceId);
-    if (device?.revoked_at) throw forbidden('device_revoked');
+    if (device?.revoked_at) throw deviceRevoked();
 
     const target = await lastNonVoidedScanForDevice(db, job.id, body.deviceId);
     if (!target) throw notFound('No scan to undo');
