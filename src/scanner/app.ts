@@ -5,13 +5,13 @@ import type { Queue } from './lib/queue';
 import { uuidV4 } from './lib/uuid';
 import { playKnownSound, playRejectedSound, playUnknownSound, unlockAudio } from './lib/audio';
 import { vibrateKnown, vibrateRejected, vibrateUnknown } from './lib/vibrate';
+import { applyStaticTranslations, initI18n, t } from './i18n';
 import { SyncLoop } from './sync';
 import { StatePoller } from './poll';
 import * as ui from './ui';
 import type { RecentDisplayItem } from './ui';
 import type { EventResult, JobStatus, QueuedEvent, Resolution, StateResponse } from './types';
 
-const REJECTED_MESSAGE = 'This scanner session is no longer valid. Please scan a new QR code to continue.';
 const UNDO_CONFIRM_WINDOW_MS = 4000;
 const RECENT_MAP_LIMIT = 50;
 const SCAN_DEBOUNCE_MS = 100;
@@ -88,9 +88,12 @@ class ScannerApp {
   private readonly recentMap = new Map<string, LocalRecentEntry>();
 
   async init(): Promise<void> {
+    initI18n();
+    applyStaticTranslations();
+    ui.setFailedCount(0);
     const token = parseToken();
     if (!token) {
-      ui.showFullScreenMessage(REJECTED_MESSAGE);
+      ui.showFullScreenMessage(t('scanner.rejectedSession'));
       return;
     }
     this.token = token;
@@ -116,7 +119,7 @@ class ScannerApp {
       this.jobStatus = session.status;
       ui.setBanner(session.jobName, session.status);
     } catch {
-      ui.showFullScreenMessage(REJECTED_MESSAGE);
+      ui.showFullScreenMessage(t('scanner.rejectedSession'));
       return;
     }
 
@@ -161,7 +164,7 @@ class ScannerApp {
         return await postSession(this.token, this.deviceId, this.scannerName);
       } catch (err) {
         if (err instanceof ApiError && (err.status === 403 || err.status === 404)) throw err;
-        ui.showFeedback('queued', 'Connecting…', '', '');
+        ui.showFeedback('queued', t('scanner.feedback.connecting'), '', '');
         await delay(backoffMs);
         backoffMs = Math.min(backoffMs * 2, 30000);
       }
@@ -207,7 +210,7 @@ class ScannerApp {
       if (this.terminated) return;
       this.overlayOpen = true;
       this.qtyOverlayMode = 'pending';
-      ui.setQtyOverlayTitle('Quantity for next scan');
+      ui.setQtyOverlayTitle(t('scanner.qtyOverlay.titleNext'));
       this.qtyInput.value = this.pendingQuantity !== null ? String(this.pendingQuantity) : '';
       ui.showOverlay('qty-overlay');
       this.qtyInput.focus();
@@ -219,7 +222,7 @@ class ScannerApp {
       if (this.rejectIfJobLocked(target.barcode ?? '')) return;
       this.overlayOpen = true;
       this.qtyOverlayMode = 'editLast';
-      ui.setQtyOverlayTitle(`Edit quantity for "${target.barcode ?? ''}"`);
+      ui.setQtyOverlayTitle(t('scanner.qtyOverlay.titleEdit', { barcode: target.barcode ?? '' }));
       this.qtyInput.value = String(target.quantity ?? 1);
       ui.showOverlay('qty-overlay');
       this.qtyInput.focus();
@@ -350,7 +353,12 @@ class ScannerApp {
    * belong in the console's audited, admin-only Corrections flow. */
   private rejectIfJobLocked(barcodeForFeedback: string): boolean {
     if (this.jobStatus !== 'paused' && this.jobStatus !== 'closed') return false;
-    ui.showFeedback('rejected', this.jobStatus === 'paused' ? 'Job is paused' : 'Job is closed', barcodeForFeedback, '');
+    ui.showFeedback(
+      'rejected',
+      this.jobStatus === 'paused' ? t('scanner.feedback.jobPaused') : t('scanner.feedback.jobClosed'),
+      barcodeForFeedback,
+      '',
+    );
     playRejectedSound();
     vibrateRejected();
     ui.focusScanInput();
@@ -381,7 +389,7 @@ class ScannerApp {
     this.lastFeedbackEventId = id;
     this.pendingQuantity = null;
     ui.setQtyPending(null);
-    ui.showFeedback('queued', 'Queued', barcode, '');
+    ui.showFeedback('queued', t('scanner.feedback.queued'), barcode, '');
     this.renderRecent();
     this.updateUndoButton();
 
@@ -495,7 +503,7 @@ class ScannerApp {
     this.lastFeedbackEventId = scanId;
 
     this.trimRecentMap();
-    ui.showFeedback('queued', 'Queued', target.barcode ?? '', '');
+    ui.showFeedback('queued', t('scanner.feedback.queued'), target.barcode ?? '', '');
     this.renderRecent();
     this.updateUndoButton();
 
@@ -589,7 +597,7 @@ class ScannerApp {
     } catch {
       copied = this.execCopy(json);
     }
-    if (copied) ui.showFeedback('queued', 'Copied failed scans', '', '');
+    if (copied) ui.showFeedback('queued', t('scanner.feedback.copiedFailed'), '', '');
     else ui.showFailedText(json);
   }
 
@@ -638,13 +646,13 @@ class ScannerApp {
     ui.hideOverlay('qty-overlay');
     ui.hideOverlay('name-overlay');
     ui.hideOverlay('menu-overlay');
-    ui.showFullScreenMessage(REJECTED_MESSAGE);
+    ui.showFullScreenMessage(t('scanner.rejectedSession'));
   }
 
   private applyFeedback(entry: LocalRecentEntry): void {
     if (entry.kind === 'void') return;
     if (entry.status === 'rejected') {
-      ui.showFeedback('rejected', 'Rejected', entry.barcode ?? '', '');
+      ui.showFeedback('rejected', t('scanner.feedback.rejected'), entry.barcode ?? '', '');
       playRejectedSound();
       vibrateRejected();
       return;
@@ -653,15 +661,20 @@ class ScannerApp {
     if (!r || !r.sku) {
       ui.showFeedback(
         'unknown',
-        'Unknown barcode',
+        t('scanner.feedback.unknownBarcode'),
         entry.barcode ?? '',
-        entry.skuTotal != null ? `Total ${entry.skuTotal}` : '',
+        entry.skuTotal != null ? t('scanner.feedback.unknownDetail', { total: entry.skuTotal }) : '',
       );
       playUnknownSound();
       vibrateUnknown();
       return;
     }
-    ui.showFeedback('known', r.name || r.sku, r.sku, `Qty +${entry.quantity ?? 1} · Total ${entry.skuTotal ?? 0}`);
+    ui.showFeedback(
+      'known',
+      r.name || r.sku,
+      r.sku,
+      t('scanner.feedback.knownDetail', { qty: entry.quantity ?? 1, total: entry.skuTotal ?? 0 }),
+    );
     playKnownSound();
     vibrateKnown();
   }
@@ -685,17 +698,17 @@ class ScannerApp {
   private formatDisplayItem(e: LocalRecentEntry): RecentDisplayItem {
     let label: string;
     if (e.kind === 'void') {
-      label = `Void — ${e.barcode ?? ''}`;
+      label = t('scanner.recent.void', { barcode: e.barcode ?? '' });
     } else if (e.status === 'queued') {
-      label = `${e.barcode ?? ''} (queued)`;
+      label = t('scanner.recent.queued', { barcode: e.barcode ?? '' });
     } else if (e.status === 'failed') {
-      label = `${e.barcode ?? ''} (failed)`;
+      label = t('scanner.recent.failed', { barcode: e.barcode ?? '' });
     } else if (e.status === 'rejected') {
-      label = `${e.barcode ?? ''} (rejected)`;
+      label = t('scanner.recent.rejected', { barcode: e.barcode ?? '' });
     } else if (e.resolution && e.resolution.sku) {
       label = e.resolution.name ? `${e.resolution.sku} ${e.resolution.name}` : e.resolution.sku;
     } else {
-      label = `${e.barcode ?? ''} (unknown)`;
+      label = t('scanner.recent.unknown', { barcode: e.barcode ?? '' });
     }
     const qtyLabel = e.kind === 'scan' && e.quantity ? `×${e.quantity}` : '';
     return { id: e.id, label, qtyLabel, voided: e.voided };

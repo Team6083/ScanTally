@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { useTranslation } from 'react-i18next';
 import { useNavigate } from 'react-router-dom';
 import {
   Button,
@@ -22,15 +23,18 @@ import { QueryState } from '../components/QueryState';
 import { useCreateJob, useJobsList } from '../hooks/useJobs';
 import type { JobListItem, JobStatus } from '../api/types';
 
-const columns: Column<JobListItem>[] = [
-  { dataKey: 'name', header: 'Name', sortable: true, render: (j) => j.name },
-  { dataKey: 'status', header: 'Status', sortable: true, render: (j) => <StatusBadge status={j.status} /> },
-  { dataKey: 'createdByName', header: 'Created by', render: (j) => j.createdByName },
-  { dataKey: 'createdAt', header: 'Created', sortable: true, render: (j) => new Date(j.createdAt).toLocaleString() },
-  { dataKey: 'updatedAt', header: 'Updated', sortable: true, render: (j) => new Date(j.updatedAt).toLocaleString() },
-  { dataKey: 'totalUnits', header: 'Total units', sortable: true, render: (j) => j.totalUnits },
-  { dataKey: 'unknownCount', header: 'Unknown', sortable: true, render: (j) => j.unknownCount },
-];
+function useColumns(): Column<JobListItem>[] {
+  const { t } = useTranslation();
+  return [
+    { dataKey: 'name', header: t('console.fields.name'), sortable: true, render: (j) => j.name },
+    { dataKey: 'status', header: t('console.fields.status'), sortable: true, render: (j) => <StatusBadge status={j.status} /> },
+    { dataKey: 'createdByName', header: t('console.jobs.columns.createdBy'), render: (j) => j.createdByName },
+    { dataKey: 'createdAt', header: t('console.jobs.columns.created'), sortable: true, render: (j) => new Date(j.createdAt).toLocaleString() },
+    { dataKey: 'updatedAt', header: t('console.jobs.columns.updated'), sortable: true, render: (j) => new Date(j.updatedAt).toLocaleString() },
+    { dataKey: 'totalUnits', header: t('console.jobs.columns.totalUnits'), sortable: true, render: (j) => j.totalUnits },
+    { dataKey: 'unknownCount', header: t('console.jobs.columns.unknown'), sortable: true, render: (j) => j.unknownCount },
+  ];
+}
 
 function sortingFn(a: JobListItem, b: JobListItem, [key, order]: [string, 1 | -1]): number {
   const av = a[key as keyof JobListItem];
@@ -40,6 +44,8 @@ function sortingFn(a: JobListItem, b: JobListItem, [key, order]: [string, 1 | -1
 }
 
 export default function JobsListPage() {
+  const { t } = useTranslation();
+  const columns = useColumns();
   const [status, setStatus] = useState<JobStatus | ''>('');
   const [archived, setArchived] = useState(false);
   const [search, setSearch] = useState('');
@@ -51,13 +57,13 @@ export default function JobsListPage() {
   return (
     <>
       <PageHeader
-        title="Jobs"
+        title={t('console.jobs.title')}
         actions={
           <Button size="sm" onClick={() => setCreateOpen(true)}>
             <Icon>
               <LuPlus />
             </Icon>
-            Create job
+            {t('console.jobs.create')}
           </Button>
         }
       />
@@ -65,20 +71,20 @@ export default function JobsListPage() {
       <HStack mb={4} gap={3} flexWrap="wrap">
         <NativeSelect.Root size="sm" width="40">
           <NativeSelect.Field value={status} onChange={(e) => setStatus(e.target.value as JobStatus | '')}>
-            <option value="">All statuses</option>
-            <option value="open">Open</option>
-            <option value="paused">Paused</option>
-            <option value="closed">Closed</option>
+            <option value="">{t('console.jobs.allStatuses')}</option>
+            <option value="open">{t('console.status.open')}</option>
+            <option value="paused">{t('console.status.paused')}</option>
+            <option value="closed">{t('console.status.closed')}</option>
           </NativeSelect.Field>
           <NativeSelect.Indicator />
         </NativeSelect.Root>
 
-        <Input size="sm" maxW="xs" placeholder="Search by name" value={search} onChange={(e) => setSearch(e.target.value)} />
+        <Input size="sm" maxW="xs" placeholder={t('console.jobs.searchPlaceholder')} value={search} onChange={(e) => setSearch(e.target.value)} />
 
         <Switch.Root size="sm" checked={archived} onCheckedChange={(d) => setArchived(d.checked)}>
           <Switch.HiddenInput />
           <Switch.Control />
-          <Switch.Label>Show archived</Switch.Label>
+          <Switch.Label>{t('console.jobs.showArchived')}</Switch.Label>
         </Switch.Root>
       </HStack>
 
@@ -89,7 +95,7 @@ export default function JobsListPage() {
           keyFn={(j) => j.id}
           sortingFn={sortingFn}
           defaultSortBy={['updatedAt', -1]}
-          emptyMessage="No jobs match these filters."
+          emptyMessage={t('console.jobs.empty')}
           onRowClick={(j) => navigate(`/jobs/${j.id}`)}
         />
       </QueryState>
@@ -101,6 +107,7 @@ export default function JobsListPage() {
 
 function CreateJobDialog(props: { open: boolean; onOpenChange: (open: boolean) => void }) {
   const { open, onOpenChange } = props;
+  const { t } = useTranslation();
   const [name, setName] = useState('');
   const [description, setDescription] = useState('');
   const [normalizeUpcEan, setNormalizeUpcEan] = useState(false);
@@ -127,23 +134,23 @@ function CreateJobDialog(props: { open: boolean; onOpenChange: (open: boolean) =
         <Dialog.Positioner>
           <Dialog.Content>
             <Dialog.Header>
-              <Dialog.Title>Create job</Dialog.Title>
+              <Dialog.Title>{t('console.jobs.create')}</Dialog.Title>
             </Dialog.Header>
             <Dialog.Body>
               <Field.Root required mb={4}>
                 <Field.Label>
-                  Name <Field.RequiredIndicator />
+                  {t('console.fields.name')} <Field.RequiredIndicator />
                 </Field.Label>
                 <Input value={name} onChange={(e) => setName(e.target.value)} maxLength={120} />
               </Field.Root>
               <Field.Root mb={4}>
-                <Field.Label>Description</Field.Label>
+                <Field.Label>{t('console.jobs.createDialog.description')}</Field.Label>
                 <Textarea value={description} onChange={(e) => setDescription(e.target.value)} maxLength={2000} />
               </Field.Root>
               <Switch.Root checked={normalizeUpcEan} onCheckedChange={(d) => setNormalizeUpcEan(d.checked)}>
                 <Switch.HiddenInput />
                 <Switch.Control />
-                <Switch.Label>Normalize UPC-A to EAN-13 for matching</Switch.Label>
+                <Switch.Label>{t('console.jobs.normalizeUpcEan')}</Switch.Label>
               </Switch.Root>
               {createJob.error && (
                 <Field.Root invalid mt={3}>
@@ -154,7 +161,7 @@ function CreateJobDialog(props: { open: boolean; onOpenChange: (open: boolean) =
             <Dialog.Footer>
               <ButtonGroup size="sm">
                 <Button variant="outline" onClick={() => onOpenChange(false)}>
-                  Cancel
+                  {t('common.cancel')}
                 </Button>
                 <Button
                   loading={createJob.isPending}
@@ -171,7 +178,7 @@ function CreateJobDialog(props: { open: boolean; onOpenChange: (open: boolean) =
                     )
                   }
                 >
-                  Create
+                  {t('console.jobs.createDialog.submit')}
                 </Button>
               </ButtonGroup>
             </Dialog.Footer>

@@ -1,3 +1,4 @@
+import { useTranslation } from 'react-i18next';
 import { Outlet, useLocation, useNavigate, useParams } from 'react-router-dom';
 import { Badge, Button, HStack, Icon, Menu, Portal, Stack, Tabs } from '@chakra-ui/react';
 import { LuArrowLeft, LuChevronDown, LuDownload } from 'react-icons/lu';
@@ -10,16 +11,17 @@ import { useSession } from '../hooks/useSession';
 import { exportJobEventsCsv, exportJobSummaryCsv } from '../api/jobs';
 
 const TABS = [
-  { value: 'qr', label: 'Scanner QR' },
-  { value: 'summary', label: 'Live summary' },
-  { value: 'mappings', label: 'Job mappings' },
-  { value: 'events', label: 'Events' },
-  { value: 'devices', label: 'Devices' },
-  { value: 'status', label: 'Status & admin' },
-  { value: 'corrections', label: 'Corrections', closedOnly: true },
-];
+  { value: 'qr', labelKey: 'console.job.tabs.qr' },
+  { value: 'summary', labelKey: 'console.job.tabs.summary' },
+  { value: 'mappings', labelKey: 'console.job.tabs.mappings' },
+  { value: 'events', labelKey: 'console.job.tabs.events' },
+  { value: 'devices', labelKey: 'console.job.tabs.devices' },
+  { value: 'status', labelKey: 'console.job.tabs.status' },
+  { value: 'corrections', labelKey: 'console.job.tabs.corrections', closedOnly: true },
+] as const;
 
 export default function JobDetailLayout() {
+  const { t } = useTranslation();
   const { id } = useParams<{ id: string }>();
   const jobId = id!;
   const navigate = useNavigate();
@@ -30,7 +32,7 @@ export default function JobDetailLayout() {
 
   const activeTab = location.pathname.split('/').pop() ?? 'qr';
   const job = data?.job;
-  const tabs = TABS.filter((t) => !t.closedOnly || job?.status === 'closed');
+  const tabs = TABS.filter((tab) => !('closedOnly' in tab) || job?.status === 'closed');
 
   return (
     <QueryState isLoading={isLoading} error={error}>
@@ -40,7 +42,7 @@ export default function JobDetailLayout() {
             <Icon>
               <LuArrowLeft />
             </Icon>
-            All jobs
+            {t('console.job.allJobs')}
           </Button>
 
           <PageHeader
@@ -48,7 +50,7 @@ export default function JobDetailLayout() {
               <HStack>
                 {job.name}
                 <StatusBadge status={job.status} />
-                {job.archived && <Badge colorPalette="gray">Archived</Badge>}
+                {job.archived && <Badge colorPalette="gray">{t('console.job.archived')}</Badge>}
               </HStack>
             }
             subtitle={job.description || undefined}
@@ -59,7 +61,7 @@ export default function JobDetailLayout() {
                     <Icon>
                       <LuDownload />
                     </Icon>
-                    Export
+                    {t('console.job.export')}
                     <LuChevronDown />
                   </Button>
                 </Menu.Trigger>
@@ -67,10 +69,10 @@ export default function JobDetailLayout() {
                   <Menu.Positioner>
                     <Menu.Content>
                       <Menu.Item value="summary" onClick={() => void exportJobSummaryCsv(jobId, job.name)}>
-                        Summary CSV
+                        {t('console.job.exportSummary')}
                       </Menu.Item>
                       <Menu.Item value="events" onClick={() => void exportJobEventsCsv(jobId, job.name)}>
-                        Events CSV
+                        {t('console.job.exportEvents')}
                       </Menu.Item>
                     </Menu.Content>
                   </Menu.Positioner>
@@ -81,9 +83,9 @@ export default function JobDetailLayout() {
 
           <Tabs.Root value={activeTab} onValueChange={(d) => navigate(`/jobs/${jobId}/${d.value}`)} mb={6}>
             <Tabs.List overflowX="auto">
-              {tabs.map((t) => (
-                <Tabs.Trigger key={t.value} value={t.value}>
-                  {t.label}
+              {tabs.map((tab) => (
+                <Tabs.Trigger key={tab.value} value={tab.value}>
+                  {t(tab.labelKey)}
                 </Tabs.Trigger>
               ))}
             </Tabs.List>

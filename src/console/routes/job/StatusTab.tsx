@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { useTranslation } from 'react-i18next';
 import { useNavigate } from 'react-router-dom';
 import { Box, Button, ButtonGroup, Heading, Stack, Switch, Text } from '@chakra-ui/react';
 import ConfirmDialog from '../../components/ConfirmDialog';
@@ -15,6 +16,7 @@ import {
 } from '../../hooks/useJobs';
 
 export default function StatusTab() {
+  const { t } = useTranslation();
   const { job, session } = useJobContext();
   const navigate = useNavigate();
   const pause = usePauseJob(job.id);
@@ -32,22 +34,22 @@ export default function StatusTab() {
     <Stack gap={8} maxW="lg">
       <Box>
         <Heading size="sm" mb={3}>
-          Status
+          {t('console.statusTab.statusHeading')}
         </Heading>
         <ButtonGroup size="sm">
           {job.status === 'open' && (
             <Button loading={pause.isPending} onClick={() => pause.mutate()}>
-              Pause
+              {t('console.statusTab.pause')}
             </Button>
           )}
           {job.status === 'paused' && (
             <Button loading={resume.isPending} onClick={() => resume.mutate()}>
-              Resume
+              {t('console.statusTab.resume')}
             </Button>
           )}
           {job.status !== 'closed' && (
             <Button colorPalette="red" variant="outline" onClick={() => setCloseConfirmOpen(true)}>
-              Close job
+              {t('console.statusTab.closeJob')}
             </Button>
           )}
         </ButtonGroup>
@@ -55,17 +57,17 @@ export default function StatusTab() {
         <ConfirmDialog
           open={closeConfirmOpen}
           onOpenChange={setCloseConfirmOpen}
-          title="Close this job?"
+          title={t('console.statusTab.closeTitle')}
           destructive
-          confirmLabel="Close job"
+          confirmLabel={t('console.statusTab.closeJob')}
           isLoading={close.isPending}
           description={
             <QueryState isLoading={!summary} error={undefined}>
               {summary && (
                 <Stack gap={1} textAlign="left">
-                  <Text>This freezes the current result. {summary.unknowns.length} unknown line(s) will remain unresolved.</Text>
+                  <Text>{t('console.statusTab.closeDescription', { count: summary.unknowns.length })}</Text>
                   <Text fontWeight="medium">
-                    Total units: {summary.lines.reduce((sum, l) => sum + l.quantity, 0)}
+                    {t('console.statusTab.totalUnits', { count: summary.lines.reduce((sum, l) => sum + l.quantity, 0) })}
                   </Text>
                 </Stack>
               )}
@@ -77,7 +79,7 @@ export default function StatusTab() {
 
       <Box>
         <Heading size="sm" mb={3}>
-          Normalization
+          {t('console.statusTab.normalizationHeading')}
         </Heading>
         <Switch.Root
           checked={job.normalizeUpcEan}
@@ -86,11 +88,11 @@ export default function StatusTab() {
         >
           <Switch.HiddenInput />
           <Switch.Control />
-          <Switch.Label>Normalize UPC-A to EAN-13 for matching</Switch.Label>
+          <Switch.Label>{t('console.jobs.normalizeUpcEan')}</Switch.Label>
         </Switch.Root>
         {job.status === 'closed' && (
           <Text fontSize="sm" color="fg.muted" mt={1}>
-            Cannot change the normalization switch on a closed job.
+            {t('console.statusTab.normalizationLocked')}
           </Text>
         )}
       </Box>
@@ -98,10 +100,10 @@ export default function StatusTab() {
       {session?.isAdmin && (
         <Box>
           <Heading size="sm" mb={3}>
-            Archive
+            {t('console.statusTab.archiveHeading')}
           </Heading>
           <Button size="sm" variant="outline" loading={archive.isPending} onClick={() => archive.mutate()}>
-            {job.archived ? 'Unarchive job' : 'Archive job'}
+            {job.archived ? t('console.statusTab.unarchive') : t('console.statusTab.archive')}
           </Button>
         </Box>
       )}
@@ -109,24 +111,24 @@ export default function StatusTab() {
       {session?.isAdmin && (
         <Box borderWidth="1px" borderColor="border.error" rounded="md" p={4}>
           <Heading size="sm" mb={2} color="fg.error">
-            Danger zone
+            {t('console.statusTab.dangerZone')}
           </Heading>
           <Text fontSize="sm" color="fg.muted" mb={3}>
-            Permanently deletes this job and all its events. This cannot be undone.
+            {t('console.statusTab.dangerDescription')}
           </Text>
           <Button size="sm" colorPalette="red" onClick={() => setDeleteConfirmOpen(true)}>
-            Delete job
+            {t('console.statusTab.deleteJob')}
           </Button>
 
           <ConfirmDialog
             open={deleteConfirmOpen}
             onOpenChange={setDeleteConfirmOpen}
-            title="Delete job"
+            title={t('console.statusTab.deleteTitle')}
             destructive
-            confirmLabel="Delete permanently"
+            confirmLabel={t('console.statusTab.deleteConfirmLabel')}
             requireText={job.name}
             isLoading={deleteJob.isPending}
-            description={`This will permanently delete "${job.name}" and every scan event in it. Type the job name to confirm.`}
+            description={t('console.statusTab.deleteDescription', { name: job.name })}
             onConfirm={() => deleteJob.mutate(job.name, { onSuccess: () => navigate('/jobs') })}
           />
         </Box>

@@ -1,9 +1,11 @@
 import { Button, ButtonGroup, Center, EmptyState, VStack } from '@chakra-ui/react';
 import { LuLock } from 'react-icons/lu';
+import { useTranslation } from 'react-i18next';
 
 import { logout } from '../api/auth';
 
 export default function NoAccessPage() {
+  const { t } = useTranslation();
   return (
     <Center minH="100vh">
       <EmptyState.Root>
@@ -12,13 +14,11 @@ export default function NoAccessPage() {
             <LuLock />
           </EmptyState.Indicator>
           <VStack textAlign="center">
-            <EmptyState.Title>No access</EmptyState.Title>
-            <EmptyState.Description>
-              Your account doesn't have a ScanTally role yet. Ask an admin to grant access, then sign out and sign in again.
-            </EmptyState.Description>
+            <EmptyState.Title>{t('console.noAccess.title')}</EmptyState.Title>
+            <EmptyState.Description>{t('console.noAccess.description')}</EmptyState.Description>
           </VStack>
           <ButtonGroup variant="outline">
-            <Button onClick={() => void logout()}>Sign out</Button>
+            <Button onClick={() => void logout()}>{t('console.shell.signOut')}</Button>
           </ButtonGroup>
         </EmptyState.Content>
       </EmptyState.Root>

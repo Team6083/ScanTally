@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react';
+import { useTranslation } from 'react-i18next';
 import { Alert, Center, Spinner } from '@chakra-ui/react';
-import { ApiError } from '../api/client';
 
 export function LoadingState() {
   return (
@@ -11,7 +11,9 @@ export function LoadingState() {
 }
 
 export function ErrorState({ error }: { error: unknown }) {
-  const message = error instanceof ApiError ? error.message : error instanceof Error ? error.message : 'Something went wrong';
+  const { t } = useTranslation();
+  // ApiError / Error messages come from the server (or the network layer) and are shown as-is.
+  const message = error instanceof Error ? error.message : t('console.errors.generic');
   return (
     <Alert.Root status="error">
       <Alert.Indicator />

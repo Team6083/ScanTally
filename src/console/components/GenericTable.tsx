@@ -1,5 +1,6 @@
 import { useMemo, useState } from 'react';
 import type { ReactNode } from 'react';
+import { useTranslation } from 'react-i18next';
 import { Box, ButtonGroup, HStack, IconButton, Pagination, Table, Text, usePaginationContext } from '@chakra-ui/react';
 import { LuArrowDown, LuArrowUp, LuChevronLeft, LuChevronRight } from 'react-icons/lu';
 
@@ -54,6 +55,7 @@ function TableBody<T>(props: {
   onRowClick?: (row: T) => void;
 }) {
   const { items, columns, keyFn, sortingFn, sortBy, setSortBy, topRightElement, emptyMessage, onRowClick } = props;
+  const { t } = useTranslation();
   const { pageRange } = usePaginationContext();
 
   const pageItems = useMemo(
@@ -97,7 +99,7 @@ function TableBody<T>(props: {
               <Table.Row>
                 <Table.Cell colSpan={columns.length}>
                   <Text color="fg.muted" textAlign="center" py={6}>
-                    {emptyMessage ?? 'No data'}
+                    {emptyMessage ?? t('console.table.noData')}
                   </Text>
                 </Table.Cell>
               </Table.Row>
@@ -121,23 +123,25 @@ function TableBody<T>(props: {
 
       <HStack justify="space-between" mt={3} flexWrap="wrap">
         <Text fontSize="sm" color="fg.muted">
-          {items.length === 0 ? 'No entries' : `Showing ${pageRange.start + 1}–${Math.min(pageRange.end, items.length)} of ${items.length}`}
+          {items.length === 0
+            ? t('console.table.noEntries')
+            : t('console.table.showing', { from: pageRange.start + 1, to: Math.min(pageRange.end, items.length), total: items.length })}
         </Text>
         <ButtonGroup variant="ghost" size="sm">
           <Pagination.PrevTrigger asChild>
-            <IconButton aria-label="Previous page">
+            <IconButton aria-label={t('console.table.previousPage')}>
               <LuChevronLeft />
             </IconButton>
           </Pagination.PrevTrigger>
           <Pagination.Items
             render={(page) => (
-              <IconButton aria-label={`Page ${page.value}`} variant={{ base: 'ghost', _selected: 'outline' }}>
+              <IconButton aria-label={t('console.table.page', { page: page.value })} variant={{ base: 'ghost', _selected: 'outline' }}>
                 {page.value}
               </IconButton>
             )}
           />
           <Pagination.NextTrigger asChild>
-            <IconButton aria-label="Next page">
+            <IconButton aria-label={t('console.table.nextPage')}>
               <LuChevronRight />
             </IconButton>
           </Pagination.NextTrigger>

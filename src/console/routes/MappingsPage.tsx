@@ -1,4 +1,6 @@
 import { useMemo, useRef, useState } from 'react';
+import { Trans, useTranslation } from 'react-i18next';
+import i18next from '../i18n';
 import {
   Badge,
   Button,
@@ -31,6 +33,7 @@ import { exportMappingsCsv, importMappingsPreview } from '../api/mappings';
 import type { MappingCsvDiffRow, MappingDto } from '../api/types';
 
 export default function MappingsPage() {
+  const { t } = useTranslation();
   const [search, setSearch] = useState('');
   const { data, isLoading, error } = useMappingsList(search);
   const [editTarget, setEditTarget] = useState<MappingDto | 'new' | null>(null);
@@ -43,30 +46,30 @@ export default function MappingsPage() {
   const columns: Column<MappingDto>[] = [
     {
       dataKey: 'barcodeNorm',
-      header: 'Barcode',
+      header: t('console.fields.barcode'),
       sortable: true,
       render: (m) => (
         <HStack>
           <Text>{m.barcodeNorm}</Text>
-          {m.conflict && <Badge colorPalette="red">conflict</Badge>}
+          {m.conflict && <Badge colorPalette="red">{t('console.mappings.conflict')}</Badge>}
         </HStack>
       ),
     },
-    { dataKey: 'sku', header: 'SKU', sortable: true, render: (m) => m.sku },
+    { dataKey: 'sku', header: t('console.fields.sku'), sortable: true, render: (m) => m.sku },
     {
       dataKey: 'name',
-      header: 'Name',
+      header: t('console.fields.name'),
       render: (m) => skuNames.get(m.sku) ?? <Text as="span" color="fg.muted">—</Text>,
     },
-    { dataKey: 'note', header: 'Note', render: (m) => m.note ?? '—' },
+    { dataKey: 'note', header: t('console.fields.note'), render: (m) => m.note ?? '—' },
     {
       dataKey: 'overriddenByJobs',
-      header: 'Overridden by',
+      header: t('console.mappings.overriddenBy'),
       sortable: true,
       render: (m) =>
         m.overriddenByJobs > 0 ? (
           <Badge colorPalette="orange">
-            {m.overriddenByJobs} open job{m.overriddenByJobs === 1 ? '' : 's'}
+            {t('console.mappings.overriddenByJobs', { count: m.overriddenByJobs })}
           </Badge>
         ) : (
           '—'
@@ -95,33 +98,33 @@ export default function MappingsPage() {
   return (
     <>
       <PageHeader
-        title="Global mappings"
-        subtitle="Apply to every job unless a job has its own mapping for the barcode."
+        title={t('console.mappings.title')}
+        subtitle={t('console.mappings.subtitle')}
         actions={
           <ButtonGroup size="sm">
             <Button variant="outline" onClick={() => void exportMappingsCsv()}>
               <Icon>
                 <LuDownload />
               </Icon>
-              <Text as="span" hideBelow="sm">Export CSV</Text>
+              <Text as="span" hideBelow="sm">{t('console.csv.export')}</Text>
             </Button>
             <Button variant="outline" onClick={() => setImportOpen(true)}>
               <Icon>
                 <LuUpload />
               </Icon>
-              <Text as="span" hideBelow="sm">Import CSV</Text>
+              <Text as="span" hideBelow="sm">{t('console.csv.import')}</Text>
             </Button>
             <Button onClick={() => setEditTarget('new')}>
               <Icon>
                 <LuPlus />
               </Icon>
-              Add mapping
+              {t('console.mappings.add')}
             </Button>
           </ButtonGroup>
         }
       />
 
-      <Input size="sm" maxW="xs" mb={4} placeholder="Search barcode or SKU" value={search} onChange={(e) => setSearch(e.target.value)} />
+      <Input size="sm" maxW="xs" mb={4} placeholder={t('console.mappings.searchPlaceholder')} value={search} onChange={(e) => setSearch(e.target.value)} />
 
       <QueryState isLoading={isLoading} error={error}>
         <GenericTable
@@ -130,7 +133,7 @@ export default function MappingsPage() {
           keyFn={(m) => m.id}
           sortingFn={(a, b, [key, order]) => String(a[key as keyof MappingDto]).localeCompare(String(b[key as keyof MappingDto])) * order}
           defaultSortBy={['barcodeNorm', 1]}
-          emptyMessage="No global mappings yet."
+          emptyMessage={t('console.mappings.empty')}
         />
       </QueryState>
 
@@ -139,10 +142,10 @@ export default function MappingsPage() {
       <ConfirmDialog
         open={deleteTarget !== null}
         onOpenChange={(open) => !open && setDeleteTarget(null)}
-        title="Delete mapping?"
+        title={t('console.mappings.deleteTitle')}
         destructive
-        confirmLabel="Delete"
-        description={deleteTarget ? `Remove the mapping for barcode "${deleteTarget.barcodeNorm}".` : ''}
+        confirmLabel={t('common.delete')}
+        description={deleteTarget ? t('console.mappings.deleteDescription', { barcode: deleteTarget.barcodeNorm }) : ''}
         isLoading={deleteMapping.isPending}
         onConfirm={() => {
           if (!deleteTarget) return;
@@ -156,6 +159,7 @@ export default function MappingsPage() {
 }
 
 function MappingEditDialog({ target, onClose }: { target: MappingDto | 'new'; onClose: () => void }) {
+  const { t } = useTranslation();
   const isNew = target === 'new';
   const [barcode, setBarcode] = useState(isNew ? '' : target.barcodeNorm);
   const [sku, setSku] = useState(isNew ? '' : target.sku);
@@ -172,24 +176,24 @@ function MappingEditDialog({ target, onClose }: { target: MappingDto | 'new'; on
         <Dialog.Positioner>
           <Dialog.Content>
             <Dialog.Header>
-              <Dialog.Title>{isNew ? 'Add mapping' : 'Edit mapping'}</Dialog.Title>
+              <Dialog.Title>{isNew ? t('console.mappings.add') : t('console.mappings.edit')}</Dialog.Title>
             </Dialog.Header>
             <Dialog.Body>
               <Stack gap={3}>
                 <Field.Root required disabled={!isNew}>
                   <Field.Label>
-                    Barcode <Field.RequiredIndicator />
+                    {t('console.fields.barcode')} <Field.RequiredIndicator />
                   </Field.Label>
                   <Input value={barcode} onChange={(e) => setBarcode(e.target.value)} />
                 </Field.Root>
                 <Field.Root required>
                   <Field.Label>
-                    SKU <Field.RequiredIndicator />
+                    {t('console.fields.sku')} <Field.RequiredIndicator />
                   </Field.Label>
                   <Input value={sku} onChange={(e) => setSku(e.target.value)} />
                 </Field.Root>
                 <Field.Root>
-                  <Field.Label>Note</Field.Label>
+                  <Field.Label>{t('console.fields.note')}</Field.Label>
                   <Input value={note} onChange={(e) => setNote(e.target.value)} />
                 </Field.Root>
                 {error && (
@@ -202,7 +206,7 @@ function MappingEditDialog({ target, onClose }: { target: MappingDto | 'new'; on
             <Dialog.Footer>
               <ButtonGroup size="sm">
                 <Button variant="outline" onClick={onClose}>
-                  Cancel
+                  {t('common.cancel')}
                 </Button>
                 <Button
                   loading={pending}
@@ -221,7 +225,7 @@ function MappingEditDialog({ target, onClose }: { target: MappingDto | 'new'; on
                     }
                   }}
                 >
-                  Save
+                  {t('common.save')}
                 </Button>
               </ButtonGroup>
             </Dialog.Footer>
@@ -236,6 +240,7 @@ function MappingEditDialog({ target, onClose }: { target: MappingDto | 'new'; on
 }
 
 function MappingsImportDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (open: boolean) => void }) {
+  const { t } = useTranslation();
   const fileRef = useRef<HTMLInputElement>(null);
   const [csvText, setCsvText] = useState<string | null>(null);
   const [diff, setDiff] = useState<MappingCsvDiffRow[] | null>(null);
@@ -259,7 +264,7 @@ function MappingsImportDialog({ open, onOpenChange }: { open: boolean; onOpenCha
       const res = await importMappingsPreview(text);
       setDiff(res.diff);
     } catch (err) {
-      setPreviewError(err instanceof Error ? err.message : 'Failed to preview CSV');
+      setPreviewError(err instanceof Error ? err.message : i18next.t('console.errors.previewFailed'));
     } finally {
       setPreviewing(false);
     }
@@ -279,12 +284,12 @@ function MappingsImportDialog({ open, onOpenChange }: { open: boolean; onOpenCha
         <Dialog.Positioner>
           <Dialog.Content>
             <Dialog.Header>
-              <Dialog.Title>Import global mappings CSV</Dialog.Title>
+              <Dialog.Title>{t('console.mappings.importTitle')}</Dialog.Title>
             </Dialog.Header>
             <Dialog.Body>
               <Stack gap={4}>
                 <Text fontSize="sm" color="fg.muted">
-                  Header row required: <code>barcode,sku,note</code>. Existing barcodes are updated; new ones are added.
+                  <Trans i18nKey="console.mappings.importDescription" components={{ code: <code /> }} />
                 </Text>
                 <input
                   ref={fileRef}
@@ -296,7 +301,7 @@ function MappingsImportDialog({ open, onOpenChange }: { open: boolean; onOpenCha
                   }}
                 />
 
-                {previewing && <Text fontSize="sm">Previewing…</Text>}
+                {previewing && <Text fontSize="sm">{t('console.csv.previewing')}</Text>}
                 {previewError && <Text color="fg.error">{previewError}</Text>}
 
                 {diff && <MappingDiffTable diff={diff} />}
@@ -305,7 +310,7 @@ function MappingsImportDialog({ open, onOpenChange }: { open: boolean; onOpenCha
             <Dialog.Footer>
               <ButtonGroup size="sm">
                 <Button variant="outline" onClick={() => onOpenChange(false)}>
-                  Cancel
+                  {t('common.cancel')}
                 </Button>
                 <Button
                   disabled={!csvText || !diff}
@@ -317,7 +322,7 @@ function MappingsImportDialog({ open, onOpenChange }: { open: boolean; onOpenCha
                     });
                   }}
                 >
-                  Commit import
+                  {t('console.csv.commit')}
                 </Button>
               </ButtonGroup>
             </Dialog.Footer>
@@ -332,6 +337,7 @@ function MappingsImportDialog({ open, onOpenChange }: { open: boolean; onOpenCha
 }
 
 function MappingDiffTable({ diff }: { diff: MappingCsvDiffRow[] }) {
+  const { t } = useTranslation();
   const counts = {
     add: diff.filter((r) => r.status === 'add').length,
     change: diff.filter((r) => r.status === 'change').length,
@@ -342,20 +348,20 @@ function MappingDiffTable({ diff }: { diff: MappingCsvDiffRow[] }) {
   return (
     <Stack gap={3}>
       <HStack>
-        <Badge colorPalette="green">{counts.add} add</Badge>
-        <Badge colorPalette="blue">{counts.change} change</Badge>
-        <Badge colorPalette="gray">{counts.unchanged} unchanged</Badge>
-        <Badge colorPalette="red">{counts.rejected} rejected</Badge>
+        <Badge colorPalette="green">{t('console.csv.countAdd', { count: counts.add })}</Badge>
+        <Badge colorPalette="blue">{t('console.csv.countChange', { count: counts.change })}</Badge>
+        <Badge colorPalette="gray">{t('console.csv.countUnchanged', { count: counts.unchanged })}</Badge>
+        <Badge colorPalette="red">{t('console.csv.countRejected', { count: counts.rejected })}</Badge>
       </HStack>
       <Table.ScrollArea borderWidth="1px" rounded="md" maxH="300px">
         <Table.Root size="sm">
           <Table.Header>
             <Table.Row>
-              <Table.ColumnHeader>Row</Table.ColumnHeader>
-              <Table.ColumnHeader>Status</Table.ColumnHeader>
-              <Table.ColumnHeader>Barcode</Table.ColumnHeader>
-              <Table.ColumnHeader>SKU</Table.ColumnHeader>
-              <Table.ColumnHeader>Detail</Table.ColumnHeader>
+              <Table.ColumnHeader>{t('console.fields.row')}</Table.ColumnHeader>
+              <Table.ColumnHeader>{t('console.fields.status')}</Table.ColumnHeader>
+              <Table.ColumnHeader>{t('console.fields.barcode')}</Table.ColumnHeader>
+              <Table.ColumnHeader>{t('console.fields.sku')}</Table.ColumnHeader>
+              <Table.ColumnHeader>{t('console.fields.detail')}</Table.ColumnHeader>
             </Table.Row>
           </Table.Header>
           <Table.Body>
@@ -368,13 +374,13 @@ function MappingDiffTable({ diff }: { diff: MappingCsvDiffRow[] }) {
                       row.status === 'add' ? 'green' : row.status === 'change' ? 'blue' : row.status === 'rejected' ? 'red' : 'gray'
                     }
                   >
-                    {row.status}
+                    {t(`console.csv.diffStatus.${row.status}`)}
                   </Badge>
                 </Table.Cell>
                 <Table.Cell>{row.status === 'rejected' ? row.barcode : row.barcodeNorm}</Table.Cell>
                 <Table.Cell>{row.status === 'rejected' ? '—' : row.sku}</Table.Cell>
                 <Table.Cell fontSize="xs" color="fg.muted">
-                  {row.status === 'change' && `was ${row.previousSku}`}
+                  {row.status === 'change' && t('console.csv.wasSku', { sku: row.previousSku })}
                   {row.status === 'rejected' && row.reason}
                 </Table.Cell>
               </Table.Row>

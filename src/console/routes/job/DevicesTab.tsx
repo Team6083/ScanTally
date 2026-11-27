@@ -1,9 +1,11 @@
+import { useTranslation } from 'react-i18next';
 import { Badge, Button, Table, Text } from '@chakra-ui/react';
 import { QueryState } from '../../components/QueryState';
 import { useJobContext } from './useJobContext';
 import { useJobDevices, useRevokeDevice } from '../../hooks/useJobs';
 
 export default function DevicesTab() {
+  const { t } = useTranslation();
   const { job } = useJobContext();
   const { data, isLoading, error } = useJobDevices(job.id);
   const revoke = useRevokeDevice(job.id);
@@ -14,12 +16,12 @@ export default function DevicesTab() {
         <Table.Root size="sm">
           <Table.Header>
             <Table.Row>
-              <Table.ColumnHeader>Device</Table.ColumnHeader>
-              <Table.ColumnHeader>Scanner name</Table.ColumnHeader>
-              <Table.ColumnHeader>First seen</Table.ColumnHeader>
-              <Table.ColumnHeader>Last seen</Table.ColumnHeader>
-              <Table.ColumnHeader>Events</Table.ColumnHeader>
-              <Table.ColumnHeader>Status</Table.ColumnHeader>
+              <Table.ColumnHeader>{t('console.devices.columns.device')}</Table.ColumnHeader>
+              <Table.ColumnHeader>{t('console.devices.columns.scannerName')}</Table.ColumnHeader>
+              <Table.ColumnHeader>{t('console.devices.columns.firstSeen')}</Table.ColumnHeader>
+              <Table.ColumnHeader>{t('console.devices.columns.lastSeen')}</Table.ColumnHeader>
+              <Table.ColumnHeader>{t('console.devices.columns.events')}</Table.ColumnHeader>
+              <Table.ColumnHeader>{t('console.fields.status')}</Table.ColumnHeader>
               <Table.ColumnHeader />
             </Table.Row>
           </Table.Header>
@@ -28,7 +30,7 @@ export default function DevicesTab() {
               <Table.Row>
                 <Table.Cell colSpan={7}>
                   <Text color="fg.muted" textAlign="center" py={6}>
-                    No devices have joined yet.
+                    {t('console.devices.empty')}
                   </Text>
                 </Table.Cell>
               </Table.Row>
@@ -43,7 +45,7 @@ export default function DevicesTab() {
                 <Table.Cell>{new Date(d.last_seen_at).toLocaleString()}</Table.Cell>
                 <Table.Cell>{d.event_count}</Table.Cell>
                 <Table.Cell>
-                  {d.revoked_at ? <Badge colorPalette="red">Revoked</Badge> : <Badge colorPalette="green">Active</Badge>}
+                  {d.revoked_at ? <Badge colorPalette="red">{t('console.devices.revoked')}</Badge> : <Badge colorPalette="green">{t('console.devices.active')}</Badge>}
                 </Table.Cell>
                 <Table.Cell textAlign="right">
                   {!d.revoked_at && (
@@ -54,7 +56,7 @@ export default function DevicesTab() {
                       loading={revoke.isPending}
                       onClick={() => revoke.mutate(d.device_id)}
                     >
-                      Disconnect
+                      {t('console.devices.disconnect')}
                     </Button>
                   )}
                 </Table.Cell>

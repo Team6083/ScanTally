@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import type { ReactNode } from 'react';
+import { useTranslation } from 'react-i18next';
 import { Button, ButtonGroup, CloseButton, Dialog, Input, Portal, Stack, Text } from '@chakra-ui/react';
 
 export interface ConfirmDialogProps {
@@ -16,7 +17,8 @@ export interface ConfirmDialogProps {
 }
 
 export default function ConfirmDialog(props: ConfirmDialogProps) {
-  const { open, onOpenChange, title, description, confirmLabel = 'Confirm', destructive, requireText, onConfirm, isLoading } = props;
+  const { open, onOpenChange, title, description, confirmLabel, destructive, requireText, onConfirm, isLoading } = props;
+  const { t } = useTranslation();
   const [typed, setTyped] = useState('');
 
   const disabled = requireText !== undefined && typed !== requireText;
@@ -35,7 +37,7 @@ export default function ConfirmDialog(props: ConfirmDialogProps) {
                 {description && <Text color="fg.muted">{description}</Text>}
                 {requireText !== undefined && (
                   <Input
-                    placeholder={`Type "${requireText}" to confirm`}
+                    placeholder={t('console.confirm.typeToConfirm', { text: requireText })}
                     value={typed}
                     onChange={(e) => setTyped(e.target.value)}
                   />
@@ -45,7 +47,7 @@ export default function ConfirmDialog(props: ConfirmDialogProps) {
             <Dialog.Footer>
               <ButtonGroup size="sm">
                 <Button variant="outline" onClick={() => onOpenChange(false)}>
-                  Cancel
+                  {t('common.cancel')}
                 </Button>
                 <Button
                   colorPalette={destructive ? 'red' : 'blue'}
@@ -53,7 +55,7 @@ export default function ConfirmDialog(props: ConfirmDialogProps) {
                   loading={isLoading}
                   onClick={() => void onConfirm()}
                 >
-                  {confirmLabel}
+                  {confirmLabel ?? t('common.confirm')}
                 </Button>
               </ButtonGroup>
             </Dialog.Footer>

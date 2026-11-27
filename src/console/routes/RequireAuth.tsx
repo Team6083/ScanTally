@@ -1,4 +1,5 @@
 import { useEffect } from 'react';
+import { useTranslation } from 'react-i18next';
 import { Navigate, Outlet } from 'react-router-dom';
 import { Center, Spinner } from '@chakra-ui/react';
 import { useSession } from '../hooks/useSession';
@@ -6,6 +7,7 @@ import { ApiError } from '../api/client';
 import { goToLogin } from '../api/auth';
 
 export default function RequireAuth() {
+  const { t } = useTranslation();
   const { data: session, isLoading, error } = useSession();
 
   const unauthenticated = error instanceof ApiError && error.status === 401;
@@ -26,8 +28,8 @@ export default function RequireAuth() {
     return (
       <Center minH="60vh">
         {error instanceof ApiError && error.status === 503
-          ? `${error.message} Your session is kept; reload in a moment.`
-          : 'Failed to load your session. Try reloading the page.'}
+          ? t('console.errors.sessionUnavailable', { message: error.message })
+          : t('console.errors.sessionLoadFailed')}
       </Center>
     );
   }

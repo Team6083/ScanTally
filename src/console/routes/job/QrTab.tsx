@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { useTranslation } from 'react-i18next';
 import { useQuery } from '@tanstack/react-query';
 import { Button, Center, Clipboard, Code, HStack, Icon, Stack, Text } from '@chakra-ui/react';
 import { QRCodeSVG } from 'qrcode.react';
@@ -10,6 +11,7 @@ import { useRegenerateToken } from '../../hooks/useJobs';
 import { getJobQr } from '../../api/jobs';
 
 export default function QrTab() {
+  const { t } = useTranslation();
   const { job } = useJobContext();
   const { data, isLoading, error } = useQuery({ queryKey: ['job', job.id, 'qr'], queryFn: () => getJobQr(job.id) });
   const [confirmOpen, setConfirmOpen] = useState(false);
@@ -31,14 +33,14 @@ export default function QrTab() {
               <Clipboard.Trigger asChild>
                 <Button size="xs" variant="outline" ml={2}>
                   <Clipboard.Indicator />
-                  Copy
+                  {t('console.qr.copy')}
                 </Button>
               </Clipboard.Trigger>
             </Clipboard.Root>
           </HStack>
 
           <Text fontSize="sm" color="fg.muted">
-            Scanning devices use this URL to join. Regenerating invalidates the old link and disconnects every device.
+            {t('console.qr.description')}
           </Text>
 
           {(job.status === 'open' || job.status === 'paused') && (
@@ -46,16 +48,16 @@ export default function QrTab() {
               <Icon>
                 <LuRefreshCw />
               </Icon>
-              Regenerate link
+              {t('console.qr.regenerate')}
             </Button>
           )}
 
           <ConfirmDialog
             open={confirmOpen}
             onOpenChange={setConfirmOpen}
-            title="Regenerate join link?"
-            description="All currently connected scanner devices will be disconnected and must rejoin with the new QR code."
-            confirmLabel="Regenerate"
+            title={t('console.qr.confirmTitle')}
+            description={t('console.qr.confirmDescription')}
+            confirmLabel={t('console.qr.confirmLabel')}
             destructive
             isLoading={regenerate.isPending}
             onConfirm={() =>

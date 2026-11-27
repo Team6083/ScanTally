@@ -1,3 +1,4 @@
+import i18next from '../i18n';
 import type { ApiErrorBody } from './types';
 
 export class ApiError extends Error {
@@ -25,7 +26,7 @@ export function csrfToken(): string | null {
 async function parseJsonOrThrow<T>(res: Response): Promise<T> {
   if (res.ok) return (await res.json()) as T;
   let code = 'unknown';
-  let message = `Request failed with status ${res.status}`;
+  let message: string = i18next.t('console.errors.requestFailed', { status: res.status });
   let details: Record<string, unknown> = {};
   try {
     const { error } = (await res.json()) as ApiErrorBody;
@@ -83,7 +84,7 @@ export function apiPostText<T>(path: string, text: string): Promise<T> {
 /** Downloads a CSV export endpoint and triggers a browser save. */
 export async function downloadFile(path: string, filename: string): Promise<void> {
   const res = await fetch(path, { credentials: 'include' });
-  if (!res.ok) throw new ApiError(res.status, 'download_failed', `Failed to download ${filename}`);
+  if (!res.ok) throw new ApiError(res.status, 'download_failed', i18next.t('console.errors.downloadFailed', { filename }));
   const blob = await res.blob();
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
