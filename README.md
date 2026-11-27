@@ -30,7 +30,7 @@ Business rules live in `src/domain/` as pure functions with no Cloudflare import
 
 ## Deploying
 
-Prerequisites: Node.js 26+, a Cloudflare account, and an OIDC provider (Keycloak is the reference; any standards-compliant provider that can put roles in the token should work).
+Prerequisites: Node.js 26, a Cloudflare account, and an OIDC provider (Keycloak is the reference; any standards-compliant provider that can put roles in the token should work).
 
 ```sh
 npm install
