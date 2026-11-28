@@ -17,19 +17,22 @@ import {
   Text,
 } from '@chakra-ui/react';
 import { useState } from 'react';
+import { useTranslation } from 'react-i18next';
 import { LuLogOut, LuMenu, LuPackageSearch, LuSettings, LuTags, LuWarehouse } from 'react-icons/lu';
 import { ColorModeButton } from './ui/color-mode';
+import LocaleSelect from './LocaleSelect';
 import { useSession } from '../hooks/useSession';
 import { logout } from '../api/auth';
 
 const LINKS = [
-  { to: '/jobs', label: 'Jobs', icon: LuWarehouse, adminOnly: false },
-  { to: '/mappings', label: 'Global mappings', icon: LuTags, adminOnly: false },
-  { to: '/skus', label: 'SKU reference', icon: LuPackageSearch, adminOnly: false },
-  { to: '/settings', label: 'Settings', icon: LuSettings, adminOnly: true },
-];
+  { to: '/jobs', labelKey: 'console.shell.nav.jobs', icon: LuWarehouse, adminOnly: false },
+  { to: '/mappings', labelKey: 'console.shell.nav.mappings', icon: LuTags, adminOnly: false },
+  { to: '/skus', labelKey: 'console.shell.nav.skus', icon: LuPackageSearch, adminOnly: false },
+  { to: '/settings', labelKey: 'console.shell.nav.settings', icon: LuSettings, adminOnly: true },
+] as const;
 
 export default function AppShell() {
+  const { t } = useTranslation();
   const { data: session } = useSession();
   const location = useLocation();
   const [drawerOpen, setDrawerOpen] = useState(false);
@@ -58,10 +61,14 @@ export default function AppShell() {
                       <Icon>
                         <link.icon />
                       </Icon>
-                      {link.label}
+                      {t(link.labelKey)}
                     </RouterLink>
                   </Button>
                 ))}
+              </HStack>
+
+              <HStack hideBelow="sm">
+                <LocaleSelect />
               </HStack>
 
               <ColorModeButton />
@@ -85,7 +92,7 @@ export default function AppShell() {
                             <Icon>
                               <LuLogOut />
                             </Icon>
-                            Sign out
+                            {t('console.shell.signOut')}
                           </Menu.Item>
                         </Menu.ItemGroup>
                       </Menu.Content>
@@ -94,7 +101,7 @@ export default function AppShell() {
                 </Menu.Root>
               )}
 
-              <IconButton hideFrom="sm" size="sm" variant="ghost" aria-label="Open menu" onClick={() => setDrawerOpen(true)}>
+              <IconButton hideFrom="sm" size="sm" variant="ghost" aria-label={t('console.shell.openMenu')} onClick={() => setDrawerOpen(true)}>
                 <LuMenu />
               </IconButton>
             </HStack>
@@ -108,7 +115,7 @@ export default function AppShell() {
           <Drawer.Positioner>
             <Drawer.Content>
               <Drawer.Header>
-                <Drawer.Title>Menu</Drawer.Title>
+                <Drawer.Title>{t('console.shell.menu')}</Drawer.Title>
               </Drawer.Header>
               <Drawer.Body>
                 <Separator mb={4} />
@@ -119,11 +126,13 @@ export default function AppShell() {
                         <Icon>
                           <link.icon />
                         </Icon>
-                        {link.label}
+                        {t(link.labelKey)}
                       </RouterLink>
                     </Button>
                   ))}
                 </Stack>
+                <Separator my={4} />
+                <LocaleSelect />
               </Drawer.Body>
             </Drawer.Content>
           </Drawer.Positioner>

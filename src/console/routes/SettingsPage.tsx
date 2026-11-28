@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router-dom';
 import { Badge, Box, Button, Field, Heading, Input, Stack, Table, Text } from '@chakra-ui/react';
 import PageHeader from '../components/PageHeader';
@@ -7,11 +8,12 @@ import { usePutSettings, useSettings } from '../hooks/useSettings';
 import type { JobMappingUsingPrefix, MappingUsingPrefix } from '../api/settings';
 
 export default function SettingsPage() {
+  const { t } = useTranslation();
   const { data, isLoading, error } = useSettings();
 
   return (
     <>
-      <PageHeader title="Settings" />
+      <PageHeader title={t('console.settings.title')} />
       <QueryState isLoading={isLoading} error={error}>
         {data && <SettingsForm initialPrefix={data.locationPrefix} />}
       </QueryState>
@@ -20,6 +22,7 @@ export default function SettingsPage() {
 }
 
 function SettingsForm({ initialPrefix }: { initialPrefix: string }) {
+  const { t } = useTranslation();
   const putSettings = usePutSettings();
   const [prefix, setPrefix] = useState(initialPrefix);
   const [affected, setAffected] = useState<MappingUsingPrefix[] | null>(null);
@@ -29,15 +32,14 @@ function SettingsForm({ initialPrefix }: { initialPrefix: string }) {
     <Stack gap={6} maxW="lg">
       <Box>
         <Heading size="sm" mb={2}>
-          Location barcode prefix
+          {t('console.settings.prefixHeading')}
         </Heading>
         <Text fontSize="sm" color="fg.muted" mb={3}>
-          Barcodes starting with this prefix are recorded as ordinary scans (they resolve as unknown). Global and job
-          mappings starting with the prefix are rejected in the editor and CSV import.
+          {t('console.settings.prefixDescription')}
         </Text>
         <Field.Root>
-          <Field.Label>Prefix</Field.Label>
-          <Input value={prefix} onChange={(e) => setPrefix(e.target.value)} maxLength={40} placeholder="e.g. LOC-" />
+          <Field.Label>{t('console.settings.prefixLabel')}</Field.Label>
+          <Input value={prefix} onChange={(e) => setPrefix(e.target.value)} maxLength={40} placeholder={t('console.settings.prefixPlaceholder')} />
         </Field.Root>
         {putSettings.error && <Text color="fg.error">{(putSettings.error as Error).message}</Text>}
         <Button
@@ -53,35 +55,35 @@ function SettingsForm({ initialPrefix }: { initialPrefix: string }) {
             })
           }
         >
-          Save
+          {t('common.save')}
         </Button>
       </Box>
 
       {affected && (
         <Box>
           <Heading size="sm" mb={2}>
-            Existing global mappings using this prefix
+            {t('console.settings.affectedGlobal')}
           </Heading>
           {affected.length === 0 ? (
-            <Text color="fg.muted">None — nothing to resolve.</Text>
+            <Text color="fg.muted">{t('console.settings.none')}</Text>
           ) : (
             <>
               <Text fontSize="sm" color="fg.muted" mb={3}>
-                These were kept as-is; nothing is deleted automatically.
+                {t('console.settings.keptAsIs')}
               </Text>
               <Table.ScrollArea borderWidth="1px" rounded="md">
                 <Table.Root size="sm">
                   <Table.Header>
                     <Table.Row>
-                      <Table.ColumnHeader>Barcode</Table.ColumnHeader>
-                      <Table.ColumnHeader>SKU</Table.ColumnHeader>
+                      <Table.ColumnHeader>{t('console.fields.barcode')}</Table.ColumnHeader>
+                      <Table.ColumnHeader>{t('console.fields.sku')}</Table.ColumnHeader>
                     </Table.Row>
                   </Table.Header>
                   <Table.Body>
                     {affected.map((m) => (
                       <Table.Row key={m.id}>
                         <Table.Cell>
-                          {m.barcodeNorm} <Badge colorPalette="orange">prefix match</Badge>
+                          {m.barcodeNorm} <Badge colorPalette="orange">{t('console.settings.prefixMatch')}</Badge>
                         </Table.Cell>
                         <Table.Cell>{m.sku}</Table.Cell>
                       </Table.Row>
@@ -96,25 +98,25 @@ function SettingsForm({ initialPrefix }: { initialPrefix: string }) {
       {affectedJob && (
         <Box>
           <Heading size="sm" mb={2}>
-            Existing job mappings using this prefix
+            {t('console.settings.affectedJob')}
           </Heading>
           {affectedJob.length === 0 ? (
-            <Text color="fg.muted">None — nothing to resolve.</Text>
+            <Text color="fg.muted">{t('console.settings.none')}</Text>
           ) : (
             <Table.ScrollArea borderWidth="1px" rounded="md">
               <Table.Root size="sm">
                 <Table.Header>
                   <Table.Row>
-                    <Table.ColumnHeader>Barcode</Table.ColumnHeader>
-                    <Table.ColumnHeader>SKU</Table.ColumnHeader>
-                    <Table.ColumnHeader>Job</Table.ColumnHeader>
+                    <Table.ColumnHeader>{t('console.fields.barcode')}</Table.ColumnHeader>
+                    <Table.ColumnHeader>{t('console.fields.sku')}</Table.ColumnHeader>
+                    <Table.ColumnHeader>{t('console.fields.job')}</Table.ColumnHeader>
                   </Table.Row>
                 </Table.Header>
                 <Table.Body>
                   {affectedJob.map((m) => (
                     <Table.Row key={m.id}>
                       <Table.Cell>
-                        {m.barcodeNorm} <Badge colorPalette="orange">prefix match</Badge>
+                        {m.barcodeNorm} <Badge colorPalette="orange">{t('console.settings.prefixMatch')}</Badge>
                       </Table.Cell>
                       <Table.Cell>{m.sku}</Table.Cell>
                       <Table.Cell>

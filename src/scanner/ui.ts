@@ -1,3 +1,4 @@
+import { t } from './i18n';
 import type { FeedbackKind, JobStatus } from './types';
 
 function el<T extends HTMLElement = HTMLElement>(id: string): T {
@@ -23,7 +24,7 @@ const feedbackLabelEl = () => el('feedback-label');
 const feedbackSkuEl = () => el('feedback-sku');
 const feedbackDetailEl = () => el('feedback-detail');
 const qtyPendingEl = () => el('qty-pending');
-const qtyPendingValueEl = () => el('qty-pending-value');
+const qtyPendingTextEl = () => el('qty-pending-text');
 const recentListEl = () => el<HTMLOListElement>('recent-list');
 const undoButtonEl = () => el<HTMLButtonElement>('undo-button');
 const editQtyButtonEl = () => el<HTMLButtonElement>('edit-qty-button');
@@ -34,15 +35,15 @@ const fullscreenMessageTextEl = () => el('fullscreen-message-text');
 
 export function setBanner(jobName: string, status: JobStatus): void {
   jobNameEl().textContent = jobName;
-  jobStatusEl().textContent = status;
+  jobStatusEl().textContent = t(`scanner.status.${status}`);
   const b = banner();
   b.classList.remove('status-open', 'status-paused', 'status-closed');
   b.classList.add(`status-${status}`);
 }
 
 export function setSyncIndicator(pendingCount: number, online: boolean, failedCount = 0): void {
-  const base = pendingCount > 0 ? `${pendingCount} pending` : 'All synced';
-  syncTextEl().textContent = failedCount > 0 ? `${base} · ${failedCount} failed` : base;
+  const base = pendingCount > 0 ? t('scanner.sync.pending', { count: pendingCount }) : t('scanner.sync.allSynced');
+  syncTextEl().textContent = failedCount > 0 ? t('scanner.sync.withFailed', { base, failed: failedCount }) : base;
   offlineBadgeEl().classList.toggle('hidden', online);
 }
 
@@ -59,7 +60,7 @@ export function showFeedback(kind: FeedbackKind, label: string, sku: string, det
 
 export function setQtyPending(value: number | null): void {
   qtyPendingEl().classList.toggle('hidden', value === null);
-  qtyPendingValueEl().textContent = value === null ? '' : String(value);
+  qtyPendingTextEl().textContent = value === null ? '' : t('scanner.qtyPending.label', { value });
 }
 
 export function renderRecentList(items: RecentDisplayItem[]): void {
@@ -83,21 +84,36 @@ export function setUndoButtonState(confirming: boolean, enabled: boolean): void 
   const btn = undoButtonEl();
   btn.disabled = !enabled;
   btn.classList.toggle('confirming', confirming);
-  btn.textContent = confirming ? 'Tap to confirm' : 'Undo last';
+  btn.textContent = confirming ? t('scanner.toolbar.undoConfirm') : t('scanner.toolbar.undo');
 }
 
 export function setEditQtyButtonEnabled(enabled: boolean): void {
   editQtyButtonEl().disabled = !enabled;
 }
 
+const VALUE_MARK = '\u0000';
+
+/** Renders a translated "Label: {value}" template with the value in <strong>, wherever the translation places it. */
+function setLabelWithStrongValue(target: HTMLElement, template: string, value: string): void {
+  const [before = '', after = ''] = template.split(VALUE_MARK);
+  const strong = document.createElement('strong');
+  strong.textContent = value;
+  target.textContent = '';
+  target.append(before, strong, after);
+}
+
 export function setScanMode(enterOnly: boolean): void {
-  el('menu-scan-mode').textContent = enterOnly ? 'Enter' : 'Pause';
+  setLabelWithStrongValue(
+    el('menu-scan-mode'),
+    t('scanner.menu.scanMode', { value: VALUE_MARK }),
+    enterOnly ? t('scanner.menu.modeEnter') : t('scanner.menu.modePause'),
+  );
   // Nothing to reset while already in Pause mode.
   (el('menu-reset-detection') as HTMLButtonElement).disabled = !enterOnly;
 }
 
 export function setFailedCount(count: number): void {
-  el('menu-failed-count').textContent = String(count);
+  setLabelWithStrongValue(el('menu-failed-count'), t('scanner.menu.failedCount', { value: VALUE_MARK }), String(count));
   for (const id of ['menu-retry-failed', 'menu-copy-failed', 'menu-download-failed']) {
     (el(id) as HTMLButtonElement).disabled = count === 0;
   }

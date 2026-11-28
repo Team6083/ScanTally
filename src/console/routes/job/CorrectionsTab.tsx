@@ -1,22 +1,25 @@
 import { useState } from 'react';
+import { useTranslation } from 'react-i18next';
 import { Box, Button, Field, Heading, HStack, Input, Stack, Tabs, Text, Textarea } from '@chakra-ui/react';
 import { useJobContext } from './useJobContext';
 import { useApplyCorrection, useRefreezeJob } from '../../hooks/useJobs';
 
 export default function CorrectionsTab() {
+  const { t } = useTranslation();
   const { job, session } = useJobContext();
 
   if (job.status !== 'closed') {
-    return <Text color="fg.muted">Corrections are only available on closed jobs.</Text>;
+    return <Text color="fg.muted">{t('console.corrections.closedOnly')}</Text>;
   }
   if (!session?.isAdmin) {
-    return <Text color="fg.muted">Corrections require the admin role.</Text>;
+    return <Text color="fg.muted">{t('console.corrections.adminOnly')}</Text>;
   }
 
   return <CorrectionsForm jobId={job.id} />;
 }
 
 function CorrectionsForm({ jobId }: { jobId: string }) {
+  const { t } = useTranslation();
   const applyCorrection = useApplyCorrection(jobId);
   const refreeze = useRefreezeJob(jobId);
 
@@ -43,13 +46,13 @@ function CorrectionsForm({ jobId }: { jobId: string }) {
     <Stack gap={8} maxW="lg">
       <Box>
         <Heading size="sm" mb={3}>
-          Add a correction or void
+          {t('console.corrections.heading')}
         </Heading>
 
         <Tabs.Root value={kind} onValueChange={(d) => setKind(d.value as 'correction' | 'void')} mb={4}>
           <Tabs.List>
-            <Tabs.Trigger value="correction">Correction</Tabs.Trigger>
-            <Tabs.Trigger value="void">Void an event</Tabs.Trigger>
+            <Tabs.Trigger value="correction">{t('console.corrections.tabCorrection')}</Tabs.Trigger>
+            <Tabs.Trigger value="void">{t('console.corrections.tabVoid')}</Tabs.Trigger>
           </Tabs.List>
         </Tabs.Root>
 
@@ -58,17 +61,17 @@ function CorrectionsForm({ jobId }: { jobId: string }) {
             <>
               <Field.Root required>
                 <Field.Label>
-                  Barcode <Field.RequiredIndicator />
+                  {t('console.fields.barcode')} <Field.RequiredIndicator />
                 </Field.Label>
                 <Input value={barcode} onChange={(e) => setBarcode(e.target.value)} />
               </Field.Root>
               <Field.Root required>
                 <Field.Label>
-                  Signed quantity <Field.RequiredIndicator />
+                  {t('console.corrections.signedQuantity')} <Field.RequiredIndicator />
                 </Field.Label>
                 <Input
                   type="number"
-                  placeholder="e.g. 5 or -3"
+                  placeholder={t('console.corrections.signedQuantityPlaceholder')}
                   value={quantity}
                   onChange={(e) => setQuantity(e.target.value)}
                 />
@@ -77,15 +80,15 @@ function CorrectionsForm({ jobId }: { jobId: string }) {
           ) : (
             <Field.Root required>
               <Field.Label>
-                Event ID to void <Field.RequiredIndicator />
+                {t('console.corrections.eventIdToVoid')} <Field.RequiredIndicator />
               </Field.Label>
-              <Input value={eventId} onChange={(e) => setEventId(e.target.value)} placeholder="From the Events tab" />
+              <Input value={eventId} onChange={(e) => setEventId(e.target.value)} placeholder={t('console.corrections.eventIdPlaceholder')} />
             </Field.Root>
           )}
 
           <Field.Root required>
             <Field.Label>
-              Reason <Field.RequiredIndicator />
+              {t('console.fields.reason')} <Field.RequiredIndicator />
             </Field.Label>
             <Textarea value={reason} onChange={(e) => setReason(e.target.value)} />
           </Field.Root>
@@ -110,7 +113,7 @@ function CorrectionsForm({ jobId }: { jobId: string }) {
                 )
               }
             >
-              Apply
+              {t('console.corrections.apply')}
             </Button>
           </HStack>
         </Stack>
@@ -118,13 +121,13 @@ function CorrectionsForm({ jobId }: { jobId: string }) {
 
       <Box>
         <Heading size="sm" mb={2}>
-          Re-freeze
+          {t('console.corrections.refreezeHeading')}
         </Heading>
         <Text fontSize="sm" color="fg.muted" mb={3}>
-          Recomputes the frozen result from current barcode mappings and SKU references.
+          {t('console.corrections.refreezeDescription')}
         </Text>
         <Button size="sm" variant="outline" loading={refreeze.isPending} onClick={() => refreeze.mutate()}>
-          Re-freeze
+          {t('console.corrections.refreeze')}
         </Button>
       </Box>
     </Stack>

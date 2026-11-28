@@ -14,29 +14,29 @@
       </header>
 
       <div class="sync-bar" id="sync-bar">
-        <span id="sync-text">All synced</span>
-        <span id="offline-badge" class="offline-badge hidden">Offline</span>
+        <span id="sync-text" data-i18n="scanner.sync.allSynced"></span>
+        <span id="offline-badge" class="offline-badge hidden" data-i18n="scanner.sync.offline"></span>
       </div>
 
       <main class="feedback-panel neutral" id="feedback-panel">
-        <div class="feedback-label" id="feedback-label">Scan a barcode to begin</div>
+        <div class="feedback-label" id="feedback-label" data-i18n="scanner.feedback.prompt"></div>
         <div class="feedback-sku" id="feedback-sku"></div>
         <div class="feedback-detail" id="feedback-detail"></div>
       </main>
 
       <div class="qty-pending hidden" id="qty-pending">
-        Qty <span id="qty-pending-value"></span> for next scan
-        <button type="button" id="qty-pending-cancel" class="link-button">cancel</button>
+        <span id="qty-pending-text"></span>
+        <button type="button" id="qty-pending-cancel" class="link-button" data-i18n="scanner.qtyPending.cancel"></button>
       </div>
 
       <div class="toolbar">
-        <button type="button" id="qty-button" class="toolbar-button">Qty</button>
-        <button type="button" id="edit-qty-button" class="toolbar-button">Edit qty</button>
-        <button type="button" id="undo-button" class="toolbar-button">Undo last</button>
+        <button type="button" id="qty-button" class="toolbar-button" data-i18n="scanner.toolbar.qty"></button>
+        <button type="button" id="edit-qty-button" class="toolbar-button" data-i18n="scanner.toolbar.editQty"></button>
+        <button type="button" id="undo-button" class="toolbar-button" data-i18n="scanner.toolbar.undo"></button>
         <button type="button" id="menu-button" class="toolbar-button toolbar-button-icon">&#8942;</button>
       </div>
 
-      <section class="recent" aria-label="Recent scans">
+      <section class="recent" data-i18n-attr="aria-label:scanner.recent.ariaLabel">
         <ol id="recent-list" class="recent-list"></ol>
       </section>
 
@@ -52,13 +52,13 @@
         autocapitalize="off"
         autocorrect="off"
         spellcheck="false"
-        aria-label="Barcode input"
+        data-i18n-attr="aria-label:scanner.scanInput.ariaLabel"
       />
     </div>
 
     <div id="qty-overlay" class="overlay hidden">
       <div class="overlay-card">
-        <div class="overlay-title" id="qty-overlay-title">Quantity for next scan</div>
+        <div class="overlay-title" id="qty-overlay-title" data-i18n="scanner.qtyOverlay.titleNext"></div>
         <input
           id="qty-input"
           class="qty-display"
@@ -69,42 +69,42 @@
           maxlength="4"
         />
         <div class="overlay-actions">
-          <button type="button" id="qty-cancel" class="overlay-button">Cancel</button>
-          <button type="button" id="qty-confirm" class="overlay-button overlay-button-primary">Set</button>
+          <button type="button" id="qty-cancel" class="overlay-button" data-i18n="common.cancel"></button>
+          <button type="button" id="qty-confirm" class="overlay-button overlay-button-primary" data-i18n="scanner.qtyOverlay.set"></button>
         </div>
       </div>
     </div>
 
     <div id="name-overlay" class="overlay hidden">
       <div class="overlay-card">
-        <div class="overlay-title">Scanner name</div>
+        <div class="overlay-title" data-i18n="scanner.nameOverlay.title"></div>
         <input
           id="name-input"
           class="name-input"
           type="text"
           maxlength="40"
           autocomplete="off"
-          placeholder="e.g. Alice"
+          data-i18n-attr="placeholder:scanner.nameOverlay.placeholder"
         />
         <div class="overlay-actions">
-          <button type="button" id="name-confirm" class="overlay-button overlay-button-primary">Continue</button>
+          <button type="button" id="name-confirm" class="overlay-button overlay-button-primary" data-i18n="scanner.nameOverlay.continue"></button>
         </div>
       </div>
     </div>
 
     <div id="menu-overlay" class="overlay hidden">
       <div class="overlay-card">
-        <div class="overlay-title">Menu</div>
-        <button type="button" id="menu-change-name" class="overlay-button overlay-button-block">Change scanner name</button>
-        <div class="overlay-note">Scan mode: <strong id="menu-scan-mode"></strong></div>
-        <button type="button" id="menu-reset-detection" class="overlay-button overlay-button-block">Reset detection</button>
-        <div class="overlay-note">Failed scans: <strong id="menu-failed-count">0</strong></div>
-        <button type="button" id="menu-retry-failed" class="overlay-button overlay-button-block" disabled>Retry failed scans</button>
-        <button type="button" id="menu-copy-failed" class="overlay-button overlay-button-block" disabled>Copy failed scans (JSON)</button>
-        <button type="button" id="menu-download-failed" class="overlay-button overlay-button-block" disabled>Download failed scans</button>
-        <textarea id="menu-failed-text" class="failed-text hidden" readonly rows="6" aria-label="Failed scans JSON"></textarea>
+        <div class="overlay-title" data-i18n="scanner.menu.title"></div>
+        <button type="button" id="menu-change-name" class="overlay-button overlay-button-block" data-i18n="scanner.menu.changeName"></button>
+        <div class="overlay-note" id="menu-scan-mode"></div>
+        <button type="button" id="menu-reset-detection" class="overlay-button overlay-button-block" data-i18n="scanner.menu.resetDetection"></button>
+        <div class="overlay-note" id="menu-failed-count"></div>
+        <button type="button" id="menu-retry-failed" class="overlay-button overlay-button-block" data-i18n="scanner.menu.retryFailed" disabled></button>
+        <button type="button" id="menu-copy-failed" class="overlay-button overlay-button-block" data-i18n="scanner.menu.copyFailed" disabled></button>
+        <button type="button" id="menu-download-failed" class="overlay-button overlay-button-block" data-i18n="scanner.menu.downloadFailed" disabled></button>
+        <textarea id="menu-failed-text" class="failed-text hidden" readonly rows="6" data-i18n-attr="aria-label:scanner.menu.failedTextAriaLabel"></textarea>
         <div class="overlay-actions">
-          <button type="button" id="menu-close" class="overlay-button">Close</button>
+          <button type="button" id="menu-close" class="overlay-button" data-i18n="common.close"></button>
         </div>
       </div>
     </div>

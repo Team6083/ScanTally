@@ -1,4 +1,5 @@
 import { useMemo, useState } from 'react';
+import { useTranslation } from 'react-i18next';
 import { Badge, Button, Clipboard, HStack, IconButton, Input, NativeSelect, Table, Text } from '@chakra-ui/react';
 import { LuCheck, LuCopy } from 'react-icons/lu';
 import { QueryState } from '../../components/QueryState';
@@ -7,6 +8,7 @@ import { useJobEventsInfinite } from '../../hooks/useJobs';
 import type { EventFilters } from '../../api/jobs';
 
 export default function EventsTab() {
+  const { t } = useTranslation();
   const { job } = useJobContext();
   const [filters, setFilters] = useState<Omit<EventFilters, 'cursor' | 'limit'>>({});
   const { data, isLoading, error, fetchNextPage, hasNextPage, isFetchingNextPage } = useJobEventsInfinite(job.id, filters);
@@ -23,13 +25,13 @@ export default function EventsTab() {
         <Input
           size="sm"
           maxW="xs"
-          placeholder="Filter by barcode"
+          placeholder={t('console.events.filterBarcode')}
           onChange={(e) => setFilters((f) => ({ ...f, barcode: e.target.value || undefined }))}
         />
         <Input
           size="sm"
           maxW="xs"
-          placeholder="Filter by scanner name"
+          placeholder={t('console.events.filterScanner')}
           onChange={(e) => setFilters((f) => ({ ...f, scannerName: e.target.value || undefined }))}
         />
         <NativeSelect.Root size="sm" width="36">
@@ -37,10 +39,10 @@ export default function EventsTab() {
             value={filters.kind ?? ''}
             onChange={(e) => setFilters((f) => ({ ...f, kind: (e.target.value || undefined) as EventFilters['kind'] }))}
           >
-            <option value="">All kinds</option>
-            <option value="scan">Scan</option>
-            <option value="void">Void</option>
-            <option value="correction">Correction</option>
+            <option value="">{t('console.events.allKinds')}</option>
+            <option value="scan">{t('console.events.kindOption.scan')}</option>
+            <option value="void">{t('console.events.kindOption.void')}</option>
+            <option value="correction">{t('console.events.kindOption.correction')}</option>
           </NativeSelect.Field>
           <NativeSelect.Indicator />
         </NativeSelect.Root>
@@ -49,9 +51,9 @@ export default function EventsTab() {
             value={filters.late === undefined ? '' : String(filters.late)}
             onChange={(e) => setFilters((f) => ({ ...f, late: e.target.value === '' ? undefined : e.target.value === 'true' }))}
           >
-            <option value="">All events</option>
-            <option value="true">Late only</option>
-            <option value="false">On-time only</option>
+            <option value="">{t('console.events.allEvents')}</option>
+            <option value="true">{t('console.events.lateOnly')}</option>
+            <option value="false">{t('console.events.onTimeOnly')}</option>
           </NativeSelect.Field>
           <NativeSelect.Indicator />
         </NativeSelect.Root>
@@ -62,14 +64,14 @@ export default function EventsTab() {
           <Table.Root size="sm">
             <Table.Header>
               <Table.Row>
-                <Table.ColumnHeader>ID</Table.ColumnHeader>
-                <Table.ColumnHeader>Received</Table.ColumnHeader>
-                <Table.ColumnHeader>Kind</Table.ColumnHeader>
-                <Table.ColumnHeader>Barcode</Table.ColumnHeader>
-                <Table.ColumnHeader>Qty</Table.ColumnHeader>
-                <Table.ColumnHeader>Device</Table.ColumnHeader>
-                <Table.ColumnHeader>Scanner</Table.ColumnHeader>
-                <Table.ColumnHeader>Late</Table.ColumnHeader>
+                <Table.ColumnHeader>{t('console.events.columns.id')}</Table.ColumnHeader>
+                <Table.ColumnHeader>{t('console.events.columns.received')}</Table.ColumnHeader>
+                <Table.ColumnHeader>{t('console.fields.kind')}</Table.ColumnHeader>
+                <Table.ColumnHeader>{t('console.fields.barcode')}</Table.ColumnHeader>
+                <Table.ColumnHeader>{t('console.events.columns.qty')}</Table.ColumnHeader>
+                <Table.ColumnHeader>{t('console.events.columns.device')}</Table.ColumnHeader>
+                <Table.ColumnHeader>{t('console.fields.scanner')}</Table.ColumnHeader>
+                <Table.ColumnHeader>{t('console.events.columns.late')}</Table.ColumnHeader>
               </Table.Row>
             </Table.Header>
             <Table.Body>
@@ -77,7 +79,7 @@ export default function EventsTab() {
                 <Table.Row>
                   <Table.Cell colSpan={8}>
                     <Text color="fg.muted" textAlign="center" py={6}>
-                      No events match these filters.
+                      {t('console.events.empty')}
                     </Text>
                   </Table.Cell>
                 </Table.Row>
@@ -93,7 +95,7 @@ export default function EventsTab() {
                             {e.id.slice(0, 8)}
                           </Text>
                           <Clipboard.Trigger asChild>
-                            <IconButton size="2xs" variant="ghost" aria-label="Copy event ID">
+                            <IconButton size="2xs" variant="ghost" aria-label={t('console.events.copyId')}>
                               <Clipboard.Indicator copied={<LuCheck />}>
                                 <LuCopy />
                               </Clipboard.Indicator>
@@ -105,7 +107,7 @@ export default function EventsTab() {
                     <Table.Cell textDecoration={voided ? 'line-through' : undefined}>
                       {new Date(e.server_received_at).toLocaleString()}
                     </Table.Cell>
-                    <Table.Cell>{e.kind}</Table.Cell>
+                    <Table.Cell>{t(`console.events.kind.${e.kind}`)}</Table.Cell>
                     <Table.Cell textDecoration={voided ? 'line-through' : undefined}>{e.barcode_raw}</Table.Cell>
                     <Table.Cell>{e.quantity ?? '—'}</Table.Cell>
                     <Table.Cell fontSize="xs" color="fg.muted">
@@ -113,7 +115,7 @@ export default function EventsTab() {
                     </Table.Cell>
                     <Table.Cell>{e.scanner_name ?? '—'}</Table.Cell>
                     <Table.Cell>
-                      {e.late === 1 && <Badge colorPalette={e.late_decision === 'rejected' ? 'red' : e.late_decision === 'accepted' ? 'green' : 'orange'}>{e.late_decision ?? 'pending'}</Badge>}
+                      {e.late === 1 && <Badge colorPalette={e.late_decision === 'rejected' ? 'red' : e.late_decision === 'accepted' ? 'green' : 'orange'}>{t(`console.events.lateDecision.${e.late_decision ?? 'pending'}`)}</Badge>}
                     </Table.Cell>
                   </Table.Row>
                 );
@@ -125,7 +127,7 @@ export default function EventsTab() {
         {hasNextPage && (
           <HStack justify="center" mt={4}>
             <Button size="sm" variant="outline" loading={isFetchingNextPage} onClick={() => void fetchNextPage()}>
-              Load more
+              {t('console.events.loadMore')}
             </Button>
           </HStack>
         )}

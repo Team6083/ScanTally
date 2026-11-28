@@ -1,3 +1,4 @@
+import i18next from '../i18n';
 import { apiGet, csrfToken } from './client';
 import type { MeResponse } from './types';
 
@@ -16,7 +17,7 @@ export async function logout(): Promise<void> {
   });
   if (!res.ok) {
     // Typically a missing or stale CSRF cookie; the session is still active, so stay put.
-    window.alert('Sign out failed. Reload the page and try again, or clear this site\'s cookies.');
+    window.alert(i18next.t('console.errors.signOutFailed'));
     return;
   }
   const { redirectTo } = (await res.json()) as { redirectTo: string };

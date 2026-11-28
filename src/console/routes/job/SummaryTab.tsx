@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { useTranslation } from 'react-i18next';
 import {
   Badge,
   Box,
@@ -22,11 +23,6 @@ import { useCreateJobMapping } from '../../hooks/useJobMappings';
 import type { ResolvedSummaryLine } from '../../../db/summary';
 import type { ResolutionSource, ScanEventRow } from '../../api/types';
 
-const SOURCE_LABEL: Record<ResolutionSource, string> = {
-  job_mapping: 'Job mapping',
-  global_mapping: 'Global mapping',
-  sku_ref: 'SKU list',
-};
 const SOURCE_COLOR: Record<ResolutionSource, string> = {
   job_mapping: 'purple',
   global_mapping: 'blue',
@@ -34,6 +30,7 @@ const SOURCE_COLOR: Record<ResolutionSource, string> = {
 };
 
 export default function SummaryTab() {
+  const { t } = useTranslation();
   const { job, session } = useJobContext();
   const { data, isLoading, error } = useJobSummary(job.id);
 
@@ -43,22 +40,22 @@ export default function SummaryTab() {
         <Stack gap={8}>
           {data.frozen && (
             <Badge colorPalette="purple" alignSelf="flex-start">
-              Frozen result (job closed)
+              {t('console.summary.frozen')}
             </Badge>
           )}
 
           <Box>
             <Heading size="sm" mb={3}>
-              SKU summary
+              {t('console.summary.skuSummary')}
             </Heading>
             <Table.ScrollArea borderWidth="1px" rounded="md">
               <Table.Root size="sm">
                 <Table.Header>
                   <Table.Row>
-                    <Table.ColumnHeader>SKU</Table.ColumnHeader>
-                    <Table.ColumnHeader>Name</Table.ColumnHeader>
-                    <Table.ColumnHeader>Quantity</Table.ColumnHeader>
-                    <Table.ColumnHeader>Barcodes</Table.ColumnHeader>
+                    <Table.ColumnHeader>{t('console.fields.sku')}</Table.ColumnHeader>
+                    <Table.ColumnHeader>{t('console.fields.name')}</Table.ColumnHeader>
+                    <Table.ColumnHeader>{t('console.fields.quantity')}</Table.ColumnHeader>
+                    <Table.ColumnHeader>{t('console.summary.barcodes')}</Table.ColumnHeader>
                   </Table.Row>
                 </Table.Header>
                 <Table.Body>
@@ -78,7 +75,7 @@ export default function SummaryTab() {
                                 </Text>
                                 {b.source && (
                                   <Badge size="xs" colorPalette={SOURCE_COLOR[b.source]}>
-                                    {SOURCE_LABEL[b.source]}
+                                    {t(`console.summary.source.${b.source}`)}
                                   </Badge>
                                 )}
                               </HStack>
@@ -91,7 +88,7 @@ export default function SummaryTab() {
                     <Table.Row>
                       <Table.Cell colSpan={4}>
                         <Text color="fg.muted" textAlign="center" py={4}>
-                          No scans yet
+                          {t('console.summary.noScans')}
                         </Text>
                       </Table.Cell>
                     </Table.Row>
@@ -103,15 +100,15 @@ export default function SummaryTab() {
 
           <Box>
             <Heading size="sm" mb={3}>
-              Unknown barcodes
+              {t('console.summary.unknownBarcodes')}
             </Heading>
             <Table.ScrollArea borderWidth="1px" rounded="md">
               <Table.Root size="sm">
                 <Table.Header>
                   <Table.Row>
-                    <Table.ColumnHeader>Barcode</Table.ColumnHeader>
-                    <Table.ColumnHeader>Reason</Table.ColumnHeader>
-                    <Table.ColumnHeader>Quantity</Table.ColumnHeader>
+                    <Table.ColumnHeader>{t('console.fields.barcode')}</Table.ColumnHeader>
+                    <Table.ColumnHeader>{t('console.fields.reason')}</Table.ColumnHeader>
+                    <Table.ColumnHeader>{t('console.fields.quantity')}</Table.ColumnHeader>
                     <Table.ColumnHeader />
                   </Table.Row>
                 </Table.Header>
@@ -123,7 +120,7 @@ export default function SummaryTab() {
                     <Table.Row>
                       <Table.Cell colSpan={4}>
                         <Text color="fg.muted" textAlign="center" py={4}>
-                          No unknown barcodes
+                          {t('console.summary.noUnknowns')}
                         </Text>
                       </Table.Cell>
                     </Table.Row>
@@ -141,6 +138,7 @@ export default function SummaryTab() {
 }
 
 function UnknownRow({ line, jobId, closed, isAdmin }: { line: ResolvedSummaryLine; jobId: string; closed: boolean; isAdmin: boolean }) {
+  const { t } = useTranslation();
   const [open, setOpen] = useState(false);
   const barcode = line.barcodes[0]?.barcode ?? '';
   const [sku, setSku] = useState('');
@@ -155,13 +153,13 @@ function UnknownRow({ line, jobId, closed, isAdmin }: { line: ResolvedSummaryLin
     <Table.Row>
       <Table.Cell>{barcode}</Table.Cell>
       <Table.Cell>
-        <Badge colorPalette="orange">{line.unknownReason}</Badge>
+        <Badge colorPalette="orange">{line.unknownReason ? t(`console.summary.unknownReason.${line.unknownReason}`) : null}</Badge>
       </Table.Cell>
       <Table.Cell>{line.quantity}</Table.Cell>
       <Table.Cell textAlign="right">
         {canMap && (
           <Button size="xs" variant="outline" onClick={() => setOpen(true)}>
-            Map this barcode
+            {t('console.summary.mapThisBarcode')}
           </Button>
         )}
 
@@ -171,39 +169,39 @@ function UnknownRow({ line, jobId, closed, isAdmin }: { line: ResolvedSummaryLin
             <Dialog.Positioner>
               <Dialog.Content>
                 <Dialog.Header>
-                  <Dialog.Title>Map barcode for this job</Dialog.Title>
+                  <Dialog.Title>{t('console.summary.mapDialogTitle')}</Dialog.Title>
                 </Dialog.Header>
                 <Dialog.Body>
                   <Stack gap={3}>
                     <Field.Root>
-                      <Field.Label>Barcode</Field.Label>
+                      <Field.Label>{t('console.fields.barcode')}</Field.Label>
                       <Input value={barcode} disabled />
                     </Field.Root>
                     <Field.Root required>
                       <Field.Label>
-                        SKU <Field.RequiredIndicator />
+                        {t('console.fields.sku')} <Field.RequiredIndicator />
                       </Field.Label>
                       <Input value={sku} onChange={(e) => setSku(e.target.value)} />
                     </Field.Root>
                     <Field.Root>
-                      <Field.Label>Note</Field.Label>
+                      <Field.Label>{t('console.fields.note')}</Field.Label>
                       <Input value={note} onChange={(e) => setNote(e.target.value)} />
                     </Field.Root>
                     <Text fontSize="xs" color="fg.muted">
-                      Creates a job mapping that applies only to this job.
+                      {t('console.summary.mapJobOnly')}
                     </Text>
                     {isAdmin && (
                       <label>
                         <HStack gap={2}>
                           <input type="checkbox" checked={alsoGlobal} onChange={(e) => setAlsoGlobal(e.target.checked)} />
-                          <Text fontSize="sm">Also add to global mappings</Text>
+                          <Text fontSize="sm">{t('console.summary.alsoGlobal')}</Text>
                         </HStack>
                       </label>
                     )}
                     {closed && (
                       <Field.Root required>
                         <Field.Label>
-                          Reason <Field.RequiredIndicator />
+                          {t('console.fields.reason')} <Field.RequiredIndicator />
                         </Field.Label>
                         <Input value={reason} onChange={(e) => setReason(e.target.value)} />
                       </Field.Root>
@@ -218,7 +216,7 @@ function UnknownRow({ line, jobId, closed, isAdmin }: { line: ResolvedSummaryLin
                 <Dialog.Footer>
                   <ButtonGroup size="sm">
                     <Button variant="outline" onClick={() => setOpen(false)}>
-                      Cancel
+                      {t('common.cancel')}
                     </Button>
                     <Button
                       loading={createMapping.isPending}
@@ -236,7 +234,7 @@ function UnknownRow({ line, jobId, closed, isAdmin }: { line: ResolvedSummaryLin
                         )
                       }
                     >
-                      Save mapping
+                      {t('console.summary.saveMapping')}
                     </Button>
                   </ButtonGroup>
                 </Dialog.Footer>
@@ -253,6 +251,7 @@ function UnknownRow({ line, jobId, closed, isAdmin }: { line: ResolvedSummaryLin
 }
 
 function LateEventsPanel({ jobId, events }: { jobId: string; events: ScanEventRow[] }) {
+  const { t } = useTranslation();
   const applyDecisions = useApplyLateDecisions(jobId);
 
   if (events.length === 0) return null;
@@ -260,14 +259,14 @@ function LateEventsPanel({ jobId, events }: { jobId: string; events: ScanEventRo
   return (
     <Box>
       <HStack justify="space-between" mb={3}>
-        <Heading size="sm">Late events ({events.length})</Heading>
+        <Heading size="sm">{t('console.summary.late.title', { count: events.length })}</Heading>
         <ButtonGroup size="xs">
           <Button
             colorPalette="green"
             loading={applyDecisions.isPending}
             onClick={() => applyDecisions.mutate({ eventIds: events.map((e) => e.id), decision: 'accepted' })}
           >
-            Accept all
+            {t('console.summary.late.acceptAll')}
           </Button>
           <Button
             colorPalette="red"
@@ -275,7 +274,7 @@ function LateEventsPanel({ jobId, events }: { jobId: string; events: ScanEventRo
             loading={applyDecisions.isPending}
             onClick={() => applyDecisions.mutate({ eventIds: events.map((e) => e.id), decision: 'rejected' })}
           >
-            Reject all
+            {t('console.summary.late.rejectAll')}
           </Button>
         </ButtonGroup>
       </HStack>
@@ -283,10 +282,10 @@ function LateEventsPanel({ jobId, events }: { jobId: string; events: ScanEventRo
         <Table.Root size="sm">
           <Table.Header>
             <Table.Row>
-              <Table.ColumnHeader>Barcode</Table.ColumnHeader>
-              <Table.ColumnHeader>Kind</Table.ColumnHeader>
-              <Table.ColumnHeader>Scanner</Table.ColumnHeader>
-              <Table.ColumnHeader>Received</Table.ColumnHeader>
+              <Table.ColumnHeader>{t('console.fields.barcode')}</Table.ColumnHeader>
+              <Table.ColumnHeader>{t('console.fields.kind')}</Table.ColumnHeader>
+              <Table.ColumnHeader>{t('console.fields.scanner')}</Table.ColumnHeader>
+              <Table.ColumnHeader>{t('console.summary.late.received')}</Table.ColumnHeader>
               <Table.ColumnHeader />
             </Table.Row>
           </Table.Header>
@@ -294,7 +293,7 @@ function LateEventsPanel({ jobId, events }: { jobId: string; events: ScanEventRo
             {events.map((e) => (
               <Table.Row key={e.id}>
                 <Table.Cell>{e.barcode_raw}</Table.Cell>
-                <Table.Cell>{e.kind}</Table.Cell>
+                <Table.Cell>{t(`console.events.kind.${e.kind}`)}</Table.Cell>
                 <Table.Cell>{e.scanner_name ?? '—'}</Table.Cell>
                 <Table.Cell>{new Date(e.server_received_at).toLocaleString()}</Table.Cell>
                 <Table.Cell textAlign="right">
@@ -304,14 +303,14 @@ function LateEventsPanel({ jobId, events }: { jobId: string; events: ScanEventRo
                       variant="ghost"
                       onClick={() => applyDecisions.mutate({ eventIds: [e.id], decision: 'accepted' })}
                     >
-                      Accept
+                      {t('console.summary.late.accept')}
                     </Button>
                     <Button
                       colorPalette="red"
                       variant="ghost"
                       onClick={() => applyDecisions.mutate({ eventIds: [e.id], decision: 'rejected' })}
                     >
-                      Reject
+                      {t('console.summary.late.reject')}
                     </Button>
                   </ButtonGroup>
                 </Table.Cell>

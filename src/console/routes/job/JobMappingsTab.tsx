@@ -1,4 +1,6 @@
 import { useRef, useState } from 'react';
+import { Trans, useTranslation } from 'react-i18next';
+import i18next from '../../i18n';
 import {
   Badge,
   Button,
@@ -31,6 +33,7 @@ import { ApiError } from '../../api/client';
 import type { ConflictResolution, JobMappingDto, MappingCsvDiffRow, PromoteConflict } from '../../api/types';
 
 export default function JobMappingsTab() {
+  const { t } = useTranslation();
   const { job, session } = useJobContext();
   const isAdmin = session?.isAdmin ?? false;
   const closed = job.status === 'closed';
@@ -55,8 +58,8 @@ export default function JobMappingsTab() {
   return (
     <Stack gap={4}>
       <Text fontSize="sm" color="fg.muted">
-        Job mappings apply only to this job and override the global mapping for the same barcode.
-        {closed && ' This job is closed: changes are corrections and need an admin and a reason. Re-freeze afterwards to update the frozen result.'}
+        {t('console.jobMappings.description')}
+        {closed && t('console.jobMappings.closedNote')}
       </Text>
 
       <HStack justify="flex-end">
@@ -66,14 +69,14 @@ export default function JobMappingsTab() {
               <Icon>
                 <LuArrowUpToLine />
               </Icon>
-              Promote to global{selected.size > 0 ? ` (${selected.size})` : ''}
+              {selected.size > 0 ? t('console.jobMappings.promoteCount', { count: selected.size }) : t('console.jobMappings.promote')}
             </Button>
           )}
           <Button variant="outline" onClick={() => void exportJobMappingsCsv(job.id)}>
             <Icon>
               <LuDownload />
             </Icon>
-            Export CSV
+            {t('console.csv.export')}
           </Button>
           {canWrite && (
             <>
@@ -81,13 +84,13 @@ export default function JobMappingsTab() {
                 <Icon>
                   <LuUpload />
                 </Icon>
-                Import CSV
+                {t('console.csv.import')}
               </Button>
               <Button onClick={() => setEditTarget('new')}>
                 <Icon>
                   <LuPlus />
                 </Icon>
-                Add mapping
+                {t('console.mappings.add')}
               </Button>
             </>
           )}
@@ -100,10 +103,10 @@ export default function JobMappingsTab() {
             <Table.Header>
               <Table.Row>
                 {isAdmin && <Table.ColumnHeader w="8" />}
-                <Table.ColumnHeader>Barcode</Table.ColumnHeader>
-                <Table.ColumnHeader>SKU</Table.ColumnHeader>
-                <Table.ColumnHeader>Note</Table.ColumnHeader>
-                <Table.ColumnHeader>Global mapping</Table.ColumnHeader>
+                <Table.ColumnHeader>{t('console.fields.barcode')}</Table.ColumnHeader>
+                <Table.ColumnHeader>{t('console.fields.sku')}</Table.ColumnHeader>
+                <Table.ColumnHeader>{t('console.fields.note')}</Table.ColumnHeader>
+                <Table.ColumnHeader>{t('console.jobMappings.globalMapping')}</Table.ColumnHeader>
                 <Table.ColumnHeader />
               </Table.Row>
             </Table.Header>
@@ -114,7 +117,7 @@ export default function JobMappingsTab() {
                     <Table.Cell>
                       <input
                         type="checkbox"
-                        aria-label={`Select ${m.barcodeNorm}`}
+                        aria-label={t('console.jobMappings.selectRow', { barcode: m.barcodeNorm })}
                         checked={selected.has(m.id)}
                         onChange={() => toggle(m.id)}
                       />
@@ -127,13 +130,13 @@ export default function JobMappingsTab() {
                     <HStack gap={1} wrap="wrap">
                       {m.overridesGlobal.map((g) => (
                         <Badge key={g.id} colorPalette={g.sku === m.sku ? 'gray' : 'orange'}>
-                          {g.sku === m.sku ? `same as global ${g.sku}` : `overrides ${g.sku}`}
+                          {g.sku === m.sku ? t('console.jobMappings.sameAsGlobal', { sku: g.sku }) : t('console.jobMappings.overrides', { sku: g.sku })}
                         </Badge>
                       ))}
-                      {m.promotedAt && <Badge colorPalette="green">promoted</Badge>}
+                      {m.promotedAt && <Badge colorPalette="green">{t('console.jobMappings.promoted')}</Badge>}
                       {m.overridesGlobal.length === 0 && !m.promotedAt && (
                         <Text color="fg.muted" fontSize="xs">
-                          job only
+                          {t('console.jobMappings.jobOnly')}
                         </Text>
                       )}
                     </HStack>
@@ -160,7 +163,7 @@ export default function JobMappingsTab() {
                 <Table.Row>
                   <Table.Cell colSpan={isAdmin ? 6 : 5}>
                     <Text color="fg.muted" textAlign="center" py={4}>
-                      No job mappings yet.
+                      {t('console.jobMappings.empty')}
                     </Text>
                   </Table.Cell>
                 </Table.Row>
@@ -192,12 +195,13 @@ export default function JobMappingsTab() {
 }
 
 function ReasonField({ value, onChange }: { value: string; onChange: (v: string) => void }) {
+  const { t } = useTranslation();
   return (
     <Field.Root required>
       <Field.Label>
-        Reason <Field.RequiredIndicator />
+        {t('console.fields.reason')} <Field.RequiredIndicator />
       </Field.Label>
-      <Input value={value} onChange={(e) => onChange(e.target.value)} placeholder="Why is this closed job being corrected?" />
+      <Input value={value} onChange={(e) => onChange(e.target.value)} placeholder={t('console.jobMappings.reasonPlaceholder')} />
     </Field.Root>
   );
 }
@@ -222,6 +226,7 @@ function JobMappingEditDialog({
   target: JobMappingDto | 'new';
   onClose: () => void;
 }) {
+  const { t } = useTranslation();
   const isNew = target === 'new';
   const [barcode, setBarcode] = useState(isNew ? '' : target.barcodeNorm);
   const [sku, setSku] = useState(isNew ? '' : target.sku);
@@ -238,24 +243,24 @@ function JobMappingEditDialog({
         <Dialog.Positioner>
           <Dialog.Content>
             <Dialog.Header>
-              <Dialog.Title>{isNew ? 'Add job mapping' : 'Edit job mapping'}</Dialog.Title>
+              <Dialog.Title>{isNew ? t('console.jobMappings.add') : t('console.jobMappings.edit')}</Dialog.Title>
             </Dialog.Header>
             <Dialog.Body>
               <Stack gap={3}>
                 <Field.Root required disabled={!isNew}>
                   <Field.Label>
-                    Barcode <Field.RequiredIndicator />
+                    {t('console.fields.barcode')} <Field.RequiredIndicator />
                   </Field.Label>
                   <Input value={barcode} onChange={(e) => setBarcode(e.target.value)} />
                 </Field.Root>
                 <Field.Root required>
                   <Field.Label>
-                    SKU <Field.RequiredIndicator />
+                    {t('console.fields.sku')} <Field.RequiredIndicator />
                   </Field.Label>
                   <Input value={sku} onChange={(e) => setSku(e.target.value)} />
                 </Field.Root>
                 <Field.Root>
-                  <Field.Label>Note</Field.Label>
+                  <Field.Label>{t('console.fields.note')}</Field.Label>
                   <Input value={note} onChange={(e) => setNote(e.target.value)} />
                 </Field.Root>
                 {closed && <ReasonField value={reason} onChange={setReason} />}
@@ -265,7 +270,7 @@ function JobMappingEditDialog({
             <Dialog.Footer>
               <ButtonGroup size="sm">
                 <Button variant="outline" onClick={onClose}>
-                  Cancel
+                  {t('common.cancel')}
                 </Button>
                 <Button
                   loading={create.isPending || update.isPending}
@@ -285,7 +290,7 @@ function JobMappingEditDialog({
                     }
                   }}
                 >
-                  Save
+                  {t('common.save')}
                 </Button>
               </ButtonGroup>
             </Dialog.Footer>
@@ -310,6 +315,7 @@ function JobMappingDeleteDialog({
   target: JobMappingDto;
   onClose: () => void;
 }) {
+  const { t } = useTranslation();
   const [reason, setReason] = useState('');
   const del = useDeleteJobMapping(jobId);
 
@@ -320,14 +326,11 @@ function JobMappingDeleteDialog({
         <Dialog.Positioner>
           <Dialog.Content>
             <Dialog.Header>
-              <Dialog.Title>Delete job mapping?</Dialog.Title>
+              <Dialog.Title>{t('console.jobMappings.deleteTitle')}</Dialog.Title>
             </Dialog.Header>
             <Dialog.Body>
               <Stack gap={3}>
-                <Text>
-                  Remove the mapping for barcode "{target.barcodeNorm}" from this job. The barcode then resolves through
-                  the global mappings.
-                </Text>
+                <Text>{t('console.jobMappings.deleteDescription', { barcode: target.barcodeNorm })}</Text>
                 {closed && <ReasonField value={reason} onChange={setReason} />}
                 <ErrorText error={del.error} />
               </Stack>
@@ -335,7 +338,7 @@ function JobMappingDeleteDialog({
             <Dialog.Footer>
               <ButtonGroup size="sm">
                 <Button variant="outline" onClick={onClose}>
-                  Cancel
+                  {t('common.cancel')}
                 </Button>
                 <Button
                   colorPalette="red"
@@ -343,7 +346,7 @@ function JobMappingDeleteDialog({
                   disabled={closed && reason.trim().length === 0}
                   onClick={() => del.mutate({ id: target.id, reason: closed ? reason.trim() : undefined }, { onSuccess: onClose })}
                 >
-                  Delete
+                  {t('common.delete')}
                 </Button>
               </ButtonGroup>
             </Dialog.Footer>
@@ -368,6 +371,7 @@ function JobMappingsImportDialog({
   open: boolean;
   onOpenChange: (open: boolean) => void;
 }) {
+  const { t } = useTranslation();
   const fileRef = useRef<HTMLInputElement>(null);
   const [csvText, setCsvText] = useState<string | null>(null);
   const [diff, setDiff] = useState<MappingCsvDiffRow[] | null>(null);
@@ -392,7 +396,7 @@ function JobMappingsImportDialog({
     try {
       setDiff((await importJobMappings(jobId, text, true)).diff);
     } catch (err) {
-      setPreviewError(err instanceof Error ? err.message : 'Failed to preview CSV');
+      setPreviewError(err instanceof Error ? err.message : i18next.t('console.errors.previewFailed'));
     } finally {
       setPreviewing(false);
     }
@@ -412,12 +416,12 @@ function JobMappingsImportDialog({
         <Dialog.Positioner>
           <Dialog.Content>
             <Dialog.Header>
-              <Dialog.Title>Import job mappings CSV</Dialog.Title>
+              <Dialog.Title>{t('console.jobMappings.importTitle')}</Dialog.Title>
             </Dialog.Header>
             <Dialog.Body>
               <Stack gap={4}>
                 <Text fontSize="sm" color="fg.muted">
-                  Header row required: <code>barcode,sku,note</code>. Existing barcodes in this job are updated; new ones are added.
+                  <Trans i18nKey="console.jobMappings.importDescription" components={{ code: <code /> }} />
                 </Text>
                 <input
                   ref={fileRef}
@@ -428,7 +432,7 @@ function JobMappingsImportDialog({
                     if (file) void handleFile(file);
                   }}
                 />
-                {previewing && <Text fontSize="sm">Previewing…</Text>}
+                {previewing && <Text fontSize="sm">{t('console.csv.previewing')}</Text>}
                 {previewError && <Text color="fg.error">{previewError}</Text>}
                 {diff && <JobDiffTable diff={diff} />}
                 {closed && <ReasonField value={reason} onChange={setReason} />}
@@ -438,7 +442,7 @@ function JobMappingsImportDialog({
             <Dialog.Footer>
               <ButtonGroup size="sm">
                 <Button variant="outline" onClick={() => onOpenChange(false)}>
-                  Cancel
+                  {t('common.cancel')}
                 </Button>
                 <Button
                   disabled={!csvText || !diff || (closed && reason.trim().length === 0)}
@@ -451,7 +455,7 @@ function JobMappingsImportDialog({
                     );
                   }}
                 >
-                  Commit import
+                  {t('console.csv.commit')}
                 </Button>
               </ButtonGroup>
             </Dialog.Footer>
@@ -466,24 +470,25 @@ function JobMappingsImportDialog({
 }
 
 function JobDiffTable({ diff }: { diff: MappingCsvDiffRow[] }) {
+  const { t } = useTranslation();
   const count = (s: MappingCsvDiffRow['status']) => diff.filter((r) => r.status === s).length;
   return (
     <Stack gap={3}>
       <HStack>
-        <Badge colorPalette="green">{count('add')} add</Badge>
-        <Badge colorPalette="blue">{count('change')} change</Badge>
-        <Badge colorPalette="gray">{count('unchanged')} unchanged</Badge>
-        <Badge colorPalette="red">{count('rejected')} rejected</Badge>
+        <Badge colorPalette="green">{t('console.csv.countAdd', { count: count('add') })}</Badge>
+        <Badge colorPalette="blue">{t('console.csv.countChange', { count: count('change') })}</Badge>
+        <Badge colorPalette="gray">{t('console.csv.countUnchanged', { count: count('unchanged') })}</Badge>
+        <Badge colorPalette="red">{t('console.csv.countRejected', { count: count('rejected') })}</Badge>
       </HStack>
       <Table.ScrollArea borderWidth="1px" rounded="md" maxH="300px">
         <Table.Root size="sm">
           <Table.Header>
             <Table.Row>
-              <Table.ColumnHeader>Row</Table.ColumnHeader>
-              <Table.ColumnHeader>Status</Table.ColumnHeader>
-              <Table.ColumnHeader>Barcode</Table.ColumnHeader>
-              <Table.ColumnHeader>SKU</Table.ColumnHeader>
-              <Table.ColumnHeader>Detail</Table.ColumnHeader>
+              <Table.ColumnHeader>{t('console.fields.row')}</Table.ColumnHeader>
+              <Table.ColumnHeader>{t('console.fields.status')}</Table.ColumnHeader>
+              <Table.ColumnHeader>{t('console.fields.barcode')}</Table.ColumnHeader>
+              <Table.ColumnHeader>{t('console.fields.sku')}</Table.ColumnHeader>
+              <Table.ColumnHeader>{t('console.fields.detail')}</Table.ColumnHeader>
             </Table.Row>
           </Table.Header>
           <Table.Body>
@@ -496,13 +501,13 @@ function JobDiffTable({ diff }: { diff: MappingCsvDiffRow[] }) {
                       row.status === 'add' ? 'green' : row.status === 'change' ? 'blue' : row.status === 'rejected' ? 'red' : 'gray'
                     }
                   >
-                    {row.status}
+                    {t(`console.csv.diffStatus.${row.status}`)}
                   </Badge>
                 </Table.Cell>
                 <Table.Cell>{row.status === 'rejected' ? row.barcode : row.barcodeNorm}</Table.Cell>
                 <Table.Cell>{row.status === 'rejected' ? '—' : row.sku}</Table.Cell>
                 <Table.Cell fontSize="xs" color="fg.muted">
-                  {row.status === 'change' && `was ${row.previousSku}`}
+                  {row.status === 'change' && t('console.csv.wasSku', { sku: row.previousSku })}
                   {row.status === 'rejected' && row.reason}
                 </Table.Cell>
               </Table.Row>
@@ -514,15 +519,9 @@ function JobDiffTable({ diff }: { diff: MappingCsvDiffRow[] }) {
   );
 }
 
-const OUTCOME_LABEL = {
-  added: 'Added to global',
-  replaced: 'Replaced global SKU',
-  already_global: 'Already global (same SKU)',
-  kept_global: 'Kept existing global',
-} as const;
-
 /** Promote selected job mappings; if the server answers 409, ask per conflict whether to keep or replace. */
 function PromoteDialog({ jobId, ids, onClose }: { jobId: string; ids: string[]; onClose: (done: boolean) => void }) {
+  const { t } = useTranslation();
   const promote = usePromoteJobMappings(jobId);
   const [conflicts, setConflicts] = useState<PromoteConflict[] | null>(null);
   const [choices, setChoices] = useState<Record<string, ConflictResolution>>({});
@@ -551,7 +550,7 @@ function PromoteDialog({ jobId, ids, onClose }: { jobId: string; ids: string[]; 
         <Dialog.Positioner>
           <Dialog.Content>
             <Dialog.Header>
-              <Dialog.Title>Promote to global mappings</Dialog.Title>
+              <Dialog.Title>{t('console.jobMappings.promoteDialogTitle')}</Dialog.Title>
             </Dialog.Header>
             <Dialog.Body>
               <Stack gap={3}>
@@ -561,24 +560,21 @@ function PromoteDialog({ jobId, ids, onClose }: { jobId: string; ids: string[]; 
                       {results.map((r) => (
                         <Table.Row key={r.mappingId}>
                           <Table.Cell>{r.barcodeNorm}</Table.Cell>
-                          <Table.Cell>{OUTCOME_LABEL[r.outcome]}</Table.Cell>
+                          <Table.Cell>{t(`console.jobMappings.outcome.${r.outcome}`)}</Table.Cell>
                         </Table.Row>
                       ))}
                     </Table.Body>
                   </Table.Root>
                 ) : conflicts ? (
                   <>
-                    <Text fontSize="sm">
-                      These barcodes already have a global mapping with a different SKU. Choose what to do with each; nothing
-                      has been changed yet.
-                    </Text>
+                    <Text fontSize="sm">{t('console.jobMappings.conflictsIntro')}</Text>
                     <Table.Root size="sm">
                       <Table.Header>
                         <Table.Row>
-                          <Table.ColumnHeader>Barcode</Table.ColumnHeader>
-                          <Table.ColumnHeader>Global SKU</Table.ColumnHeader>
-                          <Table.ColumnHeader>Job SKU</Table.ColumnHeader>
-                          <Table.ColumnHeader>Action</Table.ColumnHeader>
+                          <Table.ColumnHeader>{t('console.fields.barcode')}</Table.ColumnHeader>
+                          <Table.ColumnHeader>{t('console.jobMappings.globalSku')}</Table.ColumnHeader>
+                          <Table.ColumnHeader>{t('console.jobMappings.jobSku')}</Table.ColumnHeader>
+                          <Table.ColumnHeader>{t('console.jobMappings.action')}</Table.ColumnHeader>
                         </Table.Row>
                       </Table.Header>
                       <Table.Body>
@@ -595,8 +591,8 @@ function PromoteDialog({ jobId, ids, onClose }: { jobId: string; ids: string[]; 
                                     setChoices((prev) => ({ ...prev, [c.mappingId]: e.target.value as ConflictResolution }))
                                   }
                                 >
-                                  <option value="keep_global">Keep global</option>
-                                  <option value="replace_global">Replace with job SKU</option>
+                                  <option value="keep_global">{t('console.jobMappings.keepGlobal')}</option>
+                                  <option value="replace_global">{t('console.jobMappings.replaceGlobal')}</option>
                                 </NativeSelect.Field>
                                 <NativeSelect.Indicator />
                               </NativeSelect.Root>
@@ -607,10 +603,7 @@ function PromoteDialog({ jobId, ids, onClose }: { jobId: string; ids: string[]; 
                     </Table.Root>
                   </>
                 ) : (
-                  <Text>
-                    Copy {ids.length} job mapping{ids.length === 1 ? '' : 's'} into the global mappings, where they apply to
-                    every job. The job mappings themselves are kept.
-                  </Text>
+                  <Text>{t('console.jobMappings.promoteIntro', { count: ids.length })}</Text>
                 )}
                 {unexpectedError && <ErrorText error={promote.error} />}
               </Stack>
@@ -618,14 +611,14 @@ function PromoteDialog({ jobId, ids, onClose }: { jobId: string; ids: string[]; 
             <Dialog.Footer>
               <ButtonGroup size="sm">
                 {results ? (
-                  <Button onClick={() => onClose(true)}>Close</Button>
+                  <Button onClick={() => onClose(true)}>{t('common.close')}</Button>
                 ) : (
                   <>
                     <Button variant="outline" onClick={() => onClose(false)}>
-                      Cancel
+                      {t('common.cancel')}
                     </Button>
                     <Button loading={promote.isPending} onClick={() => submit(conflicts ? choices : {})}>
-                      {conflicts ? 'Apply' : 'Promote'}
+                      {conflicts ? t('console.jobMappings.apply') : t('console.jobMappings.promote')}
                     </Button>
                   </>
                 )}
