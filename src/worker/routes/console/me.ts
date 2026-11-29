@@ -2,6 +2,7 @@ import { Hono } from 'hono';
 import type { AppBindings } from '../../app-context';
 import { consoleRoles } from '../../../auth/roles';
 import { unauthorized } from '../../errors';
+import { parsePartFinderUrl } from '../../../shared/env';
 
 export const meRoutes = new Hono<AppBindings>().get('/', (c) => {
   const session = c.get('session');
@@ -17,5 +18,6 @@ export const meRoutes = new Hono<AppBindings>().get('/', (c) => {
     isMember,
     isAdmin,
     csrfToken: session.csrfToken,
+    features: { partLookup: parsePartFinderUrl(c.env.PART_FINDER_URL) !== null },
   });
 });

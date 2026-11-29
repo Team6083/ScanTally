@@ -77,6 +77,10 @@ The workflow passes `--var APP_VERSION:<package.json version> --var APP_COMMIT:<
 
 The `[[ratelimits]]` bindings in `wrangler.example.toml` throttle `/api/scan/*` per client IP (120 requests/minute, and 10/minute for invalid tokens). Cloudflare WAF rate-limiting rules in front are a sensible extra layer. Back up D1 with Time Travel or `wrangler d1 export`.
 
+### Part lookup (optional)
+
+The console can look up an unknown barcode on a [part-finder](https://github.com/Team6083/part-finder) server and fill the mapping dialog with the SKU it finds (part-finder covers UPC/EAN barcodes for goBILDA and REV Robotics, plus store SKUs). Set `PART_FINDER_URL` in `wrangler.toml` to the server's base URL (https only; plain http is accepted for `localhost`/`127.0.0.1`), and, if the server sets `PART_FINDER_API_KEY`, store the same value with `wrangler secret put PART_FINDER_API_KEY`. Leave `PART_FINDER_URL` unset to hide the button. The Worker calls part-finder itself, so the key never reaches the browser. A malformed `PART_FINDER_URL` is a configuration error like any other and makes every route return 500.
+
 ### OIDC setup
 
 Full instructions, including how session revocation works, are in [`docs/oidc-keycloak.md`](./docs/oidc-keycloak.md). In short:

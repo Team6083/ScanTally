@@ -229,6 +229,17 @@ export const consoleNs = {
     mapJobOnly: 'Creates a job mapping that applies only to this job.',
     alsoGlobal: 'Also add to global mappings',
     saveMapping: 'Save mapping',
+    partLookup: {
+      button: 'Look up in part-finder',
+      searching: 'Searching stores… this can take up to half a minute.',
+      notFound: 'No store has this barcode.',
+      unsupported: 'part-finder does not recognise this barcode format.',
+      failed: 'Lookup failed: {message}',
+      use: 'Use',
+      inStock: 'In stock',
+      outOfStock: 'Out of stock',
+      openProduct: 'Product page',
+    },
     source: {
       job_mapping: 'Job mapping',
       global_mapping: 'Global mapping',
