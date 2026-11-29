@@ -108,6 +108,7 @@ export const scanner = {
     invalid: 'Fill in every box in the format shown.',
     errors: {
       duplicate: 'This barcode is already mapped to {sku}.',
+      alreadyKnown: 'This barcode is already known as {sku}.',
       jobNotOpen: 'The job is not open.',
       notAllowed: 'This barcode cannot be mapped.',
       notScannedHere: 'Only barcodes scanned on this device can be mapped here.',

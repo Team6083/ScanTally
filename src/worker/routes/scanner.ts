@@ -7,11 +7,13 @@ import { getJobByTokenHash } from '../../db/jobs';
 import { getDevice, touchDeviceLastSeen, upsertDeviceOnJoin } from '../../db/jobDevices';
 import { insertScanEvents, lastEventsForDevice, lastNonVoidedScanForDevice, listAllEvents } from '../../db/scanEvents';
 import { computeLiveSummary } from '../../db/summary';
-import { createJobMapping, getJobMappingByNorm } from '../../db/jobBarcodeMappings';
+import { createJobMapping, getJobMappingByNorm, jobMappingsMatchingKeys } from '../../db/jobBarcodeMappings';
+import { mappingsMatchingKeys } from '../../db/barcodeMappings';
+import { existingSkuSet } from '../../db/skuRefs';
 import { checkMappingBarcode, SCANNER_ACTOR_PREFIX } from '../mappingBarcode';
-import { normalizeBarcode } from '../../domain/normalization';
+import { normalizeBarcode, toEan13 } from '../../domain/normalization';
 import { isLateArrival } from '../../domain/lifecycle';
-import { resolutionKey, resolutionMode } from '../../domain/resolution';
+import { resolutionKey, resolutionMode, resolveBarcode } from '../../domain/resolution';
 import { eventsBody, scannerMappingBody, sessionBody, MAX_BODY_BYTES, MAX_QUANTITY, MIN_QUANTITY, type ScanEventInput } from '../../shared/schemas/scanner';
 import type { JobsTable } from '../../db/schema';
 import type { Db } from '../../db/client';
@@ -334,37 +336,67 @@ export const scannerRoutes = new Hono<AppBindings>()
     if (job.status !== 'open') throw new AppError(409, 'job_not_open', 'Mappings can only be added from the scanner while the job is open');
 
     const barcodeNorm = await checkMappingBarcode(db, body.barcode);
+    // Every check below compares on the column this job resolves by (barcode_ean when the job
+    // treats UPC-A and EAN-13 as one), so two spellings of one barcode can't get two mappings.
+    const mode = resolutionMode(job.normalize_upc_ean === 1);
+    const key = resolutionKey(mode, barcodeNorm, toEan13(barcodeNorm));
+    const keyColumn = mode === 'ean' ? 'barcode_ean' : 'barcode_norm';
+
+    // Only a scan of this device that was not undone counts.
     const scannedHere = await db
-      .selectFrom('scan_events')
-      .select('id')
-      .where('job_id', '=', job.id)
-      .where('device_id', '=', body.deviceId)
-      .where('kind', '=', 'scan')
-      .where('barcode_norm', '=', barcodeNorm)
+      .selectFrom('scan_events as s')
+      .select('s.id')
+      .where('s.job_id', '=', job.id)
+      .where('s.device_id', '=', body.deviceId)
+      .where('s.kind', '=', 'scan')
+      .where(`s.${keyColumn}`, '=', key)
+      .where((eb) =>
+        eb.not(
+          eb.exists(
+            eb.selectFrom('scan_events as v').select('v.id').where('v.job_id', '=', job.id).where('v.kind', '=', 'void').whereRef('v.voids_event_id', '=', 's.id'),
+          ),
+        ),
+      )
       .executeTakeFirst();
     if (!scannedHere) throw new AppError(403, 'not_scanned_by_device', 'A scanner can only map barcodes it has scanned in this job');
-    const existing = await getJobMappingByNorm(db, job.id, barcodeNorm);
-    if (existing) {
-      throw new AppError(409, 'duplicate_mapping', 'This job already has a mapping for this barcode', { sku: existing.sku });
+
+    // The scanner may only name the SKU of a barcode the job doesn't know yet: never override a job
+    // mapping, a global mapping or a SKU-reference match (members do that from the console).
+    const [jobMatches, globalMatches, skuSet] = await Promise.all([
+      jobMappingsMatchingKeys(db, job.id, mode, [key]),
+      mappingsMatchingKeys(db, mode, [key]),
+      existingSkuSet(db, [key]),
+    ]);
+    if (jobMatches.length > 0) {
+      throw new AppError(409, 'duplicate_mapping', 'This job already has a mapping for this barcode', { sku: jobMatches[0]!.sku });
+    }
+    const current = resolveBarcode({ key, skuRefExists: skuSet.has(key), jobMappingMatches: [], globalMappingMatches: globalMatches });
+    if (current.kind === 'resolved') {
+      throw new AppError(409, 'already_known', 'This barcode already resolves to a SKU', { sku: current.sku });
     }
 
     const now = new Date().toISOString();
-    const id = await createJobMapping(c.env.DB, db, {
-      jobId: job.id,
-      barcodeNorm,
-      sku: body.sku,
-      note: null,
-      createdBySub: `${SCANNER_ACTOR_PREFIX}${body.deviceId}`,
-      reason: null,
-      now,
-      alsoGlobal: false,
-      globalExists: false,
-    });
+    let id: string;
+    try {
+      id = await createJobMapping(c.env.DB, db, {
+        jobId: job.id,
+        barcodeNorm,
+        sku: body.sku,
+        note: null,
+        createdBySub: `${SCANNER_ACTOR_PREFIX}${body.deviceId}`,
+        reason: null,
+        now,
+        alsoGlobal: false,
+        globalExists: false,
+      });
+    } catch (err) {
+      // Another device mapped the same barcode between the check above and this insert.
+      if (!(err instanceof Error) || !/UNIQUE constraint failed/i.test(err.message)) throw err;
+      const winner = await getJobMappingByNorm(db, job.id, barcodeNorm);
+      throw new AppError(409, 'duplicate_mapping', 'This job already has a mapping for this barcode', { sku: winner?.sku ?? null });
+    }
 
     // Report how the barcode resolves now, so the scanner can show the SKU and its running total.
-    const mode = resolutionMode(job.normalize_upc_ean === 1);
-    const normalized = normalizeBarcode(body.barcode);
-    const key = normalized.ok ? resolutionKey(mode, normalized.norm, normalized.ean) : barcodeNorm;
     const summary = await computeLiveSummary(db, job.id, job.normalize_upc_ean === 1);
     const line = summary.find((l) => l.barcodes.some((b) => b.barcode === key));
     return c.json(

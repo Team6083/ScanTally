@@ -1,6 +1,6 @@
 import { ApiError, postMapping } from './api';
 import { t } from './i18n';
-import { buildSku, fields, findSkuFormat, sanitizeFieldValue, SKU_FORMATS } from '../shared/skuFormats';
+import { buildSku, findSkuFormat, sanitizeFieldValue, SKU_FORMATS } from '../shared/skuFormats';
 import type { SkuField, SkuFormat } from '../shared/skuFormats';
 import type { MappingResponse } from './types';
 
@@ -166,9 +166,11 @@ export class SkuEntryOverlay {
     });
     input.addEventListener('keydown', (e) => {
       if (e.key === 'Enter') {
+        // Enter only moves on, it never saves: a wedge scan typed into a box by habit ends in Enter,
+        // and must not be saved as a SKU. Saving takes a tap on Save.
         e.preventDefault();
-        if (index + 1 < this.inputs.length && !this.isOptionalTail(index + 1)) this.focusField(index + 1);
-        else void this.save();
+        // On the last box it does nothing (focusing Save would let the next scan's Enter press it).
+        if (index + 1 < this.inputs.length) this.focusField(index + 1);
       } else if (e.key === 'Backspace' && input.value === '' && index > 0) {
         e.preventDefault();
         this.focusField(index - 1);
@@ -176,13 +178,6 @@ export class SkuEntryOverlay {
     });
     this.inputs.push(input);
     return input;
-  }
-
-  /** True when every field from `index` on is optional, so Enter can save instead of moving on. */
-  private isOptionalTail(index: number): boolean {
-    const list = fields(this.format);
-    for (let i = index; i < list.length; i++) if (!list[i]!.optional) return false;
-    return true;
   }
 
   private focusField(index: number): void {
@@ -237,6 +232,8 @@ export class SkuEntryOverlay {
     } catch (err) {
       this.setSaving(false);
       this.setError(this.errorMessage(err));
+      // The boxes were disabled while saving, which dropped focus; put it back so typing works.
+      this.focusField(Math.max(0, this.inputs.length - 1));
     }
   }
 
@@ -245,6 +242,10 @@ export class SkuEntryOverlay {
     if (err.code === 'duplicate_mapping') {
       const sku = err.details && typeof err.details.sku === 'string' ? err.details.sku : '?';
       return t('scanner.skuEntry.errors.duplicate', { sku });
+    }
+    if (err.code === 'already_known') {
+      const sku = err.details && typeof err.details.sku === 'string' ? err.details.sku : '?';
+      return t('scanner.skuEntry.errors.alreadyKnown', { sku });
     }
     if (err.code === 'not_scanned_by_device') return t('scanner.skuEntry.errors.notScannedHere');
     if (err.code === 'job_not_open') return t('scanner.skuEntry.errors.jobNotOpen');

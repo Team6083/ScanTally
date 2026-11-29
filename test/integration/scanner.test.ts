@@ -433,6 +433,72 @@ describe('scanner SKU entry (/api/scan/mappings)', () => {
     expect((await post('mappings', { token, deviceId: 'device-2', barcode: '55555', sku: 'WCP-1' })).status).toBe(201);
   });
 
+  it('never overrides a barcode the job already resolves', async () => {
+    const { token } = await joinedJob();
+    await testDb()
+      .insertInto('barcode_mappings')
+      .values({
+        id: crypto.randomUUID(),
+        barcode_norm: '4711111111111',
+        barcode_ean: '4711111111111',
+        sku: 'GLOBAL-1',
+        note: null,
+        created_by_sub: 'admin',
+        created_at: new Date().toISOString(),
+        updated_at: new Date().toISOString(),
+      })
+      .execute();
+    await scanOn(token, '4711111111111');
+    const res = await post('mappings', { token, deviceId: 'device-1', barcode: '4711111111111', sku: 'OTHER-1' });
+    expect(res.status).toBe(409);
+    const body = await res.json<{ error: { code: string; details?: { sku?: string } } }>();
+    expect(body.error.code).toBe('already_known');
+    expect(body.error.details?.sku).toBe('GLOBAL-1');
+  });
+
+  it('does not count a scan the device undid', async () => {
+    const { token } = await joinedJob();
+    const scanId = crypto.randomUUID();
+    await post('events', {
+      token,
+      deviceId: 'device-1',
+      events: [
+        { id: scanId, kind: 'scan', barcode: '24680', clientScannedAt: new Date().toISOString() },
+        { id: crypto.randomUUID(), kind: 'void', voidsEventId: scanId, clientScannedAt: new Date().toISOString() },
+      ],
+    });
+    const res = await post('mappings', { token, deviceId: 'device-1', barcode: '24680', sku: 'WCP-1' });
+    expect(res.status).toBe(403);
+  });
+
+  it('in a UPC/EAN job, treats the UPC-A and EAN-13 spellings as one barcode', async () => {
+    const seeded = await seedJob({ normalizeUpcEan: true });
+    const { token } = seeded;
+    await post('session', { token, deviceId: 'device-1', scannerName: 'Alice' });
+    await post('session', { token, deviceId: 'device-2', scannerName: 'Bob' });
+    await scanOn(token, '036000291452', 'device-1');
+    await scanOn(token, '0036000291452', 'device-2');
+
+    const first = await post('mappings', { token, deviceId: 'device-1', barcode: '036000291452', sku: 'WCP-1' });
+    expect(first.status).toBe(201);
+    expect((await first.json<{ resolution: { sku: string } | null }>()).resolution?.sku).toBe('WCP-1');
+
+    const second = await post('mappings', { token, deviceId: 'device-2', barcode: '0036000291452', sku: 'am-5' });
+    expect(second.status).toBe(409);
+    const body = await second.json<{ error: { code: string; details?: { sku?: string } } }>();
+    expect(body.error.code).toBe('duplicate_mapping');
+    expect(body.error.details?.sku).toBe('WCP-1');
+  });
+
+  it('refuses a revoked device', async () => {
+    const { job, token } = await joinedJob();
+    await scanOn(token, '13579');
+    await testDb().updateTable('job_devices').set({ revoked_at: new Date().toISOString() }).where('job_id', '=', job.id).execute();
+    const res = await post('mappings', { token, deviceId: 'device-1', barcode: '13579', sku: 'WCP-1' });
+    expect(res.status).toBe(403);
+    expect((await res.json<{ error: { code: string } }>()).error.code).toBe('device_revoked');
+  });
+
   it('validates the body', async () => {
     const { token } = await joinedJob();
     expect((await post('mappings', { token, deviceId: 'device-1', barcode: '12345', sku: '   ' })).status).toBe(400);

@@ -83,6 +83,12 @@ export function renderRecentList(items: RecentDisplayItem[]): void {
       li.setAttribute('role', 'button');
       li.tabIndex = 0;
       li.addEventListener('click', onTap);
+      li.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter' || e.key === ' ') {
+          e.preventDefault();
+          onTap();
+        }
+      });
     }
     const label = document.createElement('span');
     label.className = 'recent-item-barcode';
