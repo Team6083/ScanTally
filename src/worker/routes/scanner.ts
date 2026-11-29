@@ -1,16 +1,18 @@
 import { Hono, type Context } from 'hono';
 import type { AppBindings } from '../app-context';
-import { AppError, badRequest, deviceRevoked, notFound, parseJsonText, readJson } from '../errors';
+import { AppError, badRequest, deviceRevoked, forbidden, notFound, parseJsonText, readJson } from '../errors';
 import { enforceBadTokenRateLimit } from '../rate-limit';
 import { hashToken } from '../../auth/scannerToken';
 import { getJobByTokenHash } from '../../db/jobs';
 import { getDevice, touchDeviceLastSeen, upsertDeviceOnJoin } from '../../db/jobDevices';
 import { insertScanEvents, lastEventsForDevice, lastNonVoidedScanForDevice, listAllEvents } from '../../db/scanEvents';
 import { computeLiveSummary } from '../../db/summary';
+import { createJobMapping, getJobMappingByNorm } from '../../db/jobBarcodeMappings';
+import { checkMappingBarcode, SCANNER_ACTOR_PREFIX } from '../mappingBarcode';
 import { normalizeBarcode } from '../../domain/normalization';
 import { isLateArrival } from '../../domain/lifecycle';
 import { resolutionKey, resolutionMode } from '../../domain/resolution';
-import { eventsBody, sessionBody, MAX_BODY_BYTES, MAX_QUANTITY, MIN_QUANTITY, type ScanEventInput } from '../../shared/schemas/scanner';
+import { eventsBody, scannerMappingBody, sessionBody, MAX_BODY_BYTES, MAX_QUANTITY, MIN_QUANTITY, type ScanEventInput } from '../../shared/schemas/scanner';
 import type { JobsTable } from '../../db/schema';
 import type { Db } from '../../db/client';
 
@@ -313,6 +315,67 @@ export const scannerRoutes = new Hono<AppBindings>()
       serverTime: new Date().toISOString(),
       recentEvents,
     });
+  })
+  /**
+   * The scanner names the SKU of a barcode the job doesn't know. Written as a job mapping (never a
+   * global one), only while the job is open, and only for a barcode this device has scanned in this
+   * job. The mapping and its change log record `scanner:<deviceId>` as the author, so the console can
+   * show which scanner set it. Never queued offline: the scanner sends it only while connected.
+   */
+  .post('/mappings', async (c) => {
+    const body = scannerMappingBody.parse(await readJson(c));
+    const job = await resolveJobOrFail(c, body.token);
+    c.set('logJobId', job.id);
+    const db = c.get('db');
+
+    const device = await getDevice(db, job.id, body.deviceId);
+    if (!device) throw forbidden('Device has not joined this job');
+    if (device.revoked_at) throw deviceRevoked();
+    if (job.status !== 'open') throw new AppError(409, 'job_not_open', 'Mappings can only be added from the scanner while the job is open');
+
+    const barcodeNorm = await checkMappingBarcode(db, body.barcode);
+    const scannedHere = await db
+      .selectFrom('scan_events')
+      .select('id')
+      .where('job_id', '=', job.id)
+      .where('device_id', '=', body.deviceId)
+      .where('kind', '=', 'scan')
+      .where('barcode_norm', '=', barcodeNorm)
+      .executeTakeFirst();
+    if (!scannedHere) throw new AppError(403, 'not_scanned_by_device', 'A scanner can only map barcodes it has scanned in this job');
+    const existing = await getJobMappingByNorm(db, job.id, barcodeNorm);
+    if (existing) {
+      throw new AppError(409, 'duplicate_mapping', 'This job already has a mapping for this barcode', { sku: existing.sku });
+    }
+
+    const now = new Date().toISOString();
+    const id = await createJobMapping(c.env.DB, db, {
+      jobId: job.id,
+      barcodeNorm,
+      sku: body.sku,
+      note: null,
+      createdBySub: `${SCANNER_ACTOR_PREFIX}${body.deviceId}`,
+      reason: null,
+      now,
+      alsoGlobal: false,
+      globalExists: false,
+    });
+
+    // Report how the barcode resolves now, so the scanner can show the SKU and its running total.
+    const mode = resolutionMode(job.normalize_upc_ean === 1);
+    const normalized = normalizeBarcode(body.barcode);
+    const key = normalized.ok ? resolutionKey(mode, normalized.norm, normalized.ean) : barcodeNorm;
+    const summary = await computeLiveSummary(db, job.id, job.normalize_upc_ean === 1);
+    const line = summary.find((l) => l.barcodes.some((b) => b.barcode === key));
+    return c.json(
+      {
+        id,
+        sku: body.sku,
+        resolution: line ? { sku: line.sku, name: line.displayName, unknownReason: line.unknownReason, source: lineSource(line, key) } : null,
+        skuTotal: line ? line.quantity : null,
+      },
+      201,
+    );
   })
   .post('/undo-last', async (c) => {
     const body = sessionBody.pick({ token: true, deviceId: true }).parse(await readJson(c));

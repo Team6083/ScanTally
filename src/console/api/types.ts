@@ -88,6 +88,8 @@ export interface JobMappingDto {
   sku: string;
   note: string | null;
   createdBySub: string;
+  /** Set when a scanner added the mapping from the scan page. */
+  createdByScanner: { deviceId: string; scannerName: string | null } | null;
   createdAt: string;
   updatedAt: string;
   promotedAt: string | null;

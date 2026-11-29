@@ -106,6 +106,7 @@ export default function JobMappingsTab() {
                 <Table.ColumnHeader>{t('console.fields.barcode')}</Table.ColumnHeader>
                 <Table.ColumnHeader>{t('console.fields.sku')}</Table.ColumnHeader>
                 <Table.ColumnHeader>{t('console.fields.note')}</Table.ColumnHeader>
+                <Table.ColumnHeader>{t('console.jobMappings.setBy')}</Table.ColumnHeader>
                 <Table.ColumnHeader>{t('console.jobMappings.globalMapping')}</Table.ColumnHeader>
                 <Table.ColumnHeader />
               </Table.Row>
@@ -126,6 +127,20 @@ export default function JobMappingsTab() {
                   <Table.Cell>{m.barcodeNorm}</Table.Cell>
                   <Table.Cell>{m.sku}</Table.Cell>
                   <Table.Cell>{m.note ?? '—'}</Table.Cell>
+                  <Table.Cell>
+                    {m.createdByScanner ? (
+                      <Badge colorPalette="blue" title={m.createdByScanner.deviceId}>
+                        {t('console.jobMappings.setByScanner', {
+                          name: m.createdByScanner.scannerName ?? '?',
+                          device: m.createdByScanner.deviceId.slice(0, 8),
+                        })}
+                      </Badge>
+                    ) : (
+                      <Text color="fg.muted" fontSize="xs">
+                        {t('console.jobMappings.setByConsole')}
+                      </Text>
+                    )}
+                  </Table.Cell>
                   <Table.Cell>
                     <HStack gap={1} wrap="wrap">
                       {m.overridesGlobal.map((g) => (
@@ -161,7 +176,7 @@ export default function JobMappingsTab() {
               ))}
               {mappings.length === 0 && (
                 <Table.Row>
-                  <Table.Cell colSpan={isAdmin ? 6 : 5}>
+                  <Table.Cell colSpan={isAdmin ? 7 : 6}>
                     <Text color="fg.muted" textAlign="center" py={4}>
                       {t('console.jobMappings.empty')}
                     </Text>

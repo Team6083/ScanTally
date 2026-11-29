@@ -22,6 +22,7 @@
         <div class="feedback-label" id="feedback-label" data-i18n="scanner.feedback.prompt"></div>
         <div class="feedback-sku" id="feedback-sku"></div>
         <div class="feedback-detail" id="feedback-detail"></div>
+        <button type="button" id="enter-sku-button" class="feedback-action hidden" data-i18n="scanner.skuEntry.open"></button>
       </main>
 
       <div class="qty-pending hidden" id="qty-pending">
@@ -88,6 +89,21 @@
         />
         <div class="overlay-actions">
           <button type="button" id="name-confirm" class="overlay-button overlay-button-primary" data-i18n="scanner.nameOverlay.continue"></button>
+        </div>
+      </div>
+    </div>
+
+    <div id="sku-overlay" class="overlay hidden">
+      <div class="overlay-card">
+        <div class="overlay-title" data-i18n="scanner.skuEntry.title"></div>
+        <div class="overlay-note sku-barcode" id="sku-barcode"></div>
+        <div class="sku-vendors" id="sku-vendors" role="radiogroup" data-i18n-attr="aria-label:scanner.skuEntry.vendor"></div>
+        <div class="sku-format" id="sku-format"></div>
+        <div class="sku-preview" id="sku-preview"></div>
+        <div class="sku-error hidden" id="sku-error" role="alert"></div>
+        <div class="overlay-actions">
+          <button type="button" id="sku-cancel" class="overlay-button" data-i18n="common.cancel"></button>
+          <button type="button" id="sku-save" class="overlay-button overlay-button-primary" data-i18n="scanner.skuEntry.save"></button>
         </div>
       </div>
     </div>

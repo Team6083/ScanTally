@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { MAX_SKU_LENGTH } from '../skuFormats';
 
 export const MAX_EVENTS_PER_BATCH = 50;
 export const MAX_BODY_BYTES = 64 * 1024;
@@ -29,3 +30,11 @@ export const eventsBody = z.object({
 });
 
 export type ScanEventInput = z.infer<typeof scanEventInput>;
+
+/** A scanner typing a SKU for a barcode the job doesn't know: becomes a job mapping. */
+export const scannerMappingBody = z.object({
+  token: z.string().min(1),
+  deviceId: z.string().min(1).max(100),
+  barcode: z.string().min(1).max(200),
+  sku: z.string().trim().min(1).max(MAX_SKU_LENGTH),
+});
