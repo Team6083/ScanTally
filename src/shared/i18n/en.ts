@@ -236,6 +236,7 @@ export const consoleNs = {
       unsupported: 'part-finder does not recognise this barcode format.',
       failed: 'Lookup failed: {message}',
       use: 'Use',
+      price: '${price}',
       inStock: 'In stock',
       outOfStock: 'Out of stock',
       openProduct: 'Product page',

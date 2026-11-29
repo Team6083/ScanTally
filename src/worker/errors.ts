@@ -48,6 +48,16 @@ export function upstreamTimeout(message = 'Upstream timed out'): AppError {
   return new AppError(504, 'upstream_timeout', message);
 }
 
+/** An upstream service answered, but not usefully (bad status, malformed body, its own failure). */
+export function upstreamError(message = 'Upstream request failed'): AppError {
+  return new AppError(502, 'upstream_error', message);
+}
+
+/** An optional feature this deployment has not configured. */
+export function notConfigured(message = 'Not configured'): AppError {
+  return new AppError(404, 'not_configured', message);
+}
+
 export function badRequest(code: string, message: string): AppError {
   return new AppError(400, code, message);
 }

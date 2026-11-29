@@ -26,6 +26,10 @@ import { usePartLookup } from '../../hooks/usePartLookup';
 import type { ResolvedSummaryLine } from '../../../db/summary';
 import type { PartMatch, ResolutionSource, ScanEventRow } from '../../api/types';
 
+/** Field limits of the job mapping create body (src/shared/schemas/console.ts). */
+const SKU_MAX = 100;
+const NOTE_MAX = 500;
+
 const SOURCE_COLOR: Record<ResolutionSource, string> = {
   job_mapping: 'purple',
   global_mapping: 'blue',
@@ -162,17 +166,18 @@ function PartLookupPanel({ barcode, onUse }: { barcode: string; onUse: (match: P
           {t('console.summary.partLookup.failed', { message: (lookup.error as Error).message })}
         </Text>
       )}
-      {!lookup.isFetching && lookup.data?.outcome === 'not_found' && (
+      {!lookup.isFetching && !lookup.error && lookup.data?.outcome === 'not_found' && (
         <Text fontSize="xs" color="fg.muted">
           {t('console.summary.partLookup.notFound')}
         </Text>
       )}
-      {!lookup.isFetching && lookup.data?.outcome === 'unsupported' && (
+      {!lookup.isFetching && !lookup.error && lookup.data?.outcome === 'unsupported' && (
         <Text fontSize="xs" color="fg.muted">
           {t('console.summary.partLookup.unsupported')}
         </Text>
       )}
       {!lookup.isFetching &&
+        !lookup.error &&
         lookup.data?.matches.map((m, i) => (
           <HStack key={`${m.sku}-${i}`} justify="space-between" borderWidth="1px" rounded="md" p={2} gap={3}>
             <Stack gap={0} minW={0}>
@@ -183,7 +188,7 @@ function PartLookupPanel({ barcode, onUse }: { barcode: string; onUse: (match: P
                 {m.name}
               </Text>
               <HStack gap={2}>
-                {m.price && <Text fontSize="xs">${m.price}</Text>}
+                {m.price && <Text fontSize="xs">{t('console.summary.partLookup.price', { price: m.price })}</Text>}
                 {m.inStock !== null && (
                   <Badge size="xs" colorPalette={m.inStock ? 'green' : 'red'}>
                     {m.inStock ? t('console.summary.partLookup.inStock') : t('console.summary.partLookup.outOfStock')}
@@ -246,12 +251,12 @@ function UnknownRow({ line, jobId, closed, isAdmin }: { line: ResolvedSummaryLin
                       <Field.Label>{t('console.fields.barcode')}</Field.Label>
                       <Input value={barcode} disabled />
                     </Field.Root>
-                    {session?.features.partLookup && (
+                    {session?.features.partLookup && barcode && (
                       <PartLookupPanel
                         barcode={barcode}
                         onUse={(m) => {
-                          setSku(m.sku);
-                          if (note.trim().length === 0 && m.name) setNote(m.name);
+                          setSku(m.sku.slice(0, SKU_MAX));
+                          if (note.trim().length === 0 && m.name) setNote(m.name.slice(0, NOTE_MAX));
                         }}
                       />
                     )}

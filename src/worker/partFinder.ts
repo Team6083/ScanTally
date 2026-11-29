@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { AppError, upstreamTimeout } from './errors';
+import { upstreamError, upstreamTimeout } from './errors';
 
 /**
  * Client for an external part-finder server (https://github.com/Team6083/part-finder), which looks
@@ -7,8 +7,11 @@ import { AppError, upstreamTimeout } from './errors';
  * key never reaches the browser.
  */
 
-/** part-finder may spend up to its UPC budget (30 s by default) on one barcode; leave some slack. */
-export const PART_FINDER_TIMEOUT_MS = 35_000;
+/**
+ * part-finder stops *starting* store requests after its UPC budget (30 s by default), but requests
+ * already in flight can run on, so allow well past the budget.
+ */
+export const PART_FINDER_TIMEOUT_MS = 45_000;
 
 /** What one item of part-finder's GET /api/v1/lookup response may contain; unknown fields are ignored. */
 const lookupItem = z.object({
@@ -45,9 +48,7 @@ export interface PartFinderConfig {
   apiKey?: string;
 }
 
-function upstreamError(message = 'part-finder lookup failed'): AppError {
-  return new AppError(502, 'upstream_error', message);
-}
+const LOOKUP_FAILED = 'part-finder lookup failed';
 
 function safeHttpUrl(value: string): string | null {
   try {
@@ -58,9 +59,6 @@ function safeHttpUrl(value: string): string | null {
   }
 }
 
-function logLookupFailure(fields: Record<string, unknown>): void {
-  console.error(JSON.stringify({ msg: 'part_finder_error', ...fields }));
-}
 
 /**
  * Looks one barcode up. A miss is an empty result, not an error; part-finder's own failures
@@ -69,8 +67,12 @@ function logLookupFailure(fields: Record<string, unknown>): void {
 export async function lookupPart(
   config: PartFinderConfig,
   query: string,
-  fetchImpl: typeof fetch = fetch,
+  options: { fetchImpl?: typeof fetch; requestId?: string } = {},
 ): Promise<PartLookupResult> {
+  const fetchImpl = options.fetchImpl ?? fetch;
+  // Same shape as errors.ts logError, so request_id ties the line to the request's access log.
+  const logLookupFailure = (fields: Record<string, unknown>) =>
+    console.error(JSON.stringify({ msg: 'part_finder_error', request_id: options.requestId ?? null, ...fields }));
   const url = `${config.baseUrl}/api/v1/lookup?q=${encodeURIComponent(query)}`;
   const headers: Record<string, string> = { accept: 'application/json' };
   if (config.apiKey) headers['X-API-Key'] = config.apiKey;
@@ -84,12 +86,12 @@ export async function lookupPart(
       throw upstreamTimeout('part-finder did not answer in time');
     }
     logLookupFailure({ reason: 'network', error: err instanceof Error ? err.message : String(err) });
-    throw upstreamError();
+    throw upstreamError(LOOKUP_FAILED);
   }
   if (!res.ok) {
     // 401 means PART_FINDER_API_KEY is wrong or missing: an operator problem, surfaced the same way.
     logLookupFailure({ reason: 'status', status: res.status });
-    throw upstreamError();
+    throw upstreamError(LOOKUP_FAILED);
   }
 
   let parsed: z.infer<typeof lookupResponse>;
@@ -97,7 +99,7 @@ export async function lookupPart(
     parsed = lookupResponse.parse(await res.json());
   } catch {
     logLookupFailure({ reason: 'invalid_body' });
-    throw upstreamError();
+    throw upstreamError(LOOKUP_FAILED);
   }
 
   const matches: PartMatch[] = parsed
@@ -115,7 +117,7 @@ export async function lookupPart(
   const errors = parsed.filter((item) => item.status !== 'ok').map((item) => item.error);
   if (errors.includes('upstream error')) {
     logLookupFailure({ reason: 'upstream_error' });
-    throw upstreamError();
+    throw upstreamError(LOOKUP_FAILED);
   }
   if (errors.length > 0 && errors.every((e) => e === 'unsupported input')) return { outcome: 'unsupported', matches: [] };
   return { outcome: 'not_found', matches: [] };
