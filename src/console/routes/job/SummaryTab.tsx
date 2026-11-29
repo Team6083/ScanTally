@@ -11,6 +11,8 @@ import {
   Heading,
   HStack,
   Input,
+  Link,
+  Spinner,
   Portal,
   Stack,
   Table,
@@ -20,8 +22,13 @@ import { QueryState } from '../../components/QueryState';
 import { useJobContext } from './useJobContext';
 import { useApplyLateDecisions, useJobSummary } from '../../hooks/useJobs';
 import { useCreateJobMapping } from '../../hooks/useJobMappings';
+import { usePartLookup } from '../../hooks/usePartLookup';
 import type { ResolvedSummaryLine } from '../../../db/summary';
-import type { ResolutionSource, ScanEventRow } from '../../api/types';
+import type { PartMatch, ResolutionSource, ScanEventRow } from '../../api/types';
+
+/** Field limits of the job mapping create body (src/shared/schemas/console.ts). */
+const SKU_MAX = 100;
+const NOTE_MAX = 500;
 
 const SOURCE_COLOR: Record<ResolutionSource, string> = {
   job_mapping: 'purple',
@@ -137,8 +144,75 @@ export default function SummaryTab() {
   );
 }
 
+function PartLookupPanel({ barcode, onUse }: { barcode: string; onUse: (match: PartMatch) => void }) {
+  const { t } = useTranslation();
+  const lookup = usePartLookup(barcode);
+
+  return (
+    <Stack gap={2}>
+      <Button size="xs" variant="outline" alignSelf="flex-start" loading={lookup.isFetching} onClick={() => void lookup.refetch()}>
+        {t('console.summary.partLookup.button')}
+      </Button>
+      {lookup.isFetching && (
+        <HStack gap={2}>
+          <Spinner size="xs" />
+          <Text fontSize="xs" color="fg.muted">
+            {t('console.summary.partLookup.searching')}
+          </Text>
+        </HStack>
+      )}
+      {!lookup.isFetching && lookup.error && (
+        <Text fontSize="xs" color="fg.error">
+          {t('console.summary.partLookup.failed', { message: (lookup.error as Error).message })}
+        </Text>
+      )}
+      {!lookup.isFetching && !lookup.error && lookup.data?.outcome === 'not_found' && (
+        <Text fontSize="xs" color="fg.muted">
+          {t('console.summary.partLookup.notFound')}
+        </Text>
+      )}
+      {!lookup.isFetching && !lookup.error && lookup.data?.outcome === 'unsupported' && (
+        <Text fontSize="xs" color="fg.muted">
+          {t('console.summary.partLookup.unsupported')}
+        </Text>
+      )}
+      {!lookup.isFetching &&
+        !lookup.error &&
+        lookup.data?.matches.map((m, i) => (
+          <HStack key={`${m.sku}-${i}`} justify="space-between" borderWidth="1px" rounded="md" p={2} gap={3}>
+            <Stack gap={0} minW={0}>
+              <Text fontSize="sm" fontWeight="medium">
+                {m.sku}
+              </Text>
+              <Text fontSize="xs" color="fg.muted" truncate>
+                {m.name}
+              </Text>
+              <HStack gap={2}>
+                {m.price && <Text fontSize="xs">{t('console.summary.partLookup.price', { price: m.price })}</Text>}
+                {m.inStock !== null && (
+                  <Badge size="xs" colorPalette={m.inStock ? 'green' : 'red'}>
+                    {m.inStock ? t('console.summary.partLookup.inStock') : t('console.summary.partLookup.outOfStock')}
+                  </Badge>
+                )}
+                {m.url && (
+                  <Link href={m.url} target="_blank" rel="noopener noreferrer" fontSize="xs">
+                    {t('console.summary.partLookup.openProduct')}
+                  </Link>
+                )}
+              </HStack>
+            </Stack>
+            <Button size="xs" onClick={() => onUse(m)}>
+              {t('console.summary.partLookup.use')}
+            </Button>
+          </HStack>
+        ))}
+    </Stack>
+  );
+}
+
 function UnknownRow({ line, jobId, closed, isAdmin }: { line: ResolvedSummaryLine; jobId: string; closed: boolean; isAdmin: boolean }) {
   const { t } = useTranslation();
+  const { session } = useJobContext();
   const [open, setOpen] = useState(false);
   const barcode = line.barcodes[0]?.barcode ?? '';
   const [sku, setSku] = useState('');
@@ -177,6 +251,15 @@ function UnknownRow({ line, jobId, closed, isAdmin }: { line: ResolvedSummaryLin
                       <Field.Label>{t('console.fields.barcode')}</Field.Label>
                       <Input value={barcode} disabled />
                     </Field.Root>
+                    {session?.features.partLookup && barcode && (
+                      <PartLookupPanel
+                        barcode={barcode}
+                        onUse={(m) => {
+                          setSku(m.sku.slice(0, SKU_MAX));
+                          if (note.trim().length === 0 && m.name) setNote(m.name.slice(0, NOTE_MAX));
+                        }}
+                      />
+                    )}
                     <Field.Root required>
                       <Field.Label>
                         {t('console.fields.sku')} <Field.RequiredIndicator />

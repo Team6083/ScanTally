@@ -7,6 +7,7 @@ import { mappingsRoutes } from './mappings';
 import { skusRoutes } from './skus';
 import { settingsRoutes } from './settings';
 import { meRoutes } from './me';
+import { partLookupRoutes } from './partLookup';
 
 export const consoleRoutes = new Hono<AppBindings>()
   .use('*', requireConsoleSession)
@@ -15,4 +16,5 @@ export const consoleRoutes = new Hono<AppBindings>()
   .route('/mappings', mappingsRoutes)
   .route('/skus', skusRoutes)
   .route('/settings', settingsRoutes)
-  .route('/me', meRoutes);
+  .route('/me', meRoutes)
+  .route('/part-lookup', partLookupRoutes);

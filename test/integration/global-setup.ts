@@ -5,6 +5,8 @@ import { roleClaims } from './roleClaims';
 
 const TEST_KID = 'test-key';
 const CONSOLE_CLIENT_ID = 'scantally-console';
+/** Must match PART_FINDER_API_KEY in vitest.config.ts. */
+const PART_FINDER_API_KEY = 'test-part-finder-key';
 
 
 interface GlobalSetupContext {
@@ -119,6 +121,28 @@ export default async function setup({ provide }: GlobalSetupContext) {
     }
     if (url.pathname === '/__stats') {
       json(res, 200, stateFor(url.searchParams.get('key') ?? ''));
+      return;
+    }
+
+    // A stand-in for part-finder's GET /api/v1/lookup (see src/worker/partFinder.ts).
+    if (url.pathname === '/part-finder/api/v1/lookup') {
+      if (req.headers['x-api-key'] !== PART_FINDER_API_KEY) {
+        json(res, 401, { detail: 'invalid or missing API key' });
+        return;
+      }
+      const q = url.searchParams.get('q') ?? '';
+      if (q === '722787604379') {
+        json(res, 200, [
+          { status: 'ok', name: 'Hyper Hub', sku: '1310-0016-0008', price: '6.99', in_stock: true, stock_status: 'in_stock', source: 'bigcommerce', url: 'https://www.gobilda.com/hyper-hub/', error: '' },
+          { status: 'ok', name: 'Bad link', sku: 'X-1', price: '', in_stock: null, stock_status: '', source: 'x', url: 'javascript:alert(1)', error: '' },
+        ]);
+      } else if (q === '500000000000') {
+        json(res, 200, [{ status: 'error', url: q, error: 'upstream error' }]);
+      } else if (/^\d{12,14}$/.test(q)) {
+        json(res, 200, [{ status: 'error', url: q, error: 'not found' }]);
+      } else {
+        json(res, 200, [{ status: 'error', url: q, error: 'unsupported input' }]);
+      }
       return;
     }
 

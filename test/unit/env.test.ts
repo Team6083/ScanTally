@@ -114,3 +114,13 @@ describe('OIDC_CLOCK_SKEW', () => {
     expect(() => assertEnv(validEnv({ OIDC_CLOCK_SKEW: 'abc' }))).toThrow(MissingConfigError);
   });
 });
+
+describe('assertEnv PART_FINDER_URL', () => {
+  it('is optional', () => {
+    expect(() => assertEnv(validEnv({ PART_FINDER_URL: '' }))).not.toThrow();
+  });
+
+  it('fails as config_error when it is not https', () => {
+    expect(() => assertEnv(validEnv({ PART_FINDER_URL: 'http://pf.example.com' }))).toThrow(MissingConfigError);
+  });
+});

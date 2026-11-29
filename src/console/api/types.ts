@@ -46,6 +46,22 @@ export interface MeResponse {
   isMember: boolean;
   isAdmin: boolean;
   csrfToken: string;
+  /** Optional features this deployment has configured. */
+  features: { partLookup: boolean };
+}
+
+export interface PartMatch {
+  sku: string;
+  name: string;
+  price: string;
+  inStock: boolean | null;
+  stockStatus: string;
+  url: string | null;
+}
+
+export interface PartLookupResponse {
+  outcome: 'found' | 'not_found' | 'unsupported';
+  matches: PartMatch[];
 }
 
 export interface MappingDto {

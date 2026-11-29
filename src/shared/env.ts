@@ -27,6 +27,11 @@ export interface Env {
   /** Optional comma-separated JWT signature algorithm allow-list (asymmetric only); defaults to RS256. */
   OIDC_JWT_ALGS?: string;
 
+  /** Optional base URL of a part-finder server (e.g. "https://part-finder.example.com"); unset = lookup disabled. */
+  PART_FINDER_URL?: string;
+  /** Optional secret sent as X-API-Key to part-finder. */
+  PART_FINDER_API_KEY?: string;
+
   OIDC_CLIENT_SECRET: string;
   SESSION_SIGNING_KEY: string;
   OAUTH_STATE_KEY: string;
@@ -133,6 +138,30 @@ function warnUnrestricted(env: Env): void {
   if (roleConfig(env).allowed === null) console.warn('ALLOWED_ROLES is not set: every logged-in user can use the console');
 }
 
+const LOOPBACK_HOSTS = new Set(['localhost', '127.0.0.1', '[::1]']);
+
+/**
+ * Parses PART_FINDER_URL: unset/empty means the lookup is disabled (null). Otherwise it must be an
+ * absolute https URL (plain http only for loopback, i.e. local development) without query or
+ * fragment, so the API key never travels in clear text. The trailing slash is dropped.
+ */
+export function parsePartFinderUrl(value: string | undefined): string | null {
+  const trimmed = value?.trim() ?? '';
+  if (trimmed.length === 0) return null;
+  let url: URL;
+  try {
+    url = new URL(trimmed);
+  } catch {
+    throw new InvalidConfigError('PART_FINDER_URL', 'must be an absolute URL');
+  }
+  const secure = url.protocol === 'https:' || (url.protocol === 'http:' && LOOPBACK_HOSTS.has(url.hostname));
+  if (!secure) throw new InvalidConfigError('PART_FINDER_URL', 'must use https');
+  if (url.search || url.hash || url.username || url.password) {
+    throw new InvalidConfigError('PART_FINDER_URL', 'must not contain credentials, a query or a fragment');
+  }
+  return url.toString().replace(/\/+$/, '');
+}
+
 /** Throws MissingConfigError if a required var/secret is absent; callers turn this into a 500. */
 export function assertEnv(env: Env): void {
   for (const key of REQUIRED_KEYS) {
@@ -159,5 +188,6 @@ export function assertEnv(env: Env): void {
   }
   parseJwtAlgs(env.OIDC_JWT_ALGS);
   parseClockSkewSeconds(env.OIDC_CLOCK_SKEW);
+  parsePartFinderUrl(env.PART_FINDER_URL);
   warnUnrestricted(env);
 }
