@@ -94,16 +94,19 @@
     </div>
 
     <div id="sku-overlay" class="overlay hidden">
-      <div class="overlay-card">
-        <div class="overlay-title" data-i18n="scanner.skuEntry.title"></div>
-        <div class="overlay-note sku-barcode" id="sku-barcode"></div>
-        <div class="sku-vendors" id="sku-vendors" role="radiogroup" data-i18n-attr="aria-label:scanner.skuEntry.vendor"></div>
-        <div class="sku-format" id="sku-format"></div>
-        <div class="sku-preview" id="sku-preview"></div>
-        <div class="sku-error hidden" id="sku-error" role="alert"></div>
+      <div class="overlay-card sku-card">
+        <div class="sku-head">
+          <div class="overlay-title sku-title" data-i18n="scanner.skuEntry.title"></div>
+          <div class="sku-barcode" id="sku-barcode"></div>
+        </div>
+        <div class="sku-vendors" id="sku-vendors" data-i18n-attr="aria-label:scanner.skuEntry.vendor"></div>
+        <div class="sku-entry hidden" id="sku-entry">
+          <div class="sku-format" id="sku-format"></div>
+          <div class="sku-status" id="sku-status" role="status"></div>
+        </div>
         <div class="overlay-actions">
           <button type="button" id="sku-cancel" class="overlay-button" data-i18n="common.cancel"></button>
-          <button type="button" id="sku-save" class="overlay-button overlay-button-primary" data-i18n="scanner.skuEntry.save"></button>
+          <button type="button" id="sku-save" class="overlay-button overlay-button-primary hidden" data-i18n="scanner.skuEntry.save"></button>
         </div>
       </div>
     </div>

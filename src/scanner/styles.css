@@ -384,32 +384,75 @@ button {
   color: var(--color-unknown);
 }
 
+/* The SKU card sits at the top so the phone keyboard doesn't push it off screen. */
+.overlay.overlay-top {
+  align-items: flex-start;
+  padding-top: 8px;
+}
+
+.sku-card {
+  padding: 12px;
+}
+
+.sku-head {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+
+.sku-title {
+  flex: 0 0 auto;
+  margin-bottom: 0;
+}
+
 .sku-barcode {
+  flex: 1 1 auto;
+  min-width: 0;
   color: var(--color-muted);
-  word-break: break-all;
+  font-family: monospace;
+  font-size: 0.85em;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  text-align: right;
 }
 
 .sku-vendors {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-  margin-bottom: 12px;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+  margin-bottom: 10px;
 }
 
 .sku-vendor {
-  min-height: 40px;
-  padding: 0 10px;
-  border-radius: 999px;
+  min-height: var(--tap-min);
+  padding: 0 8px;
+  border-radius: 10px;
   border: 1px solid var(--color-border);
   background: var(--color-bg);
   color: var(--color-text);
-  font-size: 0.85em;
+  font-size: 0.95em;
+}
+
+.sku-vendor.last-used {
+  border-color: var(--color-accent);
+}
+
+/* In the entry step the vendor list shrinks to one chip that goes back to the list. */
+.sku-vendors.picked {
+  display: flex;
+  margin-bottom: 8px;
 }
 
 .sku-vendor.selected {
+  min-height: 32px;
+  padding: 0 12px;
+  border-radius: 999px;
   background: var(--color-accent);
   border-color: var(--color-accent);
   color: #fff;
+  font-size: 0.85em;
   font-weight: 600;
 }
 
@@ -417,9 +460,8 @@ button {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 4px;
-  margin-bottom: 8px;
-  font-size: 1.2em;
+  gap: 3px;
+  margin-bottom: 4px;
   font-family: monospace;
 }
 
@@ -430,12 +472,12 @@ button {
 
 .sku-field {
   min-width: 0;
-  padding: 10px 6px;
-  border-radius: 8px;
+  padding: 5px 4px;
+  border-radius: 6px;
   border: 1px solid var(--color-border);
   background: var(--color-bg);
   color: var(--color-text);
-  font-size: 1em;
+  font-size: 16px; /* 16px keeps iOS Safari from zooming in on focus */
   font-family: monospace;
   text-align: center;
 }
@@ -449,16 +491,26 @@ button {
   border-color: var(--color-rejected);
 }
 
-.sku-preview {
-  min-height: 1.4em;
+.sku-sep {
+  min-width: 28px;
+  min-height: 30px;
+  padding: 0 4px;
+  border-radius: 6px;
+  border: 1px dashed var(--color-border);
+  background: transparent;
+  color: var(--color-text);
+  font-family: monospace;
+  font-size: 16px;
+}
+
+.sku-status {
+  min-height: 1.3em;
   margin-bottom: 8px;
-  font-size: 0.9em;
+  font-size: 0.85em;
   color: var(--color-muted);
   word-break: break-all;
 }
 
-.sku-error {
-  margin-bottom: 12px;
-  font-size: 0.9em;
+.sku-status.error {
   color: #ff8a7a;
 }
