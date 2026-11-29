@@ -17,8 +17,9 @@ import {
 } from '../../../db/jobBarcodeMappings';
 import { getMappingByNorm, mappingsMatchingKeys } from '../../../db/barcodeMappings';
 import { getLocationPrefix } from '../../../db/settings';
+import { checkMappingBarcode, SCANNER_ACTOR_PREFIX } from '../../mappingBarcode';
+import { listDevices } from '../../../db/jobDevices';
 import { diffMappingCsv, parseMappingCsv, toCsv, withBom } from '../../../domain/csv';
-import { normalizeBarcode } from '../../../domain/normalization';
 import { resolutionMode } from '../../../domain/resolution';
 import {
   jobMappingCreateBody,
@@ -53,21 +54,20 @@ async function confirmWrite(
   return reason ?? null;
 }
 
-async function checkBarcode(db: Db, barcode: string): Promise<string> {
-  const normalized = normalizeBarcode(barcode);
-  if (!normalized.ok) throw badRequest('invalid_barcode', 'Barcode failed normalization');
-  const prefix = await getLocationPrefix(db);
-  if (prefix.length > 0 && normalized.norm.startsWith(prefix)) {
-    throw badRequest('location_prefix', 'Barcode uses the reserved location prefix');
-  }
-  return normalized.norm;
-}
-
 async function dto(db: Db, job: JobsTable, rows: JobBarcodeMappingsTable[]) {
   // Which global mappings each job mapping shadows, compared on the column this job resolves by.
   const mode = resolutionMode(job.normalize_upc_ean === 1);
   const keyOf = (m: { barcode_norm: string; barcode_ean: string }) => (mode === 'ean' ? m.barcode_ean : m.barcode_norm);
-  const globals = await mappingsMatchingKeys(db, mode, [...new Set(rows.map(keyOf))]);
+  const [globals, devices] = await Promise.all([
+    mappingsMatchingKeys(db, mode, [...new Set(rows.map(keyOf))]),
+    rows.some((m) => m.created_by_sub.startsWith(SCANNER_ACTOR_PREFIX)) ? listDevices(db, job.id) : Promise.resolve([]),
+  ]);
+  const deviceName = new Map(devices.map((d) => [d.device_id, d.scanner_name]));
+  const scannerOf = (sub: string) => {
+    if (!sub.startsWith(SCANNER_ACTOR_PREFIX)) return null;
+    const deviceId = sub.slice(SCANNER_ACTOR_PREFIX.length);
+    return { deviceId, scannerName: deviceName.get(deviceId) ?? null };
+  };
   return rows.map((m) => ({
     id: m.id,
     jobId: m.job_id,
@@ -76,6 +76,8 @@ async function dto(db: Db, job: JobsTable, rows: JobBarcodeMappingsTable[]) {
     sku: m.sku,
     note: m.note,
     createdBySub: m.created_by_sub,
+    /** Set when a scanner added the mapping; scannerName is the device's current name in this job. */
+    createdByScanner: scannerOf(m.created_by_sub),
     createdAt: m.created_at,
     updatedAt: m.updated_at,
     promotedAt: m.promoted_at,
@@ -95,7 +97,7 @@ export const jobMappingsRoutes = new Hono<AppBindings>()
     const job = await requireJob(db, c.req.param('id'));
     assertCanWrite(c, job);
     const body = jobMappingCreateBody.parse(await readJson(c));
-    const barcodeNorm = await checkBarcode(db, body.barcode);
+    const barcodeNorm = await checkMappingBarcode(db, body.barcode);
     if (await getJobMappingByNorm(db, job.id, barcodeNorm)) {
       throw badRequest('duplicate_mapping', 'This job already has a mapping for this barcode');
     }

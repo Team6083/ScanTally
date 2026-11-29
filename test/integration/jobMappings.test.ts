@@ -411,3 +411,25 @@ describe('malformed JSON in text-read bodies', () => {
     expect((await res.json<{ error: { code: string } }>()).error.code).toBe('invalid_request');
   });
 });
+
+describe('job mappings set from a scanner', () => {
+  it('shows the console which scanner set each mapping', async () => {
+    const { job, token } = await seedJob();
+    await scan(token, '77777', 'device-abcdef123');
+    const res = await SELF.fetch('https://example.com/api/scan/mappings', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ token, deviceId: 'device-abcdef123', barcode: '77777', sku: 'am-0255' }),
+    });
+    expect(res.status).toBe(201);
+    expect((await call(await member(), 'POST', `/api/console/jobs/${job.id}/mappings`, { barcode: '88888', sku: 'WCP-1' })).status).toBe(201);
+
+    const list = await call(await member(), 'GET', `/api/console/jobs/${job.id}/mappings`);
+    const { mappings } = await list.json<{
+      mappings: Array<{ barcodeNorm: string; createdByScanner: { deviceId: string; scannerName: string | null } | null }>;
+    }>();
+    const bySku = new Map(mappings.map((m) => [m.barcodeNorm, m.createdByScanner]));
+    expect(bySku.get('77777')).toEqual({ deviceId: 'device-abcdef123', scannerName: 'Alice' });
+    expect(bySku.get('88888')).toBeNull();
+  });
+});

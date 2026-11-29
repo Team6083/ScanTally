@@ -8,9 +8,10 @@ import { vibrateKnown, vibrateRejected, vibrateUnknown } from './lib/vibrate';
 import { applyStaticTranslations, initI18n, t } from './i18n';
 import { SyncLoop } from './sync';
 import { StatePoller } from './poll';
+import { SkuEntryOverlay } from './skuEntry';
 import * as ui from './ui';
 import type { RecentDisplayItem } from './ui';
-import type { EventResult, JobStatus, QueuedEvent, Resolution, StateResponse } from './types';
+import type { EventResult, JobStatus, MappingResponse, QueuedEvent, Resolution, StateResponse } from './types';
 
 const UNDO_CONFIRM_WINDOW_MS = 4000;
 const RECENT_MAP_LIMIT = 50;
@@ -61,6 +62,7 @@ class ScannerApp {
   private readonly menuRetryFailed = el<HTMLButtonElement>('menu-retry-failed');
   private readonly menuCopyFailed = el<HTMLButtonElement>('menu-copy-failed');
   private readonly menuDownloadFailed = el<HTMLButtonElement>('menu-download-failed');
+  private readonly enterSkuButton = el<HTMLButtonElement>('enter-sku-button');
 
   private token = '';
   private deviceId = '';
@@ -69,6 +71,9 @@ class ScannerApp {
   private queue: Queue | null = null;
   private syncLoop: SyncLoop | null = null;
   private poller: StatePoller | null = null;
+  private skuEntry: SkuEntryOverlay | null = null;
+  /** Barcode of the unknown scan the feedback panel's "Enter SKU" button is for. */
+  private skuTargetBarcode: string | null = null;
 
   private overlayOpen = false;
   private terminated = false;
@@ -98,6 +103,13 @@ class ScannerApp {
     }
     this.token = token;
     this.deviceId = getOrCreateDeviceId();
+    this.skuEntry = new SkuEntryOverlay(this.token, this.deviceId, {
+      onSaved: (barcode, result) => this.onSkuSaved(barcode, result),
+      onClosed: () => {
+        this.overlayOpen = false;
+        ui.focusScanInput();
+      },
+    });
     this.wireStaticControls();
 
     const storedName = getScannerName();
@@ -282,6 +294,41 @@ class ScannerApp {
     });
 
     this.undoButton.addEventListener('click', () => this.onUndoClick());
+    this.enterSkuButton.addEventListener('click', () => {
+      if (this.skuTargetBarcode) this.openSkuEntry(this.skuTargetBarcode);
+    });
+  }
+
+  private openSkuEntry(barcode: string): void {
+    if (this.terminated || !this.skuEntry) return;
+    if (this.rejectIfJobLocked(barcode)) return;
+    this.overlayOpen = true;
+    this.skuEntry.open(barcode);
+  }
+
+  /** The barcode now has a job mapping: show it as known and relabel this device's earlier scans of it. */
+  private onSkuSaved(barcode: string, result: MappingResponse): void {
+    this.overlayOpen = false;
+    const resolution: Resolution = result.resolution && result.resolution.sku
+      ? result.resolution
+      : { sku: result.sku, name: null, unknownReason: null };
+    for (const entry of this.recentMap.values()) {
+      if (entry.kind !== 'scan' || entry.barcode !== barcode) continue;
+      if (entry.status !== 'inserted' && entry.status !== 'duplicate') continue;
+      entry.resolution = resolution;
+      entry.skuTotal = result.skuTotal;
+    }
+    if (this.skuTargetBarcode === barcode) this.skuTargetBarcode = null;
+    ui.showFeedback(
+      'known',
+      t('scanner.skuEntry.saved'),
+      resolution.name ? `${resolution.sku ?? result.sku} ${resolution.name}` : (resolution.sku ?? result.sku),
+      result.skuTotal != null ? t('scanner.feedback.unknownDetail', { total: result.skuTotal }) : barcode,
+    );
+    playKnownSound();
+    vibrateKnown();
+    this.renderRecent();
+    ui.focusScanInput();
   }
 
   private openNameOverlay(prefill: string, forJoin: boolean): void {
@@ -560,6 +607,7 @@ class ScannerApp {
   private onState(state: StateResponse): void {
     this.jobStatus = state.status;
     ui.setBanner(state.jobName, state.status);
+    if (state.status !== 'open') ui.setEnterSkuButton(false);
 
     for (const e of state.recentEvents) {
       this.recentMap.set(e.id, {
@@ -646,6 +694,7 @@ class ScannerApp {
     ui.hideOverlay('qty-overlay');
     ui.hideOverlay('name-overlay');
     ui.hideOverlay('menu-overlay');
+    this.skuEntry?.hide();
     ui.showFullScreenMessage(t('scanner.rejectedSession'));
   }
 
@@ -667,6 +716,10 @@ class ScannerApp {
       );
       playUnknownSound();
       vibrateUnknown();
+      if (entry.barcode && this.jobStatus === 'open') {
+        this.skuTargetBarcode = entry.barcode;
+        ui.setEnterSkuButton(true);
+      }
       return;
     }
     ui.showFeedback(
@@ -697,6 +750,7 @@ class ScannerApp {
 
   private formatDisplayItem(e: LocalRecentEntry): RecentDisplayItem {
     let label: string;
+    let onTap: (() => void) | undefined;
     if (e.kind === 'void') {
       label = t('scanner.recent.void', { barcode: e.barcode ?? '' });
     } else if (e.status === 'queued') {
@@ -707,11 +761,15 @@ class ScannerApp {
       label = t('scanner.recent.rejected', { barcode: e.barcode ?? '' });
     } else if (e.resolution && e.resolution.sku) {
       label = e.resolution.name ? `${e.resolution.sku} ${e.resolution.name}` : e.resolution.sku;
+    } else if (e.barcode && !e.voided && this.jobStatus === 'open') {
+      const barcode = e.barcode;
+      label = t('scanner.recent.unknownAction', { barcode });
+      onTap = () => this.openSkuEntry(barcode);
     } else {
       label = t('scanner.recent.unknown', { barcode: e.barcode ?? '' });
     }
     const qtyLabel = e.kind === 'scan' && e.quantity ? `×${e.quantity}` : '';
-    return { id: e.id, label, qtyLabel, voided: e.voided };
+    return { id: e.id, label, qtyLabel, voided: e.voided, onTap };
   }
 }
 

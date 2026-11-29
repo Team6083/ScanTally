@@ -51,6 +51,14 @@ export interface StateResponse {
   recentEvents: RecentEvent[];
 }
 
+/** POST /api/scan/mappings: the new job mapping and how the barcode resolves with it. */
+export interface MappingResponse {
+  id: string;
+  sku: string;
+  resolution: Resolution | null;
+  skuTotal: number | null;
+}
+
 export interface ApiErrorBody {
   error: { code: string; message: string; details?: Record<string, unknown> };
 }

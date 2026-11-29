@@ -12,6 +12,8 @@ export interface RecentDisplayItem {
   label: string;
   qtyLabel: string;
   voided: boolean;
+  /** Set on an unknown scan the user can still give a SKU to; tapping the row calls it. */
+  onTap?: () => void;
 }
 
 const banner = () => el('banner');
@@ -56,6 +58,12 @@ export function showFeedback(kind: FeedbackKind, label: string, sku: string, det
   feedbackLabelEl().textContent = label;
   feedbackSkuEl().textContent = sku;
   feedbackDetailEl().textContent = detail;
+  setEnterSkuButton(false);
+}
+
+/** The "Enter SKU" button under an unknown-barcode feedback. */
+export function setEnterSkuButton(visible: boolean): void {
+  el('enter-sku-button').classList.toggle('hidden', !visible);
 }
 
 export function setQtyPending(value: number | null): void {
@@ -69,6 +77,19 @@ export function renderRecentList(items: RecentDisplayItem[]): void {
   for (const item of items) {
     const li = document.createElement('li');
     li.className = item.voided ? 'voided' : '';
+    const onTap = item.onTap;
+    if (onTap) {
+      li.classList.add('recent-item-action');
+      li.setAttribute('role', 'button');
+      li.tabIndex = 0;
+      li.addEventListener('click', onTap);
+      li.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter' || e.key === ' ') {
+          e.preventDefault();
+          onTap();
+        }
+      });
+    }
     const label = document.createElement('span');
     label.className = 'recent-item-barcode';
     label.textContent = item.label;
