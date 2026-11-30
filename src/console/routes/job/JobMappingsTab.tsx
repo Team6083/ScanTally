@@ -1,7 +1,7 @@
 import { useMemo, useRef, useState } from 'react';
 import { Trans, useTranslation } from 'react-i18next';
 
-import { Badge, Button, ButtonGroup, CloseButton, Dialog, Field, HStack, Icon, Input, NativeSelect, Portal, Stack, Text, } from '@chakra-ui/react';
+import { Badge, Button, ButtonGroup, CloseButton, Dialog, Field, HStack, Input, NativeSelect, Portal, Stack, Text, } from '@chakra-ui/react';
 import { DataTable, EmptyState, SelectionBar, type DataColumn } from '@team6083/ui';
 import { LuArrowUpToLine, LuDownload, LuLink, LuPencil, LuPlus, LuTrash2, LuUpload } from 'react-icons/lu';
 
@@ -91,12 +91,11 @@ export default function JobMappingsTab() {
       <HStack justify="flex-end">
         <ButtonGroup size="sm">
           <ResponsiveButton variant="outline" icon={<LuDownload />} label={t('console.csv.export')} onClick={() => void exportJobMappingsCsv(job.id)} />
+          {/* No fragment here: ButtonGroup clones its direct children with data-group-item. */}
           {canWrite && (
-            <>
-              <ResponsiveButton variant="outline" icon={<LuUpload />} label={t('console.csv.import')} onClick={() => setImportOpen(true)} />
-              <ResponsiveButton icon={<LuPlus />} label={t('console.mappings.add')} onClick={() => setEditTarget('new')} />
-            </>
+            <ResponsiveButton variant="outline" icon={<LuUpload />} label={t('console.csv.import')} onClick={() => setImportOpen(true)} />
           )}
+          {canWrite && <ResponsiveButton icon={<LuPlus />} label={t('console.mappings.add')} onClick={() => setEditTarget('new')} />}
         </ButtonGroup>
       </HStack>
 
@@ -115,13 +114,11 @@ export default function JobMappingsTab() {
       </QueryState>
 
       {isAdmin && (
-        <SelectionBar count={picked.length} onClear={() => setSelected(new Set())}>
-          <Button size="sm" onClick={() => setPromoteIds(picked)}>
-            <Icon>
-              <LuArrowUpToLine />
-            </Icon>
-            {t('console.jobMappings.promote')}
-          </Button>
+        // One line on a phone: the count, clear and an icon-only promote fit; with its label the
+        // promote button wrapped onto a second row. (Showing promote's full label instead needs
+        // SelectionBar to let its own "Clear selection" button go icon-only — not supported yet.)
+        <SelectionBar count={picked.length} onClear={() => setSelected(new Set())} wrap="nowrap">
+          <ResponsiveButton size="sm" icon={<LuArrowUpToLine />} label={t('console.jobMappings.promote')} onClick={() => setPromoteIds(picked)} />
         </SelectionBar>
       )}
 
@@ -552,17 +549,17 @@ function PromoteDialog({ jobId, ids, onClose }: { jobId: string; ids: string[]; 
             </Dialog.Body>
             <Dialog.Footer>
               <ButtonGroup size="sm">
-                {results ? (
-                  <Button onClick={() => onClose(true)}>{t('common.close')}</Button>
-                ) : (
-                  <>
-                    <Button variant="outline" onClick={() => onClose(false)}>
-                      {t('common.cancel')}
-                    </Button>
-                    <Button loading={promote.isPending} onClick={() => submit(conflicts ? choices : {})}>
-                      {conflicts ? t('console.jobMappings.apply') : t('console.jobMappings.promote')}
-                    </Button>
-                  </>
+                {/* Separate conditionals, no fragment: ButtonGroup clones its direct children. */}
+                {results && <Button onClick={() => onClose(true)}>{t('common.close')}</Button>}
+                {!results && (
+                  <Button variant="outline" onClick={() => onClose(false)}>
+                    {t('common.cancel')}
+                  </Button>
+                )}
+                {!results && (
+                  <Button loading={promote.isPending} onClick={() => submit(conflicts ? choices : {})}>
+                    {conflicts ? t('console.jobMappings.apply') : t('console.jobMappings.promote')}
+                  </Button>
                 )}
               </ButtonGroup>
             </Dialog.Footer>
