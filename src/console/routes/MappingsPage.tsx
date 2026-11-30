@@ -63,24 +63,6 @@ export default function MappingsPage() {
           '—'
         ),
     },
-    {
-      dataKey: 'actions',
-      header: '',
-      render: (m) => (
-        <ButtonGroup size="xs" variant="ghost">
-          <Button onClick={() => setEditTarget(m)}>
-            <Icon>
-              <LuPencil />
-            </Icon>
-          </Button>
-          <Button colorPalette="red" onClick={() => setDeleteTarget(m)}>
-            <Icon>
-              <LuTrash2 />
-            </Icon>
-          </Button>
-        </ButtonGroup>
-      ),
-    },
   ];
 
   return (
@@ -122,6 +104,10 @@ export default function MappingsPage() {
           sortingFn={(a, b, [key, order]) => String(a[key as keyof MappingDto]).localeCompare(String(b[key as keyof MappingDto])) * order}
           defaultSortBy={['barcodeNorm', 1]}
           emptyMessage={t('console.mappings.empty')}
+          rowActions={(item) => [
+            { value: 'edit', label: 'Edit', icon: <LuPencil />, onSelect: () => setEditTarget(item) },
+            { value: 'delete', label: 'Delete', icon: <LuTrash2 />, onSelect: () => setDeleteTarget(item), danger: true },
+          ]}
         />
       </QueryState>
 

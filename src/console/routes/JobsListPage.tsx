@@ -1,8 +1,8 @@
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { useNavigate } from 'react-router-dom';
+import { Link as RouterLink, useNavigate } from 'react-router-dom';
 
-import { Button, ButtonGroup, CloseButton, Dialog, Field, HStack, Icon, Input, NativeSelect, Portal, Switch, Textarea } from '@chakra-ui/react';
+import { Button, ButtonGroup, CloseButton, Dialog, Field, HStack, Icon, Input, Link, NativeSelect, Portal, Switch, Textarea } from '@chakra-ui/react';
 import { LuPlus } from 'react-icons/lu';
 
 import type { JobListItem, JobStatus } from '../api/types';
@@ -15,7 +15,7 @@ import { useCreateJob, useJobsList } from '../hooks/useJobs';
 function useColumns(): Column<JobListItem>[] {
   const { t } = useTranslation();
   return [
-    { dataKey: 'name', header: t('console.fields.name'), sortable: true, render: (j) => j.name },
+    { dataKey: 'name', header: t('console.fields.name'), sortable: true, render: (j) => <Link asChild><RouterLink to={`/jobs/${j.id}`}>{j.name}</RouterLink></Link> },
     { dataKey: 'status', header: t('console.fields.status'), sortable: true, render: (j) => <StatusBadge status={j.status} /> },
     { dataKey: 'createdByName', header: t('console.jobs.columns.createdBy'), render: (j) => j.createdByName },
     { dataKey: 'createdAt', header: t('console.jobs.columns.created'), sortable: true, render: (j) => new Date(j.createdAt).toLocaleString() },
