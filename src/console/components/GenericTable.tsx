@@ -23,7 +23,7 @@ export interface GenericTableProps<T> {
 }
 
 export default function GenericTable<T>(props: GenericTableProps<T>) {
-  const { items, columns, sortingFn, keyFn, defaultSortBy, emptyMessage, onRowClick, rowActions, selection } = props;
+  const { items, columns, sortingFn, keyFn, defaultSortBy, emptyMessage, rowActions, selection } = props;
 
   const [sortBy, setSortBy] = useState<{ key: string, direction: SortDirection } | null>(defaultSortBy ? {
     key: defaultSortBy[0],
