@@ -20,7 +20,7 @@ export default function QrTab() {
   const regenerate = useRegenerateToken(job.id);
 
   return (
-    <QueryState isLoading={isLoading} error={error}>
+    <QueryState isLoading={isLoading} error={error} hasData={data !== undefined}>
       {data && (
         <>
           <Flex gap={4} flexDir={{ base: 'column', md: 'row' }} align={{ base: 'center', md: 'flex-start' }} mx={2}>

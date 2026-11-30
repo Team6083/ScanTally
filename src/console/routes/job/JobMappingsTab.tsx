@@ -2,13 +2,14 @@ import { useRef, useState } from 'react';
 import { Trans, useTranslation } from 'react-i18next';
 
 import { Badge, Button, ButtonGroup, CloseButton, Dialog, Field, HStack, Icon, Input, NativeSelect, Portal, Stack, Text, } from '@chakra-ui/react';
-import { DataTable, EmptyState, type DataColumn } from '@team6083/ui';
+import { DataTable, EmptyState, SelectionBar, type DataColumn } from '@team6083/ui';
 import { LuArrowUpToLine, LuDownload, LuLink, LuPencil, LuPlus, LuTrash2, LuUpload } from 'react-icons/lu';
 
 import { ApiError } from '../../api/client';
 import { exportJobMappingsCsv, importJobMappings } from '../../api/jobMappings';
 import type { ConflictResolution, JobMappingDto, MappingCsvDiffRow, PromoteConflict } from '../../api/types';
 import { QueryState } from '../../components/QueryState';
+import ResponsiveButton from '../../components/ResponsiveButton';
 import {
   useCommitJobMappingsImport,
   useCreateJobMapping,
@@ -86,48 +87,17 @@ export default function JobMappingsTab() {
     <Stack gap={2}>
       <HStack justify="flex-end">
         <ButtonGroup size="sm">
-          {isAdmin && (
-            <Button
-              variant="outline"
-              disabled={selected.size === 0}
-              onClick={() => setPromoteIds([...selected])}
-              aria-label={selected.size > 0 ? t('console.jobMappings.promoteCount', { count: selected.size }) : t('console.jobMappings.promote')}
-            >
-              <Icon>
-                <LuArrowUpToLine />
-              </Icon>
-              <Text as="span" hideBelow="sm">
-                {selected.size > 0 ? t('console.jobMappings.promoteCount', { count: selected.size }) : t('console.jobMappings.promote')}
-              </Text>
-              {selected.size > 0 && <Text as="span" hideFrom="sm">{selected.size}</Text>}
-            </Button>
-          )}
-          <Button variant="outline" onClick={() => void exportJobMappingsCsv(job.id)} aria-label={t('console.csv.export')}>
-            <Icon>
-              <LuDownload />
-            </Icon>
-            <Text as="span" hideBelow="sm">{t('console.csv.export')}</Text>
-          </Button>
+          <ResponsiveButton variant="outline" icon={<LuDownload />} label={t('console.csv.export')} onClick={() => void exportJobMappingsCsv(job.id)} />
           {canWrite && (
             <>
-              <Button variant="outline" onClick={() => setImportOpen(true)} aria-label={t('console.csv.import')}>
-                <Icon>
-                  <LuUpload />
-                </Icon>
-                <Text as="span" hideBelow="sm">{t('console.csv.import')}</Text>
-              </Button>
-              <Button onClick={() => setEditTarget('new')}>
-                <Icon>
-                  <LuPlus />
-                </Icon>
-                {t('console.mappings.add')}
-              </Button>
+              <ResponsiveButton variant="outline" icon={<LuUpload />} label={t('console.csv.import')} onClick={() => setImportOpen(true)} />
+              <ResponsiveButton icon={<LuPlus />} label={t('console.mappings.add')} onClick={() => setEditTarget('new')} />
             </>
           )}
         </ButtonGroup>
       </HStack>
 
-      <QueryState isLoading={isLoading} error={error}>
+      <QueryState isLoading={isLoading} error={error} hasData={data !== undefined}>
         <DataTable
           rows={mappings}
           columns={columns}
@@ -140,6 +110,17 @@ export default function JobMappingsTab() {
           empty={<EmptyState title={t('console.jobMappings.empty')} icon={<LuLink />} />}
         />
       </QueryState>
+
+      {isAdmin && (
+        <SelectionBar count={selected.size} onClear={() => setSelected(new Set())}>
+          <Button size="sm" onClick={() => setPromoteIds([...selected])}>
+            <Icon>
+              <LuArrowUpToLine />
+            </Icon>
+            {t('console.jobMappings.promote')}
+          </Button>
+        </SelectionBar>
+      )}
 
       {editTarget && (
         <JobMappingEditDialog jobId={job.id} closed={closed} target={editTarget} onClose={() => setEditTarget(null)} />

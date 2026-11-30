@@ -3,7 +3,7 @@ import { StrictMode, type ReactNode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { useTranslation } from 'react-i18next';
 
-import { AppCommitProvider, AppOutdatedBanner, UiProvider, } from '@team6083/ui';
+import { AppCommitProvider, UiProvider } from '@team6083/ui';
 
 import App from './App';
 import './i18n';
@@ -23,7 +23,6 @@ createRoot(document.getElementById('root')!).render(
     <QueryClientProvider client={queryClient}>
       <LocalizedUiProvider>
         <AppCommitProvider buildCommit={import.meta.env.VITE_COMMIT_SHA}>
-          <AppOutdatedBanner />
           <App />
         </AppCommitProvider>
       </LocalizedUiProvider>

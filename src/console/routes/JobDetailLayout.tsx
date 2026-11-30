@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Outlet, useLocation, useNavigate, useParams, Link as RouterLink } from 'react-router-dom';
 
-import { Badge, Button, HStack, Icon, IconButton, Menu, Portal, Stack, Tabs } from '@chakra-ui/react';
+import { Badge, HStack, IconButton, Menu, Portal, Stack, Tabs } from '@chakra-ui/react';
 import { LuArrowLeft, LuChevronDown, LuDownload } from 'react-icons/lu';
 
 import { exportJobEventsCsv, exportJobSummaryCsv } from '../api/jobs';
@@ -12,6 +12,7 @@ import { useJobChangesPoll } from '../hooks/useJobChangesPoll';
 import { useJob } from '../hooks/useJobs';
 import { useSession } from '../hooks/useSession';
 import PageHeader from '../components/PageHeader';
+import ResponsiveButton from '../components/ResponsiveButton';
 import { Tooltip } from '@team6083/ui';
 
 const TABS = [
@@ -37,42 +38,49 @@ export default function JobDetailLayout() {
   const activeTab = location.pathname.split('/').pop() ?? 'qr';
   const job = data?.job;
   const tabs = TABS.filter((tab) => !('closedOnly' in tab) || job?.status === 'closed');
-  const hasJob = !!job;
 
-  // Keep the active tab visible when the tab list overflows horizontally (mobile).
-  const tabListRef = useRef<HTMLDivElement>(null);
+  // The tab list element, held in state (not a ref) so the effects below re-run whenever the list
+  // remounts — e.g. after QueryState swapped it out for an error and back.
+  const { i18n } = useTranslation();
+  const [tabList, setTabList] = useState<HTMLDivElement | null>(null);
+
+  // Keep the active tab visible when the tab list overflows horizontally (mobile). Jump straight
+  // there the first time a list appears (deep link / first load), animate on later tab changes.
+  const centredOnce = useRef<HTMLDivElement | null>(null);
   useEffect(() => {
-    const list = tabListRef.current;
-    const el = list?.querySelector<HTMLElement>('[data-selected]');
-    if (!list || !el) return;
-    const listRect = list.getBoundingClientRect();
+    const el = tabList?.querySelector<HTMLElement>('[data-selected]');
+    if (!tabList || !el) return;
+    const listRect = tabList.getBoundingClientRect();
     const elRect = el.getBoundingClientRect();
     const offset = elRect.left - listRect.left - (listRect.width - elRect.width) / 2;
-    list.scrollTo({ left: list.scrollLeft + offset, behavior: 'smooth' });
-  }, [activeTab, tabs.length, hasJob]);
+    const first = centredOnce.current !== tabList;
+    centredOnce.current = tabList;
+    tabList.scrollTo({ left: tabList.scrollLeft + offset, behavior: first ? 'instant' : 'smooth' });
+  }, [tabList, activeTab, tabs.length]);
 
   // Fade the edges that have more tabs scrolled out of view.
   const [overflow, setOverflow] = useState({ left: false, right: false });
   const updateOverflow = useCallback(() => {
-    const list = tabListRef.current;
-    if (!list) return;
-    const left = list.scrollLeft > 1;
-    const right = list.scrollLeft + list.clientWidth < list.scrollWidth - 1;
+    if (!tabList) return;
+    const left = tabList.scrollLeft > 1;
+    const right = tabList.scrollLeft + tabList.clientWidth < tabList.scrollWidth - 1;
     setOverflow((prev) => (prev.left === left && prev.right === right ? prev : { left, right }));
-  }, []);
+  }, [tabList]);
   useEffect(() => {
-    const list = tabListRef.current;
-    if (!list) return;
-    updateOverflow();
+    if (!tabList) return;
+    // ResizeObserver also reports each target once on observe(), which sets the initial state.
+    // Watch the triggers too: their widths change (font load, language switch) without the list's
+    // own box resizing.
     const observer = new ResizeObserver(updateOverflow);
-    observer.observe(list);
+    observer.observe(tabList);
+    for (const child of Array.from(tabList.children)) observer.observe(child);
     return () => observer.disconnect();
-  }, [updateOverflow, tabs.length, hasJob]);
+  }, [tabList, updateOverflow, tabs.length, i18n.language]);
   const fade = '24px';
   const tabListMask = `linear-gradient(to right, ${overflow.left ? 'transparent' : 'black'}, black ${fade}, black calc(100% - ${fade}), ${overflow.right ? 'transparent' : 'black'})`;
 
   return (
-    <QueryState isLoading={isLoading} error={error}>
+    <QueryState isLoading={isLoading} error={error} hasData={!!job}>
       {job && (
         <>
           <PageHeader
@@ -97,13 +105,7 @@ export default function JobDetailLayout() {
             actions={(<>
               <Menu.Root>
                 <Menu.Trigger asChild>
-                  <Button size="sm" variant="outline">
-                    <Icon>
-                      <LuDownload />
-                    </Icon>
-                    {t('console.job.export')}
-                    <LuChevronDown />
-                  </Button>
+                  <ResponsiveButton size="sm" variant="outline" icon={<LuDownload />} label={t('console.job.export')} trailing={<LuChevronDown />} />
                 </Menu.Trigger>
                 <Portal>
                   <Menu.Positioner>
@@ -123,7 +125,7 @@ export default function JobDetailLayout() {
 
           <Tabs.Root value={activeTab} onValueChange={(d) => navigate(`/jobs/${jobId}/${d.value}`)} mb={6}>
             <Tabs.List
-              ref={tabListRef}
+              ref={setTabList}
               overflowX="auto"
               overflowY="hidden"
               onScroll={updateOverflow}
@@ -135,7 +137,16 @@ export default function JobDetailLayout() {
               }}
             >
               {tabs.map((tab) => (
-                <Tabs.Trigger key={tab.value} value={tab.value} flexShrink={0} whiteSpace="nowrap">
+                <Tabs.Trigger
+                  key={tab.value}
+                  value={tab.value}
+                  flexShrink={0}
+                  whiteSpace="nowrap"
+                  // The list clips vertically (overflowY hidden), so keep the focus ring and the
+                  // selected indicator inside the list's padding box instead of over its border.
+                  focusVisibleRing="inside"
+                  css={{ '--indicator-offset-y': '0px' }}
+                >
                   {t(tab.labelKey)}
                 </Tabs.Trigger>
               ))}

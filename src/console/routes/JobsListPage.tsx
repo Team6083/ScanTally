@@ -2,13 +2,14 @@ import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link as RouterLink, useNavigate } from 'react-router-dom';
 
-import { Button, ButtonGroup, CloseButton, Dialog, Field, Icon, Input, Link, NativeSelect, Portal, Switch, Text, Textarea } from '@chakra-ui/react';
+import { Button, ButtonGroup, CloseButton, Dialog, Field, Input, Link, NativeSelect, Portal, Switch, Textarea } from '@chakra-ui/react';
 import { FilterBar } from '@team6083/ui';
 import { LuPlus } from 'react-icons/lu';
 
 import type { JobListItem, JobStatus } from '../api/types';
 import GenericTable, { type Column } from '../components/GenericTable';
 import PageHeader from '../components/PageHeader';
+import ResponsiveButton from '../components/ResponsiveButton';
 import { QueryState } from '../components/QueryState';
 import StatusBadge from '../components/StatusBadge';
 import { useCreateJob, useJobsList } from '../hooks/useJobs';
@@ -41,12 +42,7 @@ export default function JobsListPage() {
       <PageHeader
         title={t('console.jobs.title')}
         actions={
-          <Button size="sm" onClick={() => setCreateOpen(true)} aria-label={t('console.jobs.create')}>
-            <Icon>
-              <LuPlus />
-            </Icon>
-            <Text as="span" hideBelow="sm">{t('console.jobs.create')}</Text>
-          </Button>
+          <ResponsiveButton size="sm" icon={<LuPlus />} label={t('console.jobs.create')} onClick={() => setCreateOpen(true)} />
         }
       />
 
@@ -79,7 +75,7 @@ export default function JobsListPage() {
         </Switch.Root>
       </FilterBar>
 
-      <QueryState isLoading={isLoading} error={error}>
+      <QueryState isLoading={isLoading} error={error} hasData={data !== undefined}>
         <GenericTable
           items={data?.jobs ?? []}
           columns={columns}

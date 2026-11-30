@@ -93,7 +93,6 @@ export default function EventsTab() {
           <Field.Label>{t('console.fields.scanner')}</Field.Label>
           <Input
             size="sm"
-            placeholder={t('console.events.filterScanner')}
             value={filters.scannerName ?? ''}
             onChange={(e) => setFilters((f) => ({ ...f, scannerName: e.target.value || undefined }))}
           />
@@ -129,7 +128,7 @@ export default function EventsTab() {
         </Field.Root>
       </FilterBar>
 
-      <QueryState isLoading={isLoading} error={error}>
+      <QueryState isLoading={isLoading} error={error} hasData={data !== undefined}>
         <DataTable
           rows={events}
           columns={columns}

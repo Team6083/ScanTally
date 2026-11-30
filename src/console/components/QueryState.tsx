@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Alert, Center, Spinner } from '@chakra-ui/react';
+import { Alert, Box, Center, Spinner } from '@chakra-ui/react';
 
 export function LoadingState() {
   return (
@@ -22,13 +22,30 @@ export function ErrorState({ error }: { error: unknown }) {
   );
 }
 
-/** Renders loading/error/empty states for a react-query result, else the children. */
+/**
+ * Renders loading/error/empty states for a react-query result, else the children.
+ *
+ * Pass `hasData` when the query may already hold data: a failed background refetch (e.g. after
+ * the job-changes poll invalidates it) then shows the error above the last good data instead of
+ * replacing the whole view.
+ */
 export function QueryState(props: {
   isLoading: boolean;
   error: unknown;
+  hasData?: boolean;
   children: ReactNode;
 }) {
   if (props.isLoading) return <LoadingState />;
+  if (props.error && props.hasData) {
+    return (
+      <>
+        <Box mb={4}>
+          <ErrorState error={props.error} />
+        </Box>
+        {props.children}
+      </>
+    );
+  }
   if (props.error) return <ErrorState error={props.error} />;
   return <>{props.children}</>;
 }
