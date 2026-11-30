@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import { Trans, useTranslation } from 'react-i18next';
 
 import { Badge, Button, ButtonGroup, CloseButton, Dialog, Field, HStack, Icon, Input, NativeSelect, Portal, Stack, Text, } from '@chakra-ui/react';
@@ -34,7 +34,10 @@ export default function JobMappingsTab() {
   const [importOpen, setImportOpen] = useState(false);
   const [promoteIds, setPromoteIds] = useState<string[] | null>(null);
   const [selected, setSelected] = useState<Set<string>>(new Set());
-  const mappings = data?.mappings ?? [];
+  const mappings = useMemo(() => data?.mappings ?? [], [data]);
+  // Only count picks that are still in the list: rows can disappear (delete, poll refetch) while
+  // their ids stay in `selected`, and promote must not send them.
+  const picked = useMemo(() => mappings.filter((m) => selected.has(m.id)).map((m) => m.id), [mappings, selected]);
 
   const columns: DataColumn<JobMappingDto>[] = [
     { key: 'barcode', header: t('console.fields.barcode'), priority: 'primary', cell: (m) => m.barcodeNorm },
@@ -102,7 +105,7 @@ export default function JobMappingsTab() {
           rows={mappings}
           columns={columns}
           getRowId={(m) => m.id}
-          selection={isAdmin ? { selected: [...selected], onChange: (ids) => setSelected(new Set(ids)) } : undefined}
+          selection={isAdmin ? { selected: picked, onChange: (ids) => setSelected(new Set(ids)) } : undefined}
           rowActions={canWrite ? (m) => [
             { value: 'edit', label: t('console.jobMappings.edit'), icon: <LuPencil />, onSelect: () => setEditTarget(m) },
             { value: 'delete', label: t('common.delete'), icon: <LuTrash2 />, danger: true, onSelect: () => setDeleteTarget(m) },
@@ -112,8 +115,8 @@ export default function JobMappingsTab() {
       </QueryState>
 
       {isAdmin && (
-        <SelectionBar count={selected.size} onClear={() => setSelected(new Set())}>
-          <Button size="sm" onClick={() => setPromoteIds([...selected])}>
+        <SelectionBar count={picked.length} onClear={() => setSelected(new Set())}>
+          <Button size="sm" onClick={() => setPromoteIds(picked)}>
             <Icon>
               <LuArrowUpToLine />
             </Icon>

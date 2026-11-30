@@ -25,6 +25,16 @@ const TABS = [
   { value: 'corrections', labelKey: 'console.job.tabs.corrections', closedOnly: true },
 ] as const;
 
+/** Scroll the tab list (only the list, never the page) so its selected tab sits in the middle. */
+function centreActiveTab(list: HTMLElement, behavior: ScrollBehavior) {
+  const el = list.querySelector<HTMLElement>('[data-selected]');
+  if (!el) return;
+  const listRect = list.getBoundingClientRect();
+  const elRect = el.getBoundingClientRect();
+  const offset = elRect.left - listRect.left - (listRect.width - elRect.width) / 2;
+  list.scrollTo({ left: list.scrollLeft + offset, behavior });
+}
+
 export default function JobDetailLayout() {
   const { t } = useTranslation();
   const { id } = useParams<{ id: string }>();
@@ -40,22 +50,17 @@ export default function JobDetailLayout() {
   const tabs = TABS.filter((tab) => !('closedOnly' in tab) || job?.status === 'closed');
 
   // The tab list element, held in state (not a ref) so the effects below re-run whenever the list
-  // remounts — e.g. after QueryState swapped it out for an error and back.
-  const { i18n } = useTranslation();
+  // remounts — e.g. when switching jobs (the layout shows a spinner in between).
   const [tabList, setTabList] = useState<HTMLDivElement | null>(null);
 
   // Keep the active tab visible when the tab list overflows horizontally (mobile). Jump straight
   // there the first time a list appears (deep link / first load), animate on later tab changes.
   const centredOnce = useRef<HTMLDivElement | null>(null);
   useEffect(() => {
-    const el = tabList?.querySelector<HTMLElement>('[data-selected]');
-    if (!tabList || !el) return;
-    const listRect = tabList.getBoundingClientRect();
-    const elRect = el.getBoundingClientRect();
-    const offset = elRect.left - listRect.left - (listRect.width - elRect.width) / 2;
+    if (!tabList) return;
     const first = centredOnce.current !== tabList;
     centredOnce.current = tabList;
-    tabList.scrollTo({ left: tabList.scrollLeft + offset, behavior: first ? 'instant' : 'smooth' });
+    centreActiveTab(tabList, first ? 'instant' : 'smooth');
   }, [tabList, activeTab, tabs.length]);
 
   // Fade the edges that have more tabs scrolled out of view.
@@ -68,19 +73,26 @@ export default function JobDetailLayout() {
   }, [tabList]);
   useEffect(() => {
     if (!tabList) return;
-    // ResizeObserver also reports each target once on observe(), which sets the initial state.
     // Watch the triggers too: their widths change (font load, language switch) without the list's
-    // own box resizing.
-    const observer = new ResizeObserver(updateOverflow);
+    // own box resizing. ResizeObserver reports every target once on observe(), which sets the
+    // initial fades; later reports are real size changes, so re-centre the active tab as well.
+    let initial = true;
+    const observer = new ResizeObserver(() => {
+      updateOverflow();
+      if (!initial) centreActiveTab(tabList, 'instant');
+      initial = false;
+    });
     observer.observe(tabList);
     for (const child of Array.from(tabList.children)) observer.observe(child);
     return () => observer.disconnect();
-  }, [tabList, updateOverflow, tabs.length, i18n.language]);
+  }, [tabList, updateOverflow, tabs.length]);
   const fade = '24px';
   const tabListMask = `linear-gradient(to right, ${overflow.left ? 'transparent' : 'black'}, black ${fade}, black calc(100% - ${fade}), ${overflow.right ? 'transparent' : 'black'})`;
 
   return (
-    <QueryState isLoading={isLoading} error={error} hasData={!!job}>
+    // Once the job is loaded, a failed background refetch keeps the last good job on screen with no
+    // banner here: the open tab's own QueryState reports it, so the two don't stack.
+    <QueryState isLoading={isLoading} error={job ? undefined : error}>
       {job && (
         <>
           <PageHeader

@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
-import { Badge, Button, Clipboard, Field, HStack, IconButton, Input, NativeSelect, Text } from '@chakra-ui/react';
+import { Badge, Box, Button, Clipboard, Field, HStack, IconButton, Input, NativeSelect, Text } from '@chakra-ui/react';
 import { DataTable, EmptyState, FilterBar, type DataColumn } from '@team6083/ui';
 import { LuCheck, LuCopy, LuHistory } from 'react-icons/lu';
 
@@ -16,7 +16,7 @@ export default function EventsTab() {
   const { t } = useTranslation();
   const { job } = useJobContext();
   const [filters, setFilters] = useState<Omit<EventFilters, 'cursor' | 'limit'>>({});
-  const { data, isLoading, error, fetchNextPage, hasNextPage, isFetchingNextPage } = useJobEventsInfinite(job.id, filters);
+  const { data, isLoading, error, fetchNextPage, hasNextPage, isFetchingNextPage, isPlaceholderData } = useJobEventsInfinite(job.id, filters);
 
   const events = useMemo(() => data?.pages.flatMap((p) => p.events) ?? [], [data]);
   const voidedIds = useMemo(
@@ -129,12 +129,15 @@ export default function EventsTab() {
       </FilterBar>
 
       <QueryState isLoading={isLoading} error={error} hasData={data !== undefined}>
-        <DataTable
-          rows={events}
-          columns={columns}
-          getRowId={(e) => e.id}
-          empty={<EmptyState title={t('console.events.empty')} icon={<LuHistory />} />}
-        />
+        {/* Dim the previous filter's rows while the new filter loads (keepPreviousData). */}
+        <Box opacity={isPlaceholderData ? 0.5 : 1} transition="opacity 0.15s" aria-busy={isPlaceholderData}>
+          <DataTable
+            rows={events}
+            columns={columns}
+            getRowId={(e) => e.id}
+            empty={<EmptyState title={t('console.events.empty')} icon={<LuHistory />} />}
+          />
+        </Box>
 
         {hasNextPage && (
           <HStack justify="center" mt={4}>
