@@ -1,14 +1,17 @@
 import { useTranslation } from 'react-i18next';
-import { Outlet, useLocation, useNavigate, useParams } from 'react-router-dom';
-import { Badge, Button, HStack, Icon, Menu, Portal, Stack, Tabs } from '@chakra-ui/react';
+import { Outlet, useLocation, useNavigate, useParams, Link as RouterLink } from 'react-router-dom';
+
+import { Badge, Button, HStack, Icon, IconButton, Menu, Portal, Stack, Tabs } from '@chakra-ui/react';
 import { LuArrowLeft, LuChevronDown, LuDownload } from 'react-icons/lu';
-import PageHeader from '../components/PageHeader';
-import StatusBadge from '../components/StatusBadge';
-import { QueryState } from '../components/QueryState';
-import { useJob } from '../hooks/useJobs';
-import { useJobChangesPoll } from '../hooks/useJobChangesPoll';
-import { useSession } from '../hooks/useSession';
+
 import { exportJobEventsCsv, exportJobSummaryCsv } from '../api/jobs';
+import { QueryState } from '../components/QueryState';
+import StatusBadge from '../components/StatusBadge';
+import { useJobChangesPoll } from '../hooks/useJobChangesPoll';
+import { useJob } from '../hooks/useJobs';
+import { useSession } from '../hooks/useSession';
+import PageHeader from '../components/PageHeader';
+import { Tooltip } from '@team6083/ui';
 
 const TABS = [
   { value: 'qr', labelKey: 'console.job.tabs.qr' },
@@ -38,23 +41,26 @@ export default function JobDetailLayout() {
     <QueryState isLoading={isLoading} error={error}>
       {job && (
         <>
-          <Button size="sm" variant="ghost" mb={2} onClick={() => navigate('/jobs')}>
-            <Icon>
-              <LuArrowLeft />
-            </Icon>
-            {t('console.job.allJobs')}
-          </Button>
-
           <PageHeader
-            title={
+            title={job.name}
+            subtitle={job.description}
+            start={(
+              <Tooltip content={t('console.job.allJobs')}>
+                <IconButton asChild size="sm" variant="ghost" aria-label={t('console.job.allJobs')}>
+                  <RouterLink to="/jobs">
+                    <LuArrowLeft />
+                  </RouterLink>
+                </IconButton>
+              </Tooltip>
+            )}
+            after={(<>
               <HStack>
-                {job.name}
                 <StatusBadge status={job.status} />
                 {job.archived && <Badge colorPalette="gray">{t('console.job.archived')}</Badge>}
               </HStack>
-            }
-            subtitle={job.description || undefined}
-            actions={
+            </>)}
+
+            actions={(<>
               <Menu.Root>
                 <Menu.Trigger asChild>
                   <Button size="sm" variant="outline">
@@ -78,11 +84,11 @@ export default function JobDetailLayout() {
                   </Menu.Positioner>
                 </Portal>
               </Menu.Root>
-            }
+            </>)}
           />
 
           <Tabs.Root value={activeTab} onValueChange={(d) => navigate(`/jobs/${jobId}/${d.value}`)} mb={6}>
-            <Tabs.List overflowX="auto">
+            <Tabs.List overflowX="auto" overflowY="hidden">
               {tabs.map((tab) => (
                 <Tabs.Trigger key={tab.value} value={tab.value}>
                   {t(tab.labelKey)}
@@ -91,7 +97,7 @@ export default function JobDetailLayout() {
             </Tabs.List>
           </Tabs.Root>
 
-          <Stack gap={4}>
+          <Stack gap={6}>
             <Outlet context={{ job, session }} />
           </Stack>
         </>

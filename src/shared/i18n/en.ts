@@ -237,6 +237,7 @@ export const consoleNs = {
   },
   qr: {
     copy: 'Copy',
+    title: 'Scanner URL',
     description: 'Scanning devices use this URL to join. Regenerating invalidates the old link and disconnects every device.',
     regenerate: 'Regenerate link',
     confirmTitle: 'Regenerate join link?',

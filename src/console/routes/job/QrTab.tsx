@@ -1,14 +1,16 @@
+import { useQuery } from '@tanstack/react-query';
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { useQuery } from '@tanstack/react-query';
-import { Button, Center, Clipboard, Code, HStack, Icon, Stack, Text } from '@chakra-ui/react';
-import { QRCodeSVG } from 'qrcode.react';
+
+import { Button, Clipboard, Code, Flex, HStack, Icon, QrCode, Stack } from '@chakra-ui/react';
+import { TitleBar } from '@team6083/ui';
 import { LuRefreshCw } from 'react-icons/lu';
+
+import { getJobQr } from '../../api/jobs';
 import ConfirmDialog from '../../components/ConfirmDialog';
 import { QueryState } from '../../components/QueryState';
-import { useJobContext } from './useJobContext';
 import { useRegenerateToken } from '../../hooks/useJobs';
-import { getJobQr } from '../../api/jobs';
+import { useJobContext } from './useJobContext';
 
 export default function QrTab() {
   const { t } = useTranslation();
@@ -20,37 +22,62 @@ export default function QrTab() {
   return (
     <QueryState isLoading={isLoading} error={error}>
       {data && (
-        <Stack gap={5} align="flex-start">
-          <Center bg="white" p={4} rounded="md" borderWidth="1px">
-            <QRCodeSVG value={data.joinUrl} size={220} />
-          </Center>
+        <>
+          <Flex gap={4} flexDir="row" mx={2}>
+            <QrCode.Root value={data.joinUrl} size="xl">
+              <QrCode.Frame
+                p={2}
+                bg={{ _dark: "bg.inverted" }}
+                borderRadius="sm"
+                borderWidth={1}
+                borderColor={{ _dark: "bg.inverted" }}
+                boxShadow="xs"
+              >
+                <QrCode.Pattern color={{ _dark: "fg.inverted" }} />
+              </QrCode.Frame>
+            </QrCode.Root>
 
-          <HStack>
-            <Clipboard.Root value={data.joinUrl}>
-              <Code px={2} py={1} fontSize="sm">
-                {data.joinUrl}
-              </Code>
-              <Clipboard.Trigger asChild>
-                <Button size="xs" variant="outline" ml={2}>
-                  <Clipboard.Indicator />
-                  {t('console.qr.copy')}
-                </Button>
-              </Clipboard.Trigger>
-            </Clipboard.Root>
-          </HStack>
+            <Stack gap={2} minW={0}>
+              <TitleBar
+                title={t('console.qr.title')}
+                level={3}
+                description={t('console.qr.description')}
+              />
 
-          <Text fontSize="sm" color="fg.muted">
-            {t('console.qr.description')}
-          </Text>
+              <HStack>
+                <Code
+                  fontSize="sm"
+                  whiteSpace="nowrap"
+                  overflowX="auto"
+                  minW={0}
+                  scrollbarWidth="none"
+                  css={{ '&::-webkit-scrollbar': { display: 'none' } }}
+                >
+                  {data.joinUrl}
+                </Code>
 
-          {(job.status === 'open' || job.status === 'paused') && (
-            <Button size="sm" variant="outline" colorPalette="orange" onClick={() => setConfirmOpen(true)}>
-              <Icon>
-                <LuRefreshCw />
-              </Icon>
-              {t('console.qr.regenerate')}
-            </Button>
-          )}
+                <Clipboard.Root value={data.joinUrl}>
+                  <Clipboard.Trigger asChild>
+                    <Button size="xs" variant="outline">
+                      <Clipboard.Indicator />
+                      {t('console.qr.copy')}
+                    </Button>
+                  </Clipboard.Trigger>
+                </Clipboard.Root>
+              </HStack>
+
+              {(job.status === 'open' || job.status === 'paused') && (
+                <HStack>
+                  <Button size="sm" variant="outline" colorPalette="orange" onClick={() => setConfirmOpen(true)}>
+                    <Icon>
+                      <LuRefreshCw />
+                    </Icon>
+                    {t('console.qr.regenerate')}
+                  </Button>
+                </HStack>
+              )}
+            </Stack>
+          </Flex>
 
           <ConfirmDialog
             open={confirmOpen}
@@ -66,7 +93,7 @@ export default function QrTab() {
               })
             }
           />
-        </Stack>
+        </>
       )}
     </QueryState>
   );

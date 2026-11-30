@@ -1,8 +1,11 @@
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Box, Button, Field, Heading, HStack, Input, Stack, Tabs, Text, Textarea } from '@chakra-ui/react';
-import { useJobContext } from './useJobContext';
+
+import { Button, Field, HStack, Input, Stack, Tabs, Text, Textarea } from '@chakra-ui/react';
+import { TitleBar } from '@team6083/ui';
+
 import { useApplyCorrection, useRefreezeJob } from '../../hooks/useJobs';
+import { useJobContext } from './useJobContext';
 
 export default function CorrectionsTab() {
   const { t } = useTranslation();
@@ -42,94 +45,92 @@ function CorrectionsForm({ jobId }: { jobId: string }) {
       ? barcode.trim().length > 0 && quantity.trim().length > 0 && Number(quantity) !== 0
       : eventId.trim().length > 0);
 
-  return (
-    <Stack gap={8} maxW="lg">
-      <Box>
-        <Heading size="sm" mb={3}>
-          {t('console.corrections.heading')}
-        </Heading>
+  return (<>
+    <Stack gap={2}>
+      <TitleBar title={t('console.corrections.heading')} level={3} />
 
-        <Tabs.Root value={kind} onValueChange={(d) => setKind(d.value as 'correction' | 'void')} mb={4}>
-          <Tabs.List>
-            <Tabs.Trigger value="correction">{t('console.corrections.tabCorrection')}</Tabs.Trigger>
-            <Tabs.Trigger value="void">{t('console.corrections.tabVoid')}</Tabs.Trigger>
-          </Tabs.List>
-        </Tabs.Root>
+      <Tabs.Root value={kind} onValueChange={(d) => setKind(d.value as 'correction' | 'void')} mb={4}>
+        <Tabs.List>
+          <Tabs.Trigger value="correction">{t('console.corrections.tabCorrection')}</Tabs.Trigger>
+          <Tabs.Trigger value="void">{t('console.corrections.tabVoid')}</Tabs.Trigger>
+        </Tabs.List>
+      </Tabs.Root>
 
-        <Stack gap={3}>
-          {kind === 'correction' ? (
-            <>
-              <Field.Root required>
-                <Field.Label>
-                  {t('console.fields.barcode')} <Field.RequiredIndicator />
-                </Field.Label>
-                <Input value={barcode} onChange={(e) => setBarcode(e.target.value)} />
-              </Field.Root>
-              <Field.Root required>
-                <Field.Label>
-                  {t('console.corrections.signedQuantity')} <Field.RequiredIndicator />
-                </Field.Label>
-                <Input
-                  type="number"
-                  placeholder={t('console.corrections.signedQuantityPlaceholder')}
-                  value={quantity}
-                  onChange={(e) => setQuantity(e.target.value)}
-                />
-              </Field.Root>
-            </>
-          ) : (
+      <Stack gap={3}>
+        {kind === 'correction' ? (
+          <>
             <Field.Root required>
               <Field.Label>
-                {t('console.corrections.eventIdToVoid')} <Field.RequiredIndicator />
+                {t('console.fields.barcode')} <Field.RequiredIndicator />
               </Field.Label>
-              <Input value={eventId} onChange={(e) => setEventId(e.target.value)} placeholder={t('console.corrections.eventIdPlaceholder')} />
+              <Input value={barcode} onChange={(e) => setBarcode(e.target.value)} />
             </Field.Root>
-          )}
-
+            <Field.Root required>
+              <Field.Label>
+                {t('console.corrections.signedQuantity')} <Field.RequiredIndicator />
+              </Field.Label>
+              <Input
+                type="number"
+                placeholder={t('console.corrections.signedQuantityPlaceholder')}
+                value={quantity}
+                onChange={(e) => setQuantity(e.target.value)}
+              />
+            </Field.Root>
+          </>
+        ) : (
           <Field.Root required>
             <Field.Label>
-              {t('console.fields.reason')} <Field.RequiredIndicator />
+              {t('console.corrections.eventIdToVoid')} <Field.RequiredIndicator />
             </Field.Label>
-            <Textarea value={reason} onChange={(e) => setReason(e.target.value)} />
+            <Input value={eventId} onChange={(e) => setEventId(e.target.value)} placeholder={t('console.corrections.eventIdPlaceholder')} />
           </Field.Root>
+        )}
 
-          {applyCorrection.error && (
-            <Field.Root invalid>
-              <Field.ErrorText>{(applyCorrection.error as Error).message}</Field.ErrorText>
-            </Field.Root>
-          )}
+        <Field.Root required>
+          <Field.Label>
+            {t('console.fields.reason')} <Field.RequiredIndicator />
+          </Field.Label>
+          <Textarea value={reason} onChange={(e) => setReason(e.target.value)} />
+        </Field.Root>
 
-          <HStack>
-            <Button
-              size="sm"
-              loading={applyCorrection.isPending}
-              disabled={!canSubmit}
-              onClick={() =>
-                applyCorrection.mutate(
-                  kind === 'correction'
-                    ? { kind: 'correction', barcode: barcode.trim(), quantity: Number(quantity), reason: reason.trim() }
-                    : { kind: 'void', eventId: eventId.trim(), reason: reason.trim() },
-                  { onSuccess: reset },
-                )
-              }
-            >
-              {t('console.corrections.apply')}
-            </Button>
-          </HStack>
-        </Stack>
-      </Box>
+        {applyCorrection.error && (
+          <Field.Root invalid>
+            <Field.ErrorText>{(applyCorrection.error as Error).message}</Field.ErrorText>
+          </Field.Root>
+        )}
 
-      <Box>
-        <Heading size="sm" mb={2}>
-          {t('console.corrections.refreezeHeading')}
-        </Heading>
-        <Text fontSize="sm" color="fg.muted" mb={3}>
-          {t('console.corrections.refreezeDescription')}
-        </Text>
+        <HStack>
+          <Button
+            size="sm"
+            loading={applyCorrection.isPending}
+            disabled={!canSubmit}
+            onClick={() =>
+              applyCorrection.mutate(
+                kind === 'correction'
+                  ? { kind: 'correction', barcode: barcode.trim(), quantity: Number(quantity), reason: reason.trim() }
+                  : { kind: 'void', eventId: eventId.trim(), reason: reason.trim() },
+                { onSuccess: reset },
+              )
+            }
+          >
+            {t('console.corrections.apply')}
+          </Button>
+        </HStack>
+      </Stack>
+    </Stack >
+
+    <Stack gap={2}>
+      <TitleBar
+        title={t('console.corrections.refreezeHeading')}
+        level={3}
+        description={t('console.corrections.refreezeDescription')}
+      />
+
+      <HStack>
         <Button size="sm" variant="outline" loading={refreeze.isPending} onClick={() => refreeze.mutate()}>
           {t('console.corrections.refreeze')}
         </Button>
-      </Box>
+      </HStack>
     </Stack>
-  );
+  </>);
 }

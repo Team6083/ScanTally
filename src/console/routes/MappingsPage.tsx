@@ -1,25 +1,14 @@
 import { useMemo, useRef, useState } from 'react';
 import { Trans, useTranslation } from 'react-i18next';
-import i18next from '../i18n';
-import {
-  Badge,
-  Button,
-  ButtonGroup,
-  CloseButton,
-  Dialog,
-  Field,
-  HStack,
-  Icon,
-  Input,
-  Portal,
-  Stack,
-  Table,
-  Text,
-} from '@chakra-ui/react';
+
+import { Badge, Button, ButtonGroup, CloseButton, Dialog, Field, HStack, Icon, Input, Portal, Stack, Table, Text } from '@chakra-ui/react';
 import { LuDownload, LuPencil, LuPlus, LuTrash2, LuUpload } from 'react-icons/lu';
-import PageHeader from '../components/PageHeader';
-import GenericTable, { type Column } from '../components/GenericTable';
+
+import { exportMappingsCsv, importMappingsPreview } from '../api/mappings';
+import type { MappingCsvDiffRow, MappingDto } from '../api/types';
 import ConfirmDialog from '../components/ConfirmDialog';
+import GenericTable, { type Column } from '../components/GenericTable';
+import PageHeader from '../components/PageHeader';
 import { QueryState } from '../components/QueryState';
 import {
   useCommitMappingsImport,
@@ -29,8 +18,7 @@ import {
   useUpdateMapping,
 } from '../hooks/useMappings';
 import { useSkusList } from '../hooks/useSkus';
-import { exportMappingsCsv, importMappingsPreview } from '../api/mappings';
-import type { MappingCsvDiffRow, MappingDto } from '../api/types';
+import i18next from '../i18n';
 
 export default function MappingsPage() {
   const { t } = useTranslation();
@@ -75,24 +63,6 @@ export default function MappingsPage() {
           '—'
         ),
     },
-    {
-      dataKey: 'actions',
-      header: '',
-      render: (m) => (
-        <ButtonGroup size="xs" variant="ghost">
-          <Button onClick={() => setEditTarget(m)}>
-            <Icon>
-              <LuPencil />
-            </Icon>
-          </Button>
-          <Button colorPalette="red" onClick={() => setDeleteTarget(m)}>
-            <Icon>
-              <LuTrash2 />
-            </Icon>
-          </Button>
-        </ButtonGroup>
-      ),
-    },
   ];
 
   return (
@@ -131,9 +101,12 @@ export default function MappingsPage() {
           items={data?.mappings ?? []}
           columns={columns}
           keyFn={(m) => m.id}
-          sortingFn={(a, b, [key, order]) => String(a[key as keyof MappingDto]).localeCompare(String(b[key as keyof MappingDto])) * order}
           defaultSortBy={['barcodeNorm', 1]}
           emptyMessage={t('console.mappings.empty')}
+          rowActions={(item) => [
+            { value: 'edit', label: t('console.mappings.edit'), icon: <LuPencil />, onSelect: () => setEditTarget(item) },
+            { value: 'delete', label: t('common.delete'), icon: <LuTrash2 />, onSelect: () => setDeleteTarget(item), danger: true },
+          ]}
         />
       </QueryState>
 

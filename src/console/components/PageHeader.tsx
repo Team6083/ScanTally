@@ -1,19 +1,23 @@
 import type { ReactNode } from 'react';
-import { Heading, HStack, Stack, Text } from '@chakra-ui/react';
 
-export default function PageHeader(props: { title: ReactNode; subtitle?: ReactNode; actions?: ReactNode }) {
-  const { title, subtitle, actions } = props;
+import { TitleBar } from '@team6083/ui';
+
+type PageHeaderProps = {
+  title: ReactNode;
+  subtitle?: ReactNode;
+  actions?: ReactNode;
+} & Omit<React.ComponentProps<typeof TitleBar>, 'title' | 'description' | 'end'>;
+
+export default function PageHeader(props: PageHeaderProps) {
+  const { title, subtitle, actions, ...rest } = props;
   return (
-    <HStack justify="space-between" align="flex-start" mb={6} flexWrap="wrap" gap={3}>
-      <Stack gap={0}>
-        <Heading size="lg">{title}</Heading>
-        {subtitle && (
-          <Text color="fg.muted" fontSize="sm">
-            {subtitle}
-          </Text>
-        )}
-      </Stack>
-      {actions && <HStack>{actions}</HStack>}
-    </HStack>
+    <TitleBar
+      title={title}
+      description={subtitle}
+      end={actions}
+      level={1}
+      mb={6}
+      {...rest}
+    />
   );
 }

@@ -1,32 +1,21 @@
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { useNavigate } from 'react-router-dom';
-import {
-  Button,
-  ButtonGroup,
-  CloseButton,
-  Dialog,
-  Field,
-  HStack,
-  Icon,
-  Input,
-  NativeSelect,
-  Portal,
-  Switch,
-  Textarea,
-} from '@chakra-ui/react';
+import { Link as RouterLink, useNavigate } from 'react-router-dom';
+
+import { Button, ButtonGroup, CloseButton, Dialog, Field, HStack, Icon, Input, Link, NativeSelect, Portal, Switch, Textarea } from '@chakra-ui/react';
 import { LuPlus } from 'react-icons/lu';
-import PageHeader from '../components/PageHeader';
-import GenericTable, { type Column } from '../components/GenericTable';
-import StatusBadge from '../components/StatusBadge';
-import { QueryState } from '../components/QueryState';
-import { useCreateJob, useJobsList } from '../hooks/useJobs';
+
 import type { JobListItem, JobStatus } from '../api/types';
+import GenericTable, { type Column } from '../components/GenericTable';
+import PageHeader from '../components/PageHeader';
+import { QueryState } from '../components/QueryState';
+import StatusBadge from '../components/StatusBadge';
+import { useCreateJob, useJobsList } from '../hooks/useJobs';
 
 function useColumns(): Column<JobListItem>[] {
   const { t } = useTranslation();
   return [
-    { dataKey: 'name', header: t('console.fields.name'), sortable: true, render: (j) => j.name },
+    { dataKey: 'name', header: t('console.fields.name'), sortable: true, render: (j) => <Link asChild><RouterLink to={`/jobs/${j.id}`}>{j.name}</RouterLink></Link> },
     { dataKey: 'status', header: t('console.fields.status'), sortable: true, render: (j) => <StatusBadge status={j.status} /> },
     { dataKey: 'createdByName', header: t('console.jobs.columns.createdBy'), render: (j) => j.createdByName },
     { dataKey: 'createdAt', header: t('console.jobs.columns.created'), sortable: true, render: (j) => new Date(j.createdAt).toLocaleString() },
@@ -36,13 +25,6 @@ function useColumns(): Column<JobListItem>[] {
   ];
 }
 
-function sortingFn(a: JobListItem, b: JobListItem, [key, order]: [string, 1 | -1]): number {
-  const av = a[key as keyof JobListItem];
-  const bv = b[key as keyof JobListItem];
-  if (typeof av === 'number' && typeof bv === 'number') return (av - bv) * order;
-  return String(av).localeCompare(String(bv)) * order;
-}
-
 export default function JobsListPage() {
   const { t } = useTranslation();
   const columns = useColumns();
@@ -50,7 +32,6 @@ export default function JobsListPage() {
   const [archived, setArchived] = useState(false);
   const [search, setSearch] = useState('');
   const [createOpen, setCreateOpen] = useState(false);
-  const navigate = useNavigate();
 
   const { data, isLoading, error } = useJobsList({ status: status || undefined, archived, search: search || undefined });
 
@@ -93,10 +74,8 @@ export default function JobsListPage() {
           items={data?.jobs ?? []}
           columns={columns}
           keyFn={(j) => j.id}
-          sortingFn={sortingFn}
           defaultSortBy={['updatedAt', -1]}
           emptyMessage={t('console.jobs.empty')}
-          onRowClick={(j) => navigate(`/jobs/${j.id}`)}
         />
       </QueryState>
 
