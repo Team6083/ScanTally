@@ -81,6 +81,7 @@ export default function SummaryTab() {
             <TitleBar
               title={t('console.summary.skuSummary')}
               level={3}
+              mb={2}
             />
 
             <DataTable
@@ -95,6 +96,7 @@ export default function SummaryTab() {
             <TitleBar
               title={t('console.summary.unknownBarcodes')}
               level={3}
+              mb={2}
             />
 
             <DataTable
