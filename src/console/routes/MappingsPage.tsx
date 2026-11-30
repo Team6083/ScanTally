@@ -101,12 +101,11 @@ export default function MappingsPage() {
           items={data?.mappings ?? []}
           columns={columns}
           keyFn={(m) => m.id}
-          sortingFn={(a, b, [key, order]) => String(a[key as keyof MappingDto]).localeCompare(String(b[key as keyof MappingDto])) * order}
           defaultSortBy={['barcodeNorm', 1]}
           emptyMessage={t('console.mappings.empty')}
           rowActions={(item) => [
-            { value: 'edit', label: 'Edit', icon: <LuPencil />, onSelect: () => setEditTarget(item) },
-            { value: 'delete', label: 'Delete', icon: <LuTrash2 />, onSelect: () => setDeleteTarget(item), danger: true },
+            { value: 'edit', label: t('console.mappings.edit'), icon: <LuPencil />, onSelect: () => setEditTarget(item) },
+            { value: 'delete', label: t('common.delete'), icon: <LuTrash2 />, onSelect: () => setDeleteTarget(item), danger: true },
           ]}
         />
       </QueryState>

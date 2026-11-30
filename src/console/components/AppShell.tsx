@@ -7,7 +7,7 @@ import { AccountMenu, LanguageMenu, SignOutMenuItem, AppShell as UiAppShell } fr
 
 import { logout } from '../api/auth';
 import { useSession } from '../hooks/useSession';
-import { AVAILABLE_LOCALES, localeLabel } from '../i18n';
+import { AVAILABLE_LOCALES, changeLocale, localeLabel } from '../i18n';
 
 const LINKS = [
   { to: '/jobs', labelKey: 'console.shell.nav.jobs', icon: LuWarehouse, adminOnly: false },
@@ -20,7 +20,6 @@ export default function AppShell() {
   const { t, i18n } = useTranslation();
   const { data: session } = useSession();
   const location = useLocation();
-  // const [drawerOpen, setDrawerOpen] = useState(false);
 
   const links = LINKS.filter((l) => !l.adminOnly || session?.isAdmin);
 
@@ -36,12 +35,12 @@ export default function AppShell() {
         href: link.to,
         label: t(link.labelKey),
         icon: <link.icon />,
-        isActive: location.pathname.startsWith(link.to),
+        active: location.pathname.startsWith(link.to),
       }))}
       renderLink={(href, children) => (<RouterLink to={href}>{children}</RouterLink>)}
       account={session ? (
-        <AccountMenu name={session.name} detail={session.sub}>
-          <LanguageMenu languages={languages} value={i18n.language} onChange={(locale) => i18n.changeLanguage(locale)} />
+        <AccountMenu name={session.name} image={session.photoUrl}>
+          <LanguageMenu languages={languages} value={i18n.language} onChange={(locale) => void changeLocale(locale)} />
           <Menu.Separator />
           <SignOutMenuItem onSelect={() => void logout()} />
         </AccountMenu>) : null}

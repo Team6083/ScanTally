@@ -55,7 +55,6 @@ export default function SkusPage() {
           items={data?.skus ?? []}
           columns={columns}
           keyFn={(s) => s.sku}
-          sortingFn={(a, b, [key, order]) => String(a[key as keyof SkuRefRow]).localeCompare(String(b[key as keyof SkuRefRow])) * order}
           defaultSortBy={['sku', 1]}
           emptyMessage={t('console.skus.empty')}
         />

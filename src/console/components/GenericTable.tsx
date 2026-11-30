@@ -1,5 +1,6 @@
 import type { ReactNode } from 'react';
 import { useMemo, useState } from 'react';
+import { useTranslation } from 'react-i18next';
 
 import { DataTable, EmptyState, type DataColumn, type DataTableProps, type SortDirection } from '@team6083/ui';
 
@@ -7,6 +8,8 @@ export interface Column<T> {
   dataKey: string;
   header: ReactNode;
   sortable?: boolean;
+  /** Value to sort by; defaults to `row[dataKey]`. */
+  sortValue?: (row: T) => string | number | Date | null;
   render: (row: T) => ReactNode;
 }
 
@@ -14,16 +17,15 @@ export interface GenericTableProps<T> {
   items: T[];
   columns: Column<T>[];
   keyFn: (item: T) => string;
-  sortingFn?: (a: T, b: T, sortBy: [string, 1 | -1]) => number;
   defaultSortBy?: [string, 1 | -1];
   emptyMessage?: string;
-  onRowClick?: (row: T) => void;
   selection?: DataTableProps<T>['selection'];
   rowActions?: DataTableProps<T>['rowActions'];
 }
 
 export default function GenericTable<T>(props: GenericTableProps<T>) {
-  const { items, columns, sortingFn, keyFn, defaultSortBy, emptyMessage, rowActions, selection } = props;
+  const { t } = useTranslation();
+  const { items, columns, keyFn, defaultSortBy, emptyMessage, rowActions, selection } = props;
 
   const [sortBy, setSortBy] = useState<{ key: string, direction: SortDirection } | null>(defaultSortBy ? {
     key: defaultSortBy[0],
@@ -36,9 +38,9 @@ export default function GenericTable<T>(props: GenericTableProps<T>) {
   const columnsWithRender = useMemo(() => columns.map((col): DataColumn<T> => ({
     key: col.dataKey,
     header: col.header,
-    sortValue: col.sortable ? ((row) => sortingFn?.(row, row, [col.dataKey, 1]) ?? 0) : undefined,
+    sortValue: col.sortable ? (col.sortValue ?? ((row) => ((row as Record<string, unknown>)[col.dataKey] as string | number | null | undefined) ?? null)) : undefined,
     cell: col.render,
-  })), [columns, sortingFn]);
+  })), [columns]);
 
   return (<DataTable
     rows={rows}
@@ -48,6 +50,6 @@ export default function GenericTable<T>(props: GenericTableProps<T>) {
     pagination={{ page, pageSize, onPageChange: setPage, onPageSizeChange: setPageSize, pageSizes: [10, 25, 50] }}
     selection={selection}
     rowActions={rowActions}
-    empty={<EmptyState title={emptyMessage} />}
+    empty={<EmptyState title={emptyMessage ?? t('console.table.noData')} />}
   />);
 }

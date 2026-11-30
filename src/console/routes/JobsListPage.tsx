@@ -25,13 +25,6 @@ function useColumns(): Column<JobListItem>[] {
   ];
 }
 
-function sortingFn(a: JobListItem, b: JobListItem, [key, order]: [string, 1 | -1]): number {
-  const av = a[key as keyof JobListItem];
-  const bv = b[key as keyof JobListItem];
-  if (typeof av === 'number' && typeof bv === 'number') return (av - bv) * order;
-  return String(av).localeCompare(String(bv)) * order;
-}
-
 export default function JobsListPage() {
   const { t } = useTranslation();
   const columns = useColumns();
@@ -39,7 +32,6 @@ export default function JobsListPage() {
   const [archived, setArchived] = useState(false);
   const [search, setSearch] = useState('');
   const [createOpen, setCreateOpen] = useState(false);
-  const navigate = useNavigate();
 
   const { data, isLoading, error } = useJobsList({ status: status || undefined, archived, search: search || undefined });
 
@@ -82,10 +74,8 @@ export default function JobsListPage() {
           items={data?.jobs ?? []}
           columns={columns}
           keyFn={(j) => j.id}
-          sortingFn={sortingFn}
           defaultSortBy={['updatedAt', -1]}
           emptyMessage={t('console.jobs.empty')}
-          onRowClick={(j) => navigate(`/jobs/${j.id}`)}
         />
       </QueryState>
 
