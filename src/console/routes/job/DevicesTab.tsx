@@ -1,8 +1,10 @@
 import { useTranslation } from 'react-i18next';
+
 import { Badge, Button, Table, Text } from '@chakra-ui/react';
+
 import { QueryState } from '../../components/QueryState';
-import { useJobContext } from './useJobContext';
 import { useJobDevices, useRevokeDevice } from '../../hooks/useJobs';
+import { useJobContext } from './useJobContext';
 
 export default function DevicesTab() {
   const { t } = useTranslation();

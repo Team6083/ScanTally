@@ -1,25 +1,13 @@
 import { useRef, useState } from 'react';
 import { Trans, useTranslation } from 'react-i18next';
-import i18next from '../../i18n';
-import {
-  Badge,
-  Button,
-  ButtonGroup,
-  CloseButton,
-  Dialog,
-  Field,
-  HStack,
-  Icon,
-  Input,
-  NativeSelect,
-  Portal,
-  Stack,
-  Table,
-  Text,
-} from '@chakra-ui/react';
+
+import { Badge, Button, ButtonGroup, CloseButton, Dialog, Field, HStack, Icon, Input, NativeSelect, Portal, Stack, Table, Text, } from '@chakra-ui/react';
 import { LuArrowUpToLine, LuDownload, LuPencil, LuPlus, LuTrash2, LuUpload } from 'react-icons/lu';
+
+import { ApiError } from '../../api/client';
+import { exportJobMappingsCsv, importJobMappings } from '../../api/jobMappings';
+import type { ConflictResolution, JobMappingDto, MappingCsvDiffRow, PromoteConflict } from '../../api/types';
 import { QueryState } from '../../components/QueryState';
-import { useJobContext } from './useJobContext';
 import {
   useCommitJobMappingsImport,
   useCreateJobMapping,
@@ -28,9 +16,8 @@ import {
   usePromoteJobMappings,
   useUpdateJobMapping,
 } from '../../hooks/useJobMappings';
-import { exportJobMappingsCsv, importJobMappings } from '../../api/jobMappings';
-import { ApiError } from '../../api/client';
-import type { ConflictResolution, JobMappingDto, MappingCsvDiffRow, PromoteConflict } from '../../api/types';
+import i18next from '../../i18n';
+import { useJobContext } from './useJobContext';
 
 export default function JobMappingsTab() {
   const { t } = useTranslation();
@@ -55,13 +42,13 @@ export default function JobMappingsTab() {
       return next;
     });
 
-  return (
-    <Stack gap={4}>
-      <Text fontSize="sm" color="fg.muted">
-        {t('console.jobMappings.description')}
-        {closed && t('console.jobMappings.closedNote')}
-      </Text>
+  return (<>
+    <Text fontSize="sm" color="fg.muted">
+      {t('console.jobMappings.description')}
+      {closed && t('console.jobMappings.closedNote')}
+    </Text>
 
+    <Stack gap={2}>
       <HStack justify="flex-end">
         <ButtonGroup size="sm">
           {isAdmin && (
@@ -206,7 +193,7 @@ export default function JobMappingsTab() {
         />
       )}
     </Stack>
-  );
+  </>);
 }
 
 function ReasonField({ value, onChange }: { value: string; onChange: (v: string) => void }) {

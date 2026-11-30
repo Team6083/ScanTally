@@ -1,11 +1,14 @@
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router-dom';
+
 import { Badge, Box, Button, Field, Heading, Input, Stack, Table, Text } from '@chakra-ui/react';
+import { TitleBar } from '@team6083/ui';
+
+import type { JobMappingUsingPrefix, MappingUsingPrefix } from '../api/settings';
 import PageHeader from '../components/PageHeader';
 import { QueryState } from '../components/QueryState';
 import { usePutSettings, useSettings } from '../hooks/useSettings';
-import type { JobMappingUsingPrefix, MappingUsingPrefix } from '../api/settings';
 
 export default function SettingsPage() {
   const { t } = useTranslation();
@@ -31,12 +34,13 @@ function SettingsForm({ initialPrefix }: { initialPrefix: string }) {
   return (
     <Stack gap={6} maxW="lg">
       <Box>
-        <Heading size="sm" mb={2}>
-          {t('console.settings.prefixHeading')}
-        </Heading>
-        <Text fontSize="sm" color="fg.muted" mb={3}>
-          {t('console.settings.prefixDescription')}
-        </Text>
+        <TitleBar
+          title={t('console.settings.prefixHeading')}
+          level={2}
+          description={t('console.settings.prefixDescription')}
+          mb={4}
+        />
+
         <Field.Root>
           <Field.Label>{t('console.settings.prefixLabel')}</Field.Label>
           <Input value={prefix} onChange={(e) => setPrefix(e.target.value)} maxLength={40} placeholder={t('console.settings.prefixPlaceholder')} />

@@ -1,30 +1,16 @@
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import {
-  Badge,
-  Box,
-  Button,
-  ButtonGroup,
-  CloseButton,
-  Dialog,
-  Field,
-  Heading,
-  HStack,
-  Input,
-  Link,
-  Spinner,
-  Portal,
-  Stack,
-  Table,
-  Text,
-} from '@chakra-ui/react';
-import { QueryState } from '../../components/QueryState';
-import { useJobContext } from './useJobContext';
-import { useApplyLateDecisions, useJobSummary } from '../../hooks/useJobs';
-import { useCreateJobMapping } from '../../hooks/useJobMappings';
-import { usePartLookup } from '../../hooks/usePartLookup';
+
+import { Badge, Box, Button, ButtonGroup, CloseButton, Dialog, Field, Heading, HStack, Input, Link, Portal, Spinner, Stack, Table, Text } from '@chakra-ui/react';
+import { TitleBar } from '@team6083/ui';
+
 import type { ResolvedSummaryLine } from '../../../db/summary';
 import type { PartMatch, ResolutionSource, ScanEventRow } from '../../api/types';
+import { QueryState } from '../../components/QueryState';
+import { useCreateJobMapping } from '../../hooks/useJobMappings';
+import { useApplyLateDecisions, useJobSummary } from '../../hooks/useJobs';
+import { usePartLookup } from '../../hooks/usePartLookup';
+import { useJobContext } from './useJobContext';
 
 /** Field limits of the job mapping create body (src/shared/schemas/console.ts). */
 const SKU_MAX = 100;
@@ -44,17 +30,18 @@ export default function SummaryTab() {
   return (
     <QueryState isLoading={isLoading} error={error}>
       {data && (
-        <Stack gap={8}>
+        <>
           {data.frozen && (
             <Badge colorPalette="purple" alignSelf="flex-start">
               {t('console.summary.frozen')}
             </Badge>
           )}
 
-          <Box>
-            <Heading size="sm" mb={3}>
-              {t('console.summary.skuSummary')}
-            </Heading>
+          <Stack gap={2}>
+            <TitleBar
+              title={t('console.summary.skuSummary')}
+              level={3}
+            />
             <Table.ScrollArea borderWidth="1px" rounded="md">
               <Table.Root size="sm">
                 <Table.Header>
@@ -103,12 +90,14 @@ export default function SummaryTab() {
                 </Table.Body>
               </Table.Root>
             </Table.ScrollArea>
-          </Box>
+          </Stack>
 
-          <Box>
-            <Heading size="sm" mb={3}>
-              {t('console.summary.unknownBarcodes')}
-            </Heading>
+          <Stack gap={2}>
+            <TitleBar
+              title={t('console.summary.unknownBarcodes')}
+              level={3}
+            />
+
             <Table.ScrollArea borderWidth="1px" rounded="md">
               <Table.Root size="sm">
                 <Table.Header>
@@ -135,10 +124,10 @@ export default function SummaryTab() {
                 </Table.Body>
               </Table.Root>
             </Table.ScrollArea>
-          </Box>
+          </Stack>
 
           <LateEventsPanel jobId={job.id} events={data.lateEvents} />
-        </Stack>
+        </>
       )}
     </QueryState>
   );

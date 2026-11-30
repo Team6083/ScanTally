@@ -1,11 +1,13 @@
 import { useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
+
 import { Badge, Button, Clipboard, HStack, IconButton, Input, NativeSelect, Table, Text } from '@chakra-ui/react';
 import { LuCheck, LuCopy } from 'react-icons/lu';
-import { QueryState } from '../../components/QueryState';
-import { useJobContext } from './useJobContext';
-import { useJobEventsInfinite } from '../../hooks/useJobs';
+
 import type { EventFilters } from '../../api/jobs';
+import { QueryState } from '../../components/QueryState';
+import { useJobEventsInfinite } from '../../hooks/useJobs';
+import { useJobContext } from './useJobContext';
 
 export default function EventsTab() {
   const { t } = useTranslation();

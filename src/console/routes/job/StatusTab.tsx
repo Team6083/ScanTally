@@ -1,10 +1,13 @@
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useNavigate } from 'react-router-dom';
-import { Box, Button, ButtonGroup, Heading, Stack, Switch, Text } from '@chakra-ui/react';
+
+
+import { Button, ButtonGroup, Card, HStack, Stack, Switch, Text } from '@chakra-ui/react';
+import { TitleBar } from '@team6083/ui';
+
 import ConfirmDialog from '../../components/ConfirmDialog';
 import { QueryState } from '../../components/QueryState';
-import { useJobContext } from './useJobContext';
 import {
   useArchiveJob,
   useCloseJob,
@@ -14,6 +17,7 @@ import {
   usePauseJob,
   useResumeJob,
 } from '../../hooks/useJobs';
+import { useJobContext } from './useJobContext';
 
 export default function StatusTab() {
   const { t } = useTranslation();
@@ -30,57 +34,55 @@ export default function StatusTab() {
   const [deleteConfirmOpen, setDeleteConfirmOpen] = useState(false);
   const { data: summary } = useJobSummary(job.id, closeConfirmOpen);
 
-  return (
-    <Stack gap={8} maxW="lg">
-      <Box>
-        <Heading size="sm" mb={3}>
-          {t('console.statusTab.statusHeading')}
-        </Heading>
-        <ButtonGroup size="sm">
-          {job.status === 'open' && (
-            <Button loading={pause.isPending} onClick={() => pause.mutate()}>
-              {t('console.statusTab.pause')}
-            </Button>
-          )}
-          {job.status === 'paused' && (
-            <Button loading={resume.isPending} onClick={() => resume.mutate()}>
-              {t('console.statusTab.resume')}
-            </Button>
-          )}
-          {job.status !== 'closed' && (
-            <Button colorPalette="red" variant="outline" onClick={() => setCloseConfirmOpen(true)}>
-              {t('console.statusTab.closeJob')}
-            </Button>
-          )}
-        </ButtonGroup>
+  return (<>
+    <Stack gap={2}>
+      <TitleBar title={t('console.statusTab.statusHeading')} level={3} />
 
-        <ConfirmDialog
-          open={closeConfirmOpen}
-          onOpenChange={setCloseConfirmOpen}
-          title={t('console.statusTab.closeTitle')}
-          destructive
-          confirmLabel={t('console.statusTab.closeJob')}
-          isLoading={close.isPending}
-          description={
-            <QueryState isLoading={!summary} error={undefined}>
-              {summary && (
-                <Stack gap={1} textAlign="left">
-                  <Text>{t('console.statusTab.closeDescription', { count: summary.unknowns.length })}</Text>
-                  <Text fontWeight="medium">
-                    {t('console.statusTab.totalUnits', { count: summary.lines.reduce((sum, l) => sum + l.quantity, 0) })}
-                  </Text>
-                </Stack>
-              )}
-            </QueryState>
-          }
-          onConfirm={() => close.mutate(undefined, { onSuccess: () => setCloseConfirmOpen(false) })}
-        />
-      </Box>
+      <ButtonGroup size="sm">
+        {job.status === 'open' && (
+          <Button loading={pause.isPending} onClick={() => pause.mutate()}>
+            {t('console.statusTab.pause')}
+          </Button>
+        )}
+        {job.status === 'paused' && (
+          <Button loading={resume.isPending} onClick={() => resume.mutate()}>
+            {t('console.statusTab.resume')}
+          </Button>
+        )}
+        {job.status !== 'closed' && (
+          <Button colorPalette="red" variant="outline" onClick={() => setCloseConfirmOpen(true)}>
+            {t('console.statusTab.closeJob')}
+          </Button>
+        )}
+      </ButtonGroup>
 
-      <Box>
-        <Heading size="sm" mb={3}>
-          {t('console.statusTab.normalizationHeading')}
-        </Heading>
+      <ConfirmDialog
+        open={closeConfirmOpen}
+        onOpenChange={setCloseConfirmOpen}
+        title={t('console.statusTab.closeTitle')}
+        destructive
+        confirmLabel={t('console.statusTab.closeJob')}
+        isLoading={close.isPending}
+        description={
+          <QueryState isLoading={!summary} error={undefined}>
+            {summary && (
+              <Stack gap={1} textAlign="left">
+                <Text>{t('console.statusTab.closeDescription', { count: summary.unknowns.length })}</Text>
+                <Text fontWeight="medium">
+                  {t('console.statusTab.totalUnits', { count: summary.lines.reduce((sum, l) => sum + l.quantity, 0) })}
+                </Text>
+              </Stack>
+            )}
+          </QueryState>
+        }
+        onConfirm={() => close.mutate(undefined, { onSuccess: () => setCloseConfirmOpen(false) })}
+      />
+    </Stack>
+
+    <Stack gap={2}>
+      <TitleBar title={t('console.statusTab.normalizationHeading')} level={3} />
+
+      <Stack gap={1}>
         <Switch.Root
           checked={job.normalizeUpcEan}
           disabled={job.status === 'closed' || patch.isPending}
@@ -90,49 +92,53 @@ export default function StatusTab() {
           <Switch.Control />
           <Switch.Label>{t('console.jobs.normalizeUpcEan')}</Switch.Label>
         </Switch.Root>
+
         {job.status === 'closed' && (
-          <Text fontSize="sm" color="fg.muted" mt={1}>
+          <Text fontSize="sm" color="fg.muted">
             {t('console.statusTab.normalizationLocked')}
           </Text>
         )}
-      </Box>
+      </Stack>
+    </Stack>
 
-      {session?.isAdmin && (
-        <Box>
-          <Heading size="sm" mb={3}>
-            {t('console.statusTab.archiveHeading')}
-          </Heading>
+    {session?.isAdmin && (
+      <Stack gap={2}>
+        <TitleBar title={t('console.statusTab.archiveHeading')} level={3} />
+
+        <HStack>
           <Button size="sm" variant="outline" loading={archive.isPending} onClick={() => archive.mutate()}>
             {job.archived ? t('console.statusTab.unarchive') : t('console.statusTab.archive')}
           </Button>
-        </Box>
-      )}
+        </HStack>
+      </Stack>
+    )}
 
-      {session?.isAdmin && (
-        <Box borderWidth="1px" borderColor="border.error" rounded="md" p={4}>
-          <Heading size="sm" mb={2} color="fg.error">
-            {t('console.statusTab.dangerZone')}
-          </Heading>
-          <Text fontSize="sm" color="fg.muted" mb={3}>
-            {t('console.statusTab.dangerDescription')}
-          </Text>
-          <Button size="sm" colorPalette="red" onClick={() => setDeleteConfirmOpen(true)}>
-            {t('console.statusTab.deleteJob')}
-          </Button>
+    {session?.isAdmin && (<>
+      <Card.Root size="sm" borderWidth="1px" borderColor="border.error">
+        <Card.Header>
+          <Card.Title color="fg.error">{t('console.statusTab.dangerZone')}</Card.Title>
+          <Card.Description>{t('console.statusTab.dangerDescription')}</Card.Description>
+        </Card.Header>
+        <Card.Body>
+          <ButtonGroup size="sm" colorPalette="red">
+            <Button onClick={() => setDeleteConfirmOpen(true)}>
+              {t('console.statusTab.deleteJob')}
+            </Button>
+          </ButtonGroup>
+        </Card.Body>
+      </Card.Root>
 
-          <ConfirmDialog
-            open={deleteConfirmOpen}
-            onOpenChange={setDeleteConfirmOpen}
-            title={t('console.statusTab.deleteTitle')}
-            destructive
-            confirmLabel={t('console.statusTab.deleteConfirmLabel')}
-            requireText={job.name}
-            isLoading={deleteJob.isPending}
-            description={t('console.statusTab.deleteDescription', { name: job.name })}
-            onConfirm={() => deleteJob.mutate(job.name, { onSuccess: () => navigate('/jobs') })}
-          />
-        </Box>
-      )}
-    </Stack>
-  );
+      <ConfirmDialog
+        open={deleteConfirmOpen}
+        onOpenChange={setDeleteConfirmOpen}
+        title={t('console.statusTab.deleteTitle')}
+        destructive
+        confirmLabel={t('console.statusTab.deleteConfirmLabel')}
+        requireText={job.name}
+        isLoading={deleteJob.isPending}
+        description={t('console.statusTab.deleteDescription', { name: job.name })}
+        onConfirm={() => deleteJob.mutate(job.name, { onSuccess: () => navigate('/jobs') })}
+      />
+    </>)}
+  </>);
 }

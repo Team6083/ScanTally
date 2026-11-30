@@ -1,27 +1,16 @@
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useNavigate } from 'react-router-dom';
-import {
-  Button,
-  ButtonGroup,
-  CloseButton,
-  Dialog,
-  Field,
-  HStack,
-  Icon,
-  Input,
-  NativeSelect,
-  Portal,
-  Switch,
-  Textarea,
-} from '@chakra-ui/react';
+
+import { Button, ButtonGroup, CloseButton, Dialog, Field, HStack, Icon, Input, NativeSelect, Portal, Switch, Textarea } from '@chakra-ui/react';
 import { LuPlus } from 'react-icons/lu';
-import PageHeader from '../components/PageHeader';
-import GenericTable, { type Column } from '../components/GenericTable';
-import StatusBadge from '../components/StatusBadge';
-import { QueryState } from '../components/QueryState';
-import { useCreateJob, useJobsList } from '../hooks/useJobs';
+
 import type { JobListItem, JobStatus } from '../api/types';
+import GenericTable, { type Column } from '../components/GenericTable';
+import PageHeader from '../components/PageHeader';
+import { QueryState } from '../components/QueryState';
+import StatusBadge from '../components/StatusBadge';
+import { useCreateJob, useJobsList } from '../hooks/useJobs';
 
 function useColumns(): Column<JobListItem>[] {
   const { t } = useTranslation();
