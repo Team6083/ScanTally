@@ -1,7 +1,8 @@
 import { useRef, useState } from 'react';
 import { Trans, useTranslation } from 'react-i18next';
 import i18next from '../i18n';
-import { Badge, Button, ButtonGroup, CloseButton, Dialog, HStack, Icon, Input, Portal, Stack, Table, Text } from '@chakra-ui/react';
+import { Badge, Button, ButtonGroup, CloseButton, Dialog, HStack, Icon, Portal, Stack, Table, Text } from '@chakra-ui/react';
+import { FilterBar } from '@team6083/ui';
 import { LuDownload, LuUpload } from 'react-icons/lu';
 import PageHeader from '../components/PageHeader';
 import GenericTable, { type Column } from '../components/GenericTable';
@@ -32,23 +33,23 @@ export default function SkusPage() {
         title={t('console.skus.title')}
         actions={
           <ButtonGroup size="sm">
-            <Button variant="outline" onClick={() => void exportSkusCsv()}>
+            <Button variant="outline" onClick={() => void exportSkusCsv()} aria-label={t('console.csv.export')}>
               <Icon>
                 <LuDownload />
               </Icon>
-              {t('console.csv.export')}
+              <Text as="span" hideBelow="sm">{t('console.csv.export')}</Text>
             </Button>
-            <Button onClick={() => setImportOpen(true)}>
+            <Button onClick={() => setImportOpen(true)} aria-label={t('console.csv.import')}>
               <Icon>
                 <LuUpload />
               </Icon>
-              {t('console.csv.import')}
+              <Text as="span" hideBelow="sm">{t('console.csv.import')}</Text>
             </Button>
           </ButtonGroup>
         }
       />
 
-      <Input size="sm" maxW="xs" mb={4} placeholder={t('console.skus.searchPlaceholder')} value={search} onChange={(e) => setSearch(e.target.value)} />
+      <FilterBar mb={4} search={{ value: search, onChange: setSearch, placeholder: t('console.skus.searchPlaceholder') }} />
 
       <QueryState isLoading={isLoading} error={error}>
         <GenericTable

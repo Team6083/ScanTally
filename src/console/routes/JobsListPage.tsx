@@ -2,7 +2,8 @@ import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link as RouterLink, useNavigate } from 'react-router-dom';
 
-import { Button, ButtonGroup, CloseButton, Dialog, Field, HStack, Icon, Input, Link, NativeSelect, Portal, Switch, Textarea } from '@chakra-ui/react';
+import { Button, ButtonGroup, CloseButton, Dialog, Field, Icon, Input, Link, NativeSelect, Portal, Switch, Text, Textarea } from '@chakra-ui/react';
+import { FilterBar } from '@team6083/ui';
 import { LuPlus } from 'react-icons/lu';
 
 import type { JobListItem, JobStatus } from '../api/types';
@@ -40,34 +41,43 @@ export default function JobsListPage() {
       <PageHeader
         title={t('console.jobs.title')}
         actions={
-          <Button size="sm" onClick={() => setCreateOpen(true)}>
+          <Button size="sm" onClick={() => setCreateOpen(true)} aria-label={t('console.jobs.create')}>
             <Icon>
               <LuPlus />
             </Icon>
-            {t('console.jobs.create')}
+            <Text as="span" hideBelow="sm">{t('console.jobs.create')}</Text>
           </Button>
         }
       />
 
-      <HStack mb={4} gap={3} flexWrap="wrap">
-        <NativeSelect.Root size="sm" width="40">
-          <NativeSelect.Field value={status} onChange={(e) => setStatus(e.target.value as JobStatus | '')}>
-            <option value="">{t('console.jobs.allStatuses')}</option>
-            <option value="open">{t('console.status.open')}</option>
-            <option value="paused">{t('console.status.paused')}</option>
-            <option value="closed">{t('console.status.closed')}</option>
-          </NativeSelect.Field>
-          <NativeSelect.Indicator />
-        </NativeSelect.Root>
-
-        <Input size="sm" maxW="xs" placeholder={t('console.jobs.searchPlaceholder')} value={search} onChange={(e) => setSearch(e.target.value)} />
+      <FilterBar
+        mb={4}
+        search={{ value: search, onChange: setSearch, placeholder: t('console.jobs.searchPlaceholder') }}
+        activeCount={(status ? 1 : 0) + (archived ? 1 : 0)}
+        onClear={() => {
+          setStatus('');
+          setArchived(false);
+        }}
+      >
+        <Field.Root>
+          <Field.Label>{t('console.fields.status')}</Field.Label>
+          <NativeSelect.Root size="sm">
+            <NativeSelect.Field value={status} onChange={(e) => setStatus(e.target.value as JobStatus | '')}>
+              <option value="">{t('console.jobs.allStatuses')}</option>
+              <option value="open">{t('console.status.open')}</option>
+              <option value="paused">{t('console.status.paused')}</option>
+              <option value="closed">{t('console.status.closed')}</option>
+            </NativeSelect.Field>
+            <NativeSelect.Indicator />
+          </NativeSelect.Root>
+        </Field.Root>
 
         <Switch.Root size="sm" checked={archived} onCheckedChange={(d) => setArchived(d.checked)}>
           <Switch.HiddenInput />
           <Switch.Control />
           <Switch.Label>{t('console.jobs.showArchived')}</Switch.Label>
         </Switch.Root>
-      </HStack>
+      </FilterBar>
 
       <QueryState isLoading={isLoading} error={error}>
         <GenericTable

@@ -1,8 +1,8 @@
 import { useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
-import { Badge, Button, Clipboard, HStack, IconButton, Input, NativeSelect, Text } from '@chakra-ui/react';
-import { DataTable, EmptyState, type DataColumn } from '@team6083/ui';
+import { Badge, Button, Clipboard, Field, HStack, IconButton, Input, NativeSelect, Text } from '@chakra-ui/react';
+import { DataTable, EmptyState, FilterBar, type DataColumn } from '@team6083/ui';
 import { LuCheck, LuCopy, LuHistory } from 'react-icons/lu';
 
 import type { ScanEventRow } from '../../api/types';
@@ -79,43 +79,55 @@ export default function EventsTab() {
 
   return (
     <>
-      <HStack mb={4} gap={3} flexWrap="wrap">
-        <Input
-          size="sm"
-          maxW="xs"
-          placeholder={t('console.events.filterBarcode')}
-          onChange={(e) => setFilters((f) => ({ ...f, barcode: e.target.value || undefined }))}
-        />
-        <Input
-          size="sm"
-          maxW="xs"
-          placeholder={t('console.events.filterScanner')}
-          onChange={(e) => setFilters((f) => ({ ...f, scannerName: e.target.value || undefined }))}
-        />
-        <NativeSelect.Root size="sm" width="36">
-          <NativeSelect.Field
-            value={filters.kind ?? ''}
-            onChange={(e) => setFilters((f) => ({ ...f, kind: (e.target.value || undefined) as EventFilters['kind'] }))}
-          >
-            <option value="">{t('console.events.allKinds')}</option>
-            <option value="scan">{t('console.events.kindOption.scan')}</option>
-            <option value="void">{t('console.events.kindOption.void')}</option>
-            <option value="correction">{t('console.events.kindOption.correction')}</option>
-          </NativeSelect.Field>
-          <NativeSelect.Indicator />
-        </NativeSelect.Root>
-        <NativeSelect.Root size="sm" width="32">
-          <NativeSelect.Field
-            value={filters.late === undefined ? '' : String(filters.late)}
-            onChange={(e) => setFilters((f) => ({ ...f, late: e.target.value === '' ? undefined : e.target.value === 'true' }))}
-          >
-            <option value="">{t('console.events.allEvents')}</option>
-            <option value="true">{t('console.events.lateOnly')}</option>
-            <option value="false">{t('console.events.onTimeOnly')}</option>
-          </NativeSelect.Field>
-          <NativeSelect.Indicator />
-        </NativeSelect.Root>
-      </HStack>
+      <FilterBar
+        mb={4}
+        search={{
+          value: filters.barcode ?? '',
+          onChange: (v) => setFilters((f) => ({ ...f, barcode: v || undefined })),
+          placeholder: t('console.events.filterBarcode'),
+        }}
+        activeCount={[filters.scannerName, filters.kind, filters.late].filter((v) => v !== undefined).length}
+        onClear={() => setFilters((f) => ({ barcode: f.barcode }))}
+      >
+        <Field.Root>
+          <Field.Label>{t('console.fields.scanner')}</Field.Label>
+          <Input
+            size="sm"
+            placeholder={t('console.events.filterScanner')}
+            value={filters.scannerName ?? ''}
+            onChange={(e) => setFilters((f) => ({ ...f, scannerName: e.target.value || undefined }))}
+          />
+        </Field.Root>
+        <Field.Root>
+          <Field.Label>{t('console.fields.kind')}</Field.Label>
+          <NativeSelect.Root size="sm">
+            <NativeSelect.Field
+              value={filters.kind ?? ''}
+              onChange={(e) => setFilters((f) => ({ ...f, kind: (e.target.value || undefined) as EventFilters['kind'] }))}
+            >
+              <option value="">{t('console.events.allKinds')}</option>
+              <option value="scan">{t('console.events.kindOption.scan')}</option>
+              <option value="void">{t('console.events.kindOption.void')}</option>
+              <option value="correction">{t('console.events.kindOption.correction')}</option>
+            </NativeSelect.Field>
+            <NativeSelect.Indicator />
+          </NativeSelect.Root>
+        </Field.Root>
+        <Field.Root>
+          <Field.Label>{t('console.events.columns.late')}</Field.Label>
+          <NativeSelect.Root size="sm">
+            <NativeSelect.Field
+              value={filters.late === undefined ? '' : String(filters.late)}
+              onChange={(e) => setFilters((f) => ({ ...f, late: e.target.value === '' ? undefined : e.target.value === 'true' }))}
+            >
+              <option value="">{t('console.events.allEvents')}</option>
+              <option value="true">{t('console.events.lateOnly')}</option>
+              <option value="false">{t('console.events.onTimeOnly')}</option>
+            </NativeSelect.Field>
+            <NativeSelect.Indicator />
+          </NativeSelect.Root>
+        </Field.Root>
+      </FilterBar>
 
       <QueryState isLoading={isLoading} error={error}>
         <DataTable
