@@ -87,26 +87,34 @@ export default function JobMappingsTab() {
       <HStack justify="flex-end">
         <ButtonGroup size="sm">
           {isAdmin && (
-            <Button variant="outline" disabled={selected.size === 0} onClick={() => setPromoteIds([...selected])}>
+            <Button
+              variant="outline"
+              disabled={selected.size === 0}
+              onClick={() => setPromoteIds([...selected])}
+              aria-label={selected.size > 0 ? t('console.jobMappings.promoteCount', { count: selected.size }) : t('console.jobMappings.promote')}
+            >
               <Icon>
                 <LuArrowUpToLine />
               </Icon>
-              {selected.size > 0 ? t('console.jobMappings.promoteCount', { count: selected.size }) : t('console.jobMappings.promote')}
+              <Text as="span" hideBelow="sm">
+                {selected.size > 0 ? t('console.jobMappings.promoteCount', { count: selected.size }) : t('console.jobMappings.promote')}
+              </Text>
+              {selected.size > 0 && <Text as="span" hideFrom="sm">{selected.size}</Text>}
             </Button>
           )}
-          <Button variant="outline" onClick={() => void exportJobMappingsCsv(job.id)}>
+          <Button variant="outline" onClick={() => void exportJobMappingsCsv(job.id)} aria-label={t('console.csv.export')}>
             <Icon>
               <LuDownload />
             </Icon>
-            {t('console.csv.export')}
+            <Text as="span" hideBelow="sm">{t('console.csv.export')}</Text>
           </Button>
           {canWrite && (
             <>
-              <Button variant="outline" onClick={() => setImportOpen(true)}>
+              <Button variant="outline" onClick={() => setImportOpen(true)} aria-label={t('console.csv.import')}>
                 <Icon>
                   <LuUpload />
                 </Icon>
-                {t('console.csv.import')}
+                <Text as="span" hideBelow="sm">{t('console.csv.import')}</Text>
               </Button>
               <Button onClick={() => setEditTarget('new')}>
                 <Icon>
