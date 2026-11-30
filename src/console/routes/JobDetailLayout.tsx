@@ -97,7 +97,7 @@ export default function JobDetailLayout() {
             </Tabs.List>
           </Tabs.Root>
 
-          <Stack gap={4}>
+          <Stack gap={6}>
             <Outlet context={{ job, session }} />
           </Stack>
         </>

@@ -1,8 +1,9 @@
 import { useRef, useState } from 'react';
 import { Trans, useTranslation } from 'react-i18next';
 
-import { Badge, Button, ButtonGroup, CloseButton, Dialog, Field, HStack, Icon, Input, NativeSelect, Portal, Stack, Table, Text, } from '@chakra-ui/react';
-import { LuArrowUpToLine, LuDownload, LuPencil, LuPlus, LuTrash2, LuUpload } from 'react-icons/lu';
+import { Badge, Button, ButtonGroup, CloseButton, Dialog, Field, HStack, Icon, Input, NativeSelect, Portal, Stack, Text, } from '@chakra-ui/react';
+import { DataTable, EmptyState, type DataColumn } from '@team6083/ui';
+import { LuArrowUpToLine, LuDownload, LuLink, LuPencil, LuPlus, LuTrash2, LuUpload } from 'react-icons/lu';
 
 import { ApiError } from '../../api/client';
 import { exportJobMappingsCsv, importJobMappings } from '../../api/jobMappings';
@@ -34,13 +35,47 @@ export default function JobMappingsTab() {
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const mappings = data?.mappings ?? [];
 
-  const toggle = (id: string) =>
-    setSelected((prev) => {
-      const next = new Set(prev);
-      if (next.has(id)) next.delete(id);
-      else next.add(id);
-      return next;
-    });
+  const columns: DataColumn<JobMappingDto>[] = [
+    { key: 'barcode', header: t('console.fields.barcode'), priority: 'primary', cell: (m) => m.barcodeNorm },
+    { key: 'sku', header: t('console.fields.sku'), cell: (m) => m.sku },
+    { key: 'note', header: t('console.fields.note'), priority: 'secondary', cell: (m) => m.note ?? '—' },
+    {
+      key: 'setBy',
+      header: t('console.jobMappings.setBy'),
+      cell: (m) =>
+        m.createdByScanner ? (
+          <Badge colorPalette="blue" title={m.createdByScanner.deviceId}>
+            {t('console.jobMappings.setByScanner', {
+              name: m.createdByScanner.scannerName ?? '?',
+              device: m.createdByScanner.deviceId.slice(0, 8),
+            })}
+          </Badge>
+        ) : (
+          <Text color="fg.muted" fontSize="xs">
+            {t('console.jobMappings.setByConsole')}
+          </Text>
+        ),
+    },
+    {
+      key: 'global',
+      header: t('console.jobMappings.globalMapping'),
+      cell: (m) => (
+        <HStack gap={1} wrap="wrap">
+          {m.overridesGlobal.map((g) => (
+            <Badge key={g.id} colorPalette={g.sku === m.sku ? 'gray' : 'orange'}>
+              {g.sku === m.sku ? t('console.jobMappings.sameAsGlobal', { sku: g.sku }) : t('console.jobMappings.overrides', { sku: g.sku })}
+            </Badge>
+          ))}
+          {m.promotedAt && <Badge colorPalette="green">{t('console.jobMappings.promoted')}</Badge>}
+          {m.overridesGlobal.length === 0 && !m.promotedAt && (
+            <Text color="fg.muted" fontSize="xs">
+              {t('console.jobMappings.jobOnly')}
+            </Text>
+          )}
+        </HStack>
+      ),
+    },
+  ];
 
   return (<>
     <Text fontSize="sm" color="fg.muted">
@@ -85,94 +120,17 @@ export default function JobMappingsTab() {
       </HStack>
 
       <QueryState isLoading={isLoading} error={error}>
-        <Table.ScrollArea borderWidth="1px" rounded="md">
-          <Table.Root size="sm">
-            <Table.Header>
-              <Table.Row>
-                {isAdmin && <Table.ColumnHeader w="8" />}
-                <Table.ColumnHeader>{t('console.fields.barcode')}</Table.ColumnHeader>
-                <Table.ColumnHeader>{t('console.fields.sku')}</Table.ColumnHeader>
-                <Table.ColumnHeader>{t('console.fields.note')}</Table.ColumnHeader>
-                <Table.ColumnHeader>{t('console.jobMappings.setBy')}</Table.ColumnHeader>
-                <Table.ColumnHeader>{t('console.jobMappings.globalMapping')}</Table.ColumnHeader>
-                <Table.ColumnHeader />
-              </Table.Row>
-            </Table.Header>
-            <Table.Body>
-              {mappings.map((m) => (
-                <Table.Row key={m.id}>
-                  {isAdmin && (
-                    <Table.Cell>
-                      <input
-                        type="checkbox"
-                        aria-label={t('console.jobMappings.selectRow', { barcode: m.barcodeNorm })}
-                        checked={selected.has(m.id)}
-                        onChange={() => toggle(m.id)}
-                      />
-                    </Table.Cell>
-                  )}
-                  <Table.Cell>{m.barcodeNorm}</Table.Cell>
-                  <Table.Cell>{m.sku}</Table.Cell>
-                  <Table.Cell>{m.note ?? '—'}</Table.Cell>
-                  <Table.Cell>
-                    {m.createdByScanner ? (
-                      <Badge colorPalette="blue" title={m.createdByScanner.deviceId}>
-                        {t('console.jobMappings.setByScanner', {
-                          name: m.createdByScanner.scannerName ?? '?',
-                          device: m.createdByScanner.deviceId.slice(0, 8),
-                        })}
-                      </Badge>
-                    ) : (
-                      <Text color="fg.muted" fontSize="xs">
-                        {t('console.jobMappings.setByConsole')}
-                      </Text>
-                    )}
-                  </Table.Cell>
-                  <Table.Cell>
-                    <HStack gap={1} wrap="wrap">
-                      {m.overridesGlobal.map((g) => (
-                        <Badge key={g.id} colorPalette={g.sku === m.sku ? 'gray' : 'orange'}>
-                          {g.sku === m.sku ? t('console.jobMappings.sameAsGlobal', { sku: g.sku }) : t('console.jobMappings.overrides', { sku: g.sku })}
-                        </Badge>
-                      ))}
-                      {m.promotedAt && <Badge colorPalette="green">{t('console.jobMappings.promoted')}</Badge>}
-                      {m.overridesGlobal.length === 0 && !m.promotedAt && (
-                        <Text color="fg.muted" fontSize="xs">
-                          {t('console.jobMappings.jobOnly')}
-                        </Text>
-                      )}
-                    </HStack>
-                  </Table.Cell>
-                  <Table.Cell textAlign="right">
-                    {canWrite && (
-                      <ButtonGroup size="xs" variant="ghost">
-                        <Button onClick={() => setEditTarget(m)}>
-                          <Icon>
-                            <LuPencil />
-                          </Icon>
-                        </Button>
-                        <Button colorPalette="red" onClick={() => setDeleteTarget(m)}>
-                          <Icon>
-                            <LuTrash2 />
-                          </Icon>
-                        </Button>
-                      </ButtonGroup>
-                    )}
-                  </Table.Cell>
-                </Table.Row>
-              ))}
-              {mappings.length === 0 && (
-                <Table.Row>
-                  <Table.Cell colSpan={isAdmin ? 7 : 6}>
-                    <Text color="fg.muted" textAlign="center" py={4}>
-                      {t('console.jobMappings.empty')}
-                    </Text>
-                  </Table.Cell>
-                </Table.Row>
-              )}
-            </Table.Body>
-          </Table.Root>
-        </Table.ScrollArea>
+        <DataTable
+          rows={mappings}
+          columns={columns}
+          getRowId={(m) => m.id}
+          selection={isAdmin ? { selected: [...selected], onChange: (ids) => setSelected(new Set(ids)) } : undefined}
+          rowActions={canWrite ? (m) => [
+            { value: 'edit', label: t('console.jobMappings.edit'), icon: <LuPencil />, onSelect: () => setEditTarget(m) },
+            { value: 'delete', label: t('common.delete'), icon: <LuTrash2 />, danger: true, onSelect: () => setDeleteTarget(m) },
+          ] : undefined}
+          empty={<EmptyState title={t('console.jobMappings.empty')} icon={<LuLink />} />}
+        />
       </QueryState>
 
       {editTarget && (
@@ -473,6 +431,32 @@ function JobMappingsImportDialog({
 
 function JobDiffTable({ diff }: { diff: MappingCsvDiffRow[] }) {
   const { t } = useTranslation();
+  const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState(10);
+  const diffColumns: DataColumn<MappingCsvDiffRow>[] = [
+    { key: 'row', header: t('console.fields.row'), numeric: true, cell: (r) => r.rowNumber },
+    {
+      key: 'status',
+      header: t('console.fields.status'),
+      cell: (r) => (
+        <Badge colorPalette={r.status === 'add' ? 'green' : r.status === 'change' ? 'blue' : r.status === 'rejected' ? 'red' : 'gray'}>
+          {t(`console.csv.diffStatus.${r.status}`)}
+        </Badge>
+      ),
+    },
+    { key: 'barcode', header: t('console.fields.barcode'), priority: 'primary', cell: (r) => (r.status === 'rejected' ? r.barcode : r.barcodeNorm) },
+    { key: 'sku', header: t('console.fields.sku'), cell: (r) => (r.status === 'rejected' ? '—' : r.sku) },
+    {
+      key: 'detail',
+      header: t('console.fields.detail'),
+      cell: (r) => (
+        <Text fontSize="xs" color="fg.muted">
+          {r.status === 'change' && t('console.csv.wasSku', { sku: r.previousSku })}
+          {r.status === 'rejected' && r.reason}
+        </Text>
+      ),
+    },
+  ];
   const count = (s: MappingCsvDiffRow['status']) => diff.filter((r) => r.status === s).length;
   return (
     <Stack gap={3}>
@@ -482,41 +466,12 @@ function JobDiffTable({ diff }: { diff: MappingCsvDiffRow[] }) {
         <Badge colorPalette="gray">{t('console.csv.countUnchanged', { count: count('unchanged') })}</Badge>
         <Badge colorPalette="red">{t('console.csv.countRejected', { count: count('rejected') })}</Badge>
       </HStack>
-      <Table.ScrollArea borderWidth="1px" rounded="md" maxH="300px">
-        <Table.Root size="sm">
-          <Table.Header>
-            <Table.Row>
-              <Table.ColumnHeader>{t('console.fields.row')}</Table.ColumnHeader>
-              <Table.ColumnHeader>{t('console.fields.status')}</Table.ColumnHeader>
-              <Table.ColumnHeader>{t('console.fields.barcode')}</Table.ColumnHeader>
-              <Table.ColumnHeader>{t('console.fields.sku')}</Table.ColumnHeader>
-              <Table.ColumnHeader>{t('console.fields.detail')}</Table.ColumnHeader>
-            </Table.Row>
-          </Table.Header>
-          <Table.Body>
-            {diff.map((row, i) => (
-              <Table.Row key={i}>
-                <Table.Cell>{row.rowNumber}</Table.Cell>
-                <Table.Cell>
-                  <Badge
-                    colorPalette={
-                      row.status === 'add' ? 'green' : row.status === 'change' ? 'blue' : row.status === 'rejected' ? 'red' : 'gray'
-                    }
-                  >
-                    {t(`console.csv.diffStatus.${row.status}`)}
-                  </Badge>
-                </Table.Cell>
-                <Table.Cell>{row.status === 'rejected' ? row.barcode : row.barcodeNorm}</Table.Cell>
-                <Table.Cell>{row.status === 'rejected' ? '—' : row.sku}</Table.Cell>
-                <Table.Cell fontSize="xs" color="fg.muted">
-                  {row.status === 'change' && t('console.csv.wasSku', { sku: row.previousSku })}
-                  {row.status === 'rejected' && row.reason}
-                </Table.Cell>
-              </Table.Row>
-            ))}
-          </Table.Body>
-        </Table.Root>
-      </Table.ScrollArea>
+      <DataTable
+        rows={diff}
+        columns={diffColumns}
+        getRowId={(r) => String(r.rowNumber)}
+        pagination={{ page, pageSize, onPageChange: setPage, onPageSizeChange: setPageSize }}
+      />
     </Stack>
   );
 }
@@ -543,6 +498,32 @@ function PromoteDialog({ jobId, ids, onClose }: { jobId: string; ids: string[]; 
       },
     );
 
+  const resultColumns: DataColumn<NonNullable<typeof results>[number]>[] = [
+    { key: 'barcode', header: t('console.fields.barcode'), priority: 'primary', cell: (r) => r.barcodeNorm },
+    { key: 'outcome', header: t('console.jobMappings.action'), cell: (r) => t(`console.jobMappings.outcome.${r.outcome}`) },
+  ];
+  const conflictColumns: DataColumn<PromoteConflict>[] = [
+    { key: 'barcode', header: t('console.fields.barcode'), priority: 'primary', cell: (c) => c.barcodeNorm },
+    { key: 'globalSku', header: t('console.jobMappings.globalSku'), cell: (c) => c.globalSku },
+    { key: 'jobSku', header: t('console.jobMappings.jobSku'), cell: (c) => c.jobSku },
+    {
+      key: 'action',
+      header: t('console.jobMappings.action'),
+      cell: (c) => (
+        <NativeSelect.Root size="sm">
+          <NativeSelect.Field
+            value={choices[c.mappingId] ?? 'keep_global'}
+            onChange={(e) => setChoices((prev) => ({ ...prev, [c.mappingId]: e.target.value as ConflictResolution }))}
+          >
+            <option value="keep_global">{t('console.jobMappings.keepGlobal')}</option>
+            <option value="replace_global">{t('console.jobMappings.replaceGlobal')}</option>
+          </NativeSelect.Field>
+          <NativeSelect.Indicator />
+        </NativeSelect.Root>
+      ),
+    },
+  ];
+
   const unexpectedError = promote.error && !(promote.error instanceof ApiError && promote.error.code === 'promote_conflict');
 
   return (
@@ -557,52 +538,19 @@ function PromoteDialog({ jobId, ids, onClose }: { jobId: string; ids: string[]; 
             <Dialog.Body>
               <Stack gap={3}>
                 {results ? (
-                  <Table.Root size="sm">
-                    <Table.Body>
-                      {results.map((r) => (
-                        <Table.Row key={r.mappingId}>
-                          <Table.Cell>{r.barcodeNorm}</Table.Cell>
-                          <Table.Cell>{t(`console.jobMappings.outcome.${r.outcome}`)}</Table.Cell>
-                        </Table.Row>
-                      ))}
-                    </Table.Body>
-                  </Table.Root>
+<DataTable
+                    rows={results}
+                    columns={resultColumns}
+                    getRowId={(r) => r.mappingId}
+                  />
                 ) : conflicts ? (
                   <>
                     <Text fontSize="sm">{t('console.jobMappings.conflictsIntro')}</Text>
-                    <Table.Root size="sm">
-                      <Table.Header>
-                        <Table.Row>
-                          <Table.ColumnHeader>{t('console.fields.barcode')}</Table.ColumnHeader>
-                          <Table.ColumnHeader>{t('console.jobMappings.globalSku')}</Table.ColumnHeader>
-                          <Table.ColumnHeader>{t('console.jobMappings.jobSku')}</Table.ColumnHeader>
-                          <Table.ColumnHeader>{t('console.jobMappings.action')}</Table.ColumnHeader>
-                        </Table.Row>
-                      </Table.Header>
-                      <Table.Body>
-                        {conflicts.map((c) => (
-                          <Table.Row key={c.mappingId}>
-                            <Table.Cell>{c.barcodeNorm}</Table.Cell>
-                            <Table.Cell>{c.globalSku}</Table.Cell>
-                            <Table.Cell>{c.jobSku}</Table.Cell>
-                            <Table.Cell>
-                              <NativeSelect.Root size="sm">
-                                <NativeSelect.Field
-                                  value={choices[c.mappingId] ?? 'keep_global'}
-                                  onChange={(e) =>
-                                    setChoices((prev) => ({ ...prev, [c.mappingId]: e.target.value as ConflictResolution }))
-                                  }
-                                >
-                                  <option value="keep_global">{t('console.jobMappings.keepGlobal')}</option>
-                                  <option value="replace_global">{t('console.jobMappings.replaceGlobal')}</option>
-                                </NativeSelect.Field>
-                                <NativeSelect.Indicator />
-                              </NativeSelect.Root>
-                            </Table.Cell>
-                          </Table.Row>
-                        ))}
-                      </Table.Body>
-                    </Table.Root>
+<DataTable
+                      rows={conflicts}
+                      columns={conflictColumns}
+                      getRowId={(c) => c.mappingId}
+                    />
                   </>
                 ) : (
                   <Text>{t('console.jobMappings.promoteIntro', { count: ids.length })}</Text>
