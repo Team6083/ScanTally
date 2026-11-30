@@ -123,4 +123,9 @@ describe('assertEnv PART_FINDER_URL', () => {
   it('fails as config_error when it is not https', () => {
     expect(() => assertEnv(validEnv({ PART_FINDER_URL: 'http://pf.example.com' }))).toThrow(MissingConfigError);
   });
+
+  it('accepts http when a VPC service is bound', () => {
+    const PART_FINDER = { fetch: async () => new Response() } as unknown as Fetcher;
+    expect(() => assertEnv({ ...validEnv({ PART_FINDER_URL: 'http://pf.internal:8000' }), PART_FINDER })).not.toThrow();
+  });
 });

@@ -18,6 +18,6 @@ export const meRoutes = new Hono<AppBindings>().get('/', (c) => {
     isMember,
     isAdmin,
     csrfToken: session.csrfToken,
-    features: { partLookup: parsePartFinderUrl(c.env.PART_FINDER_URL) !== null },
+    features: { partLookup: parsePartFinderUrl(c.env.PART_FINDER_URL, !!c.env.PART_FINDER) !== null },
   });
 });

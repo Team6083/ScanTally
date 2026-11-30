@@ -27,6 +27,11 @@ describe('parsePartFinderUrl', () => {
     expect(() => parsePartFinderUrl('http://pf.example.com')).toThrow(/https/);
   });
 
+  it('allows plain http on any host when reached through a VPC binding', () => {
+    expect(parsePartFinderUrl('http://part-finder.internal:8000', true)).toBe('http://part-finder.internal:8000');
+    expect(() => parsePartFinderUrl('ftp://part-finder.internal', true)).toThrow();
+  });
+
   it.each(['not a url', 'ftp://pf.example.com', 'https://pf.example.com/?a=1', 'https://u:p@pf.example.com'])('rejects %s', (v) => {
     expect(() => parsePartFinderUrl(v)).toThrow();
   });

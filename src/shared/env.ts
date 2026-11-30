@@ -31,6 +31,8 @@ export interface Env {
   PART_FINDER_URL?: string;
   /** Optional secret sent as X-API-Key to part-finder. */
   PART_FINDER_API_KEY?: string;
+  /** Optional Workers VPC service binding to part-finder; when bound, lookups go through it and PART_FINDER_URL may be plain http. */
+  PART_FINDER?: Fetcher;
 
   OIDC_CLIENT_SECRET: string;
   SESSION_SIGNING_KEY: string;
@@ -144,8 +146,9 @@ const LOOPBACK_HOSTS = new Set(['localhost', '127.0.0.1', '[::1]']);
  * Parses PART_FINDER_URL: unset/empty means the lookup is disabled (null). Otherwise it must be an
  * absolute https URL (plain http only for loopback, i.e. local development) without query or
  * fragment, so the API key never travels in clear text. The trailing slash is dropped.
+ * `viaVpc` (a VPC service binding carries the request over a private tunnel) also allows plain http.
  */
-export function parsePartFinderUrl(value: string | undefined): string | null {
+export function parsePartFinderUrl(value: string | undefined, viaVpc = false): string | null {
   const trimmed = value?.trim() ?? '';
   if (trimmed.length === 0) return null;
   let url: URL;
@@ -154,7 +157,8 @@ export function parsePartFinderUrl(value: string | undefined): string | null {
   } catch {
     throw new InvalidConfigError('PART_FINDER_URL', 'must be an absolute URL');
   }
-  const secure = url.protocol === 'https:' || (url.protocol === 'http:' && LOOPBACK_HOSTS.has(url.hostname));
+  const secure =
+    url.protocol === 'https:' || (url.protocol === 'http:' && (viaVpc || LOOPBACK_HOSTS.has(url.hostname)));
   if (!secure) throw new InvalidConfigError('PART_FINDER_URL', 'must use https');
   if (url.search || url.hash || url.username || url.password) {
     throw new InvalidConfigError('PART_FINDER_URL', 'must not contain credentials, a query or a fragment');
@@ -188,6 +192,6 @@ export function assertEnv(env: Env): void {
   }
   parseJwtAlgs(env.OIDC_JWT_ALGS);
   parseClockSkewSeconds(env.OIDC_CLOCK_SKEW);
-  parsePartFinderUrl(env.PART_FINDER_URL);
+  parsePartFinderUrl(env.PART_FINDER_URL, !!env.PART_FINDER);
   warnUnrestricted(env);
 }

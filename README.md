@@ -79,7 +79,7 @@ The `[[ratelimits]]` bindings in `wrangler.example.toml` throttle `/api/scan/*` 
 
 ### Part lookup (optional)
 
-The console can look up an unknown barcode on a [part-finder](https://github.com/Team6083/part-finder) server and fill the mapping dialog with the SKU it finds (part-finder covers UPC/EAN barcodes for goBILDA and REV Robotics, plus store SKUs). Set `PART_FINDER_URL` in `wrangler.toml` to the server's base URL (https only; plain http is accepted for `localhost`/`127.0.0.1`), and, if the server sets `PART_FINDER_API_KEY`, store the same value with `wrangler secret put PART_FINDER_API_KEY`. Leave `PART_FINDER_URL` unset to hide the button. The Worker calls part-finder itself, so the key never reaches the browser. A malformed `PART_FINDER_URL` is a configuration error like any other and makes every route return 500.
+The console can look up an unknown barcode on a [part-finder](https://github.com/Team6083/part-finder) server and fill the mapping dialog with the SKU it finds (part-finder covers UPC/EAN barcodes for goBILDA and REV Robotics, plus store SKUs). Set `PART_FINDER_URL` in `wrangler.toml` to the server's base URL (https only; plain http is accepted for `localhost`/`127.0.0.1`, or for any host when a Workers VPC service is bound as `PART_FINDER`, e.g. `[[vpc_services]] binding = "PART_FINDER" service_id = "..."`, in which case the Worker calls part-finder through that binding), and, if the server sets `PART_FINDER_API_KEY`, store the same value with `wrangler secret put PART_FINDER_API_KEY`. Leave `PART_FINDER_URL` unset to hide the button. The Worker calls part-finder itself, so the key never reaches the browser. A malformed `PART_FINDER_URL` is a configuration error like any other and makes every route return 500.
 
 ### OIDC setup
 
