@@ -1,7 +1,8 @@
 import { useMemo, useRef, useState } from 'react';
 import { Trans, useTranslation } from 'react-i18next';
 
-import { Badge, Button, ButtonGroup, CloseButton, Dialog, Field, HStack, Icon, Input, Portal, Stack, Table, Text } from '@chakra-ui/react';
+import { Badge, Button, ButtonGroup, CloseButton, Dialog, Field, HStack, Input, Portal, Stack, Table, Text } from '@chakra-ui/react';
+import { FilterBar } from '@team6083/ui';
 import { LuDownload, LuPencil, LuPlus, LuTrash2, LuUpload } from 'react-icons/lu';
 
 import { exportMappingsCsv, importMappingsPreview } from '../api/mappings';
@@ -9,6 +10,7 @@ import type { MappingCsvDiffRow, MappingDto } from '../api/types';
 import ConfirmDialog from '../components/ConfirmDialog';
 import GenericTable, { type Column } from '../components/GenericTable';
 import PageHeader from '../components/PageHeader';
+import ResponsiveButton from '../components/ResponsiveButton';
 import { QueryState } from '../components/QueryState';
 import {
   useCommitMappingsImport,
@@ -72,31 +74,16 @@ export default function MappingsPage() {
         subtitle={t('console.mappings.subtitle')}
         actions={
           <ButtonGroup size="sm">
-            <Button variant="outline" onClick={() => void exportMappingsCsv()}>
-              <Icon>
-                <LuDownload />
-              </Icon>
-              <Text as="span" hideBelow="sm">{t('console.csv.export')}</Text>
-            </Button>
-            <Button variant="outline" onClick={() => setImportOpen(true)}>
-              <Icon>
-                <LuUpload />
-              </Icon>
-              <Text as="span" hideBelow="sm">{t('console.csv.import')}</Text>
-            </Button>
-            <Button onClick={() => setEditTarget('new')}>
-              <Icon>
-                <LuPlus />
-              </Icon>
-              {t('console.mappings.add')}
-            </Button>
+            <ResponsiveButton variant="outline" icon={<LuDownload />} label={t('console.csv.export')} onClick={() => void exportMappingsCsv()} />
+            <ResponsiveButton variant="outline" icon={<LuUpload />} label={t('console.csv.import')} onClick={() => setImportOpen(true)} />
+            <ResponsiveButton icon={<LuPlus />} label={t('console.mappings.add')} onClick={() => setEditTarget('new')} />
           </ButtonGroup>
         }
       />
 
-      <Input size="sm" maxW="xs" mb={4} placeholder={t('console.mappings.searchPlaceholder')} value={search} onChange={(e) => setSearch(e.target.value)} />
+      <FilterBar mb={4} search={{ value: search, onChange: setSearch, placeholder: t('console.mappings.searchPlaceholder') }} />
 
-      <QueryState isLoading={isLoading} error={error}>
+      <QueryState isLoading={isLoading} error={error} hasData={data !== undefined}>
         <GenericTable
           items={data?.mappings ?? []}
           columns={columns}

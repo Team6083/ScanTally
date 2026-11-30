@@ -1,9 +1,11 @@
 import { useRef, useState } from 'react';
 import { Trans, useTranslation } from 'react-i18next';
 import i18next from '../i18n';
-import { Badge, Button, ButtonGroup, CloseButton, Dialog, HStack, Icon, Input, Portal, Stack, Table, Text } from '@chakra-ui/react';
+import { Badge, Button, ButtonGroup, CloseButton, Dialog, HStack, Portal, Stack, Table, Text } from '@chakra-ui/react';
+import { FilterBar } from '@team6083/ui';
 import { LuDownload, LuUpload } from 'react-icons/lu';
 import PageHeader from '../components/PageHeader';
+import ResponsiveButton from '../components/ResponsiveButton';
 import GenericTable, { type Column } from '../components/GenericTable';
 import { QueryState } from '../components/QueryState';
 import { useCommitSkusImport, useSkusList } from '../hooks/useSkus';
@@ -32,25 +34,15 @@ export default function SkusPage() {
         title={t('console.skus.title')}
         actions={
           <ButtonGroup size="sm">
-            <Button variant="outline" onClick={() => void exportSkusCsv()}>
-              <Icon>
-                <LuDownload />
-              </Icon>
-              {t('console.csv.export')}
-            </Button>
-            <Button onClick={() => setImportOpen(true)}>
-              <Icon>
-                <LuUpload />
-              </Icon>
-              {t('console.csv.import')}
-            </Button>
+            <ResponsiveButton variant="outline" icon={<LuDownload />} label={t('console.csv.export')} onClick={() => void exportSkusCsv()} />
+            <ResponsiveButton icon={<LuUpload />} label={t('console.csv.import')} onClick={() => setImportOpen(true)} />
           </ButtonGroup>
         }
       />
 
-      <Input size="sm" maxW="xs" mb={4} placeholder={t('console.skus.searchPlaceholder')} value={search} onChange={(e) => setSearch(e.target.value)} />
+      <FilterBar mb={4} search={{ value: search, onChange: setSearch, placeholder: t('console.skus.searchPlaceholder') }} />
 
-      <QueryState isLoading={isLoading} error={error}>
+      <QueryState isLoading={isLoading} error={error} hasData={data !== undefined}>
         <GenericTable
           items={data?.skus ?? []}
           columns={columns}

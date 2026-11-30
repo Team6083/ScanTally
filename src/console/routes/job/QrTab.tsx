@@ -20,11 +20,11 @@ export default function QrTab() {
   const regenerate = useRegenerateToken(job.id);
 
   return (
-    <QueryState isLoading={isLoading} error={error}>
+    <QueryState isLoading={isLoading} error={error} hasData={data !== undefined}>
       {data && (
         <>
-          <Flex gap={4} flexDir="row" mx={2}>
-            <QrCode.Root value={data.joinUrl} size="xl">
+          <Flex gap={4} flexDir={{ base: 'column', md: 'row' }} align={{ base: 'center', md: 'flex-start' }} mx={2}>
+            <QrCode.Root value={data.joinUrl} size="xl" flexShrink={0}>
               <QrCode.Frame
                 p={2}
                 bg={{ _dark: "bg.inverted" }}
@@ -37,15 +37,16 @@ export default function QrTab() {
               </QrCode.Frame>
             </QrCode.Root>
 
-            <Stack gap={2} minW={0}>
+            <Stack gap={2} minW={0} w={{ base: 'full', md: 'auto' }} flex={{ md: 1 }}>
               <TitleBar
                 title={t('console.qr.title')}
                 level={3}
                 description={t('console.qr.description')}
               />
 
-              <HStack>
+              <HStack minW={0}>
                 <Code
+                  flex={1}
                   fontSize="sm"
                   whiteSpace="nowrap"
                   overflowX="auto"
@@ -56,9 +57,9 @@ export default function QrTab() {
                   {data.joinUrl}
                 </Code>
 
-                <Clipboard.Root value={data.joinUrl}>
+                <Clipboard.Root value={data.joinUrl} flexShrink={0}>
                   <Clipboard.Trigger asChild>
-                    <Button size="xs" variant="outline">
+                    <Button size="xs" variant="outline" whiteSpace="nowrap">
                       <Clipboard.Indicator />
                       {t('console.qr.copy')}
                     </Button>

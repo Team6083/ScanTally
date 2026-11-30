@@ -1,14 +1,15 @@
-import { useRef, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import { Trans, useTranslation } from 'react-i18next';
 
-import { Badge, Button, ButtonGroup, CloseButton, Dialog, Field, HStack, Icon, Input, NativeSelect, Portal, Stack, Text, } from '@chakra-ui/react';
-import { DataTable, EmptyState, type DataColumn } from '@team6083/ui';
+import { Badge, Button, ButtonGroup, CloseButton, Dialog, Field, HStack, Input, NativeSelect, Portal, Stack, Text, } from '@chakra-ui/react';
+import { DataTable, EmptyState, SelectionBar, type DataColumn } from '@team6083/ui';
 import { LuArrowUpToLine, LuDownload, LuLink, LuPencil, LuPlus, LuTrash2, LuUpload } from 'react-icons/lu';
 
 import { ApiError } from '../../api/client';
 import { exportJobMappingsCsv, importJobMappings } from '../../api/jobMappings';
 import type { ConflictResolution, JobMappingDto, MappingCsvDiffRow, PromoteConflict } from '../../api/types';
 import { QueryState } from '../../components/QueryState';
+import ResponsiveButton from '../../components/ResponsiveButton';
 import {
   useCommitJobMappingsImport,
   useCreateJobMapping,
@@ -33,7 +34,10 @@ export default function JobMappingsTab() {
   const [importOpen, setImportOpen] = useState(false);
   const [promoteIds, setPromoteIds] = useState<string[] | null>(null);
   const [selected, setSelected] = useState<Set<string>>(new Set());
-  const mappings = data?.mappings ?? [];
+  const mappings = useMemo(() => data?.mappings ?? [], [data]);
+  // Only count picks that are still in the list: rows can disappear (delete, poll refetch) while
+  // their ids stay in `selected`, and promote must not send them.
+  const picked = useMemo(() => mappings.filter((m) => selected.has(m.id)).map((m) => m.id), [mappings, selected]);
 
   const columns: DataColumn<JobMappingDto>[] = [
     { key: 'barcode', header: t('console.fields.barcode'), priority: 'primary', cell: (m) => m.barcodeNorm },
@@ -86,45 +90,21 @@ export default function JobMappingsTab() {
     <Stack gap={2}>
       <HStack justify="flex-end">
         <ButtonGroup size="sm">
-          {isAdmin && (
-            <Button variant="outline" disabled={selected.size === 0} onClick={() => setPromoteIds([...selected])}>
-              <Icon>
-                <LuArrowUpToLine />
-              </Icon>
-              {selected.size > 0 ? t('console.jobMappings.promoteCount', { count: selected.size }) : t('console.jobMappings.promote')}
-            </Button>
-          )}
-          <Button variant="outline" onClick={() => void exportJobMappingsCsv(job.id)}>
-            <Icon>
-              <LuDownload />
-            </Icon>
-            {t('console.csv.export')}
-          </Button>
+          <ResponsiveButton variant="outline" icon={<LuDownload />} label={t('console.csv.export')} onClick={() => void exportJobMappingsCsv(job.id)} />
+          {/* No fragment here: ButtonGroup clones its direct children with data-group-item. */}
           {canWrite && (
-            <>
-              <Button variant="outline" onClick={() => setImportOpen(true)}>
-                <Icon>
-                  <LuUpload />
-                </Icon>
-                {t('console.csv.import')}
-              </Button>
-              <Button onClick={() => setEditTarget('new')}>
-                <Icon>
-                  <LuPlus />
-                </Icon>
-                {t('console.mappings.add')}
-              </Button>
-            </>
+            <ResponsiveButton variant="outline" icon={<LuUpload />} label={t('console.csv.import')} onClick={() => setImportOpen(true)} />
           )}
+          {canWrite && <ResponsiveButton icon={<LuPlus />} label={t('console.mappings.add')} onClick={() => setEditTarget('new')} />}
         </ButtonGroup>
       </HStack>
 
-      <QueryState isLoading={isLoading} error={error}>
+      <QueryState isLoading={isLoading} error={error} hasData={data !== undefined}>
         <DataTable
           rows={mappings}
           columns={columns}
           getRowId={(m) => m.id}
-          selection={isAdmin ? { selected: [...selected], onChange: (ids) => setSelected(new Set(ids)) } : undefined}
+          selection={isAdmin ? { selected: picked, onChange: (ids) => setSelected(new Set(ids)) } : undefined}
           rowActions={canWrite ? (m) => [
             { value: 'edit', label: t('console.jobMappings.edit'), icon: <LuPencil />, onSelect: () => setEditTarget(m) },
             { value: 'delete', label: t('common.delete'), icon: <LuTrash2 />, danger: true, onSelect: () => setDeleteTarget(m) },
@@ -132,6 +112,15 @@ export default function JobMappingsTab() {
           empty={<EmptyState title={t('console.jobMappings.empty')} icon={<LuLink />} />}
         />
       </QueryState>
+
+      {isAdmin && (
+        // One line on a phone: the count, clear and an icon-only promote fit; with its label the
+        // promote button wrapped onto a second row. (Showing promote's full label instead needs
+        // SelectionBar to let its own "Clear selection" button go icon-only — not supported yet.)
+        <SelectionBar count={picked.length} onClear={() => setSelected(new Set())} wrap="nowrap">
+          <ResponsiveButton size="sm" icon={<LuArrowUpToLine />} label={t('console.jobMappings.promote')} onClick={() => setPromoteIds(picked)} />
+        </SelectionBar>
+      )}
 
       {editTarget && (
         <JobMappingEditDialog jobId={job.id} closed={closed} target={editTarget} onClose={() => setEditTarget(null)} />
@@ -560,17 +549,17 @@ function PromoteDialog({ jobId, ids, onClose }: { jobId: string; ids: string[]; 
             </Dialog.Body>
             <Dialog.Footer>
               <ButtonGroup size="sm">
-                {results ? (
-                  <Button onClick={() => onClose(true)}>{t('common.close')}</Button>
-                ) : (
-                  <>
-                    <Button variant="outline" onClick={() => onClose(false)}>
-                      {t('common.cancel')}
-                    </Button>
-                    <Button loading={promote.isPending} onClick={() => submit(conflicts ? choices : {})}>
-                      {conflicts ? t('console.jobMappings.apply') : t('console.jobMappings.promote')}
-                    </Button>
-                  </>
+                {/* Separate conditionals, no fragment: ButtonGroup clones its direct children. */}
+                {results && <Button onClick={() => onClose(true)}>{t('common.close')}</Button>}
+                {!results && (
+                  <Button variant="outline" onClick={() => onClose(false)}>
+                    {t('common.cancel')}
+                  </Button>
+                )}
+                {!results && (
+                  <Button loading={promote.isPending} onClick={() => submit(conflicts ? choices : {})}>
+                    {conflicts ? t('console.jobMappings.apply') : t('console.jobMappings.promote')}
+                  </Button>
                 )}
               </ButtonGroup>
             </Dialog.Footer>

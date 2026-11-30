@@ -17,7 +17,7 @@ export default function SettingsPage() {
   return (
     <>
       <PageHeader title={t('console.settings.title')} />
-      <QueryState isLoading={isLoading} error={error}>
+      <QueryState isLoading={isLoading} error={error} hasData={data !== undefined}>
         {data && <SettingsForm initialPrefix={data.locationPrefix} />}
       </QueryState>
     </>

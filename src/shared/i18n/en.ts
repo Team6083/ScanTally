@@ -288,7 +288,6 @@ export const consoleNs = {
   },
   events: {
     filterBarcode: 'Filter by barcode',
-    filterScanner: 'Filter by scanner name',
     allKinds: 'All kinds',
     allEvents: 'All events',
     lateOnly: 'Late only',
@@ -388,7 +387,6 @@ export const consoleNs = {
     closedNote:
       ' This job is closed: changes are corrections and need an admin and a reason. Re-freeze afterwards to update the frozen result.',
     promote: 'Promote to global',
-    promoteCount: 'Promote to global ({count})',
     globalMapping: 'Global mapping',
     sameAsGlobal: 'same as global {sku}',
     overrides: 'overrides {sku}',

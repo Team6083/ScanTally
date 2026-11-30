@@ -1,4 +1,4 @@
-import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { keepPreviousData, useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import * as api from '../api/jobs';
 import type { CorrectionBody, CreateJobBody, PatchJobBody } from '../api/types';
 
@@ -22,6 +22,8 @@ export const useJobEventsInfinite = (id: string, filters: Omit<api.EventFilters,
     queryFn: ({ pageParam }) => api.getJobEvents(id, { ...filters, cursor: pageParam ?? undefined, limit: 200 }),
     initialPageParam: undefined as string | undefined,
     getNextPageParam: (lastPage) => lastPage.nextCursor ?? undefined,
+    // Keep showing the current rows while a changed filter refetches, instead of a spinner.
+    placeholderData: keepPreviousData,
   });
 
 function useInvalidateJob(id: string) {

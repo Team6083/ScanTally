@@ -44,7 +44,7 @@ export default function DevicesTab() {
   ];
 
   return (
-    <QueryState isLoading={isLoading} error={error}>
+    <QueryState isLoading={isLoading} error={error} hasData={data !== undefined}>
       <DataTable
         rows={data?.devices ?? []}
         columns={columns}
