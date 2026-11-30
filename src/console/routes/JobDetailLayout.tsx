@@ -1,3 +1,4 @@
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Outlet, useLocation, useNavigate, useParams, Link as RouterLink } from 'react-router-dom';
 
@@ -36,6 +37,39 @@ export default function JobDetailLayout() {
   const activeTab = location.pathname.split('/').pop() ?? 'qr';
   const job = data?.job;
   const tabs = TABS.filter((tab) => !('closedOnly' in tab) || job?.status === 'closed');
+  const hasJob = !!job;
+
+  // Keep the active tab visible when the tab list overflows horizontally (mobile).
+  const tabListRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const list = tabListRef.current;
+    const el = list?.querySelector<HTMLElement>('[data-selected]');
+    if (!list || !el) return;
+    const listRect = list.getBoundingClientRect();
+    const elRect = el.getBoundingClientRect();
+    const offset = elRect.left - listRect.left - (listRect.width - elRect.width) / 2;
+    list.scrollTo({ left: list.scrollLeft + offset, behavior: 'smooth' });
+  }, [activeTab, tabs.length, hasJob]);
+
+  // Fade the edges that have more tabs scrolled out of view.
+  const [overflow, setOverflow] = useState({ left: false, right: false });
+  const updateOverflow = useCallback(() => {
+    const list = tabListRef.current;
+    if (!list) return;
+    const left = list.scrollLeft > 1;
+    const right = list.scrollLeft + list.clientWidth < list.scrollWidth - 1;
+    setOverflow((prev) => (prev.left === left && prev.right === right ? prev : { left, right }));
+  }, []);
+  useEffect(() => {
+    const list = tabListRef.current;
+    if (!list) return;
+    updateOverflow();
+    const observer = new ResizeObserver(updateOverflow);
+    observer.observe(list);
+    return () => observer.disconnect();
+  }, [updateOverflow, tabs.length, hasJob]);
+  const fade = '24px';
+  const tabListMask = `linear-gradient(to right, ${overflow.left ? 'transparent' : 'black'}, black ${fade}, black calc(100% - ${fade}), ${overflow.right ? 'transparent' : 'black'})`;
 
   return (
     <QueryState isLoading={isLoading} error={error}>
@@ -88,9 +122,20 @@ export default function JobDetailLayout() {
           />
 
           <Tabs.Root value={activeTab} onValueChange={(d) => navigate(`/jobs/${jobId}/${d.value}`)} mb={6}>
-            <Tabs.List overflowX="auto" overflowY="hidden">
+            <Tabs.List
+              ref={tabListRef}
+              overflowX="auto"
+              overflowY="hidden"
+              onScroll={updateOverflow}
+              css={{
+                scrollbarWidth: 'none',
+                '&::-webkit-scrollbar': { display: 'none' },
+                maskImage: tabListMask,
+                WebkitMaskImage: tabListMask,
+              }}
+            >
               {tabs.map((tab) => (
-                <Tabs.Trigger key={tab.value} value={tab.value}>
+                <Tabs.Trigger key={tab.value} value={tab.value} flexShrink={0} whiteSpace="nowrap">
                   {t(tab.labelKey)}
                 </Tabs.Trigger>
               ))}
