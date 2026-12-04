@@ -19,13 +19,14 @@ export interface GenericTableProps<T> {
   keyFn: (item: T) => string;
   defaultSortBy?: [string, 1 | -1];
   emptyMessage?: string;
+  onRowClick?: (row: T) => void;
   selection?: DataTableProps<T>['selection'];
   rowActions?: DataTableProps<T>['rowActions'];
 }
 
 export default function GenericTable<T>(props: GenericTableProps<T>) {
   const { t } = useTranslation();
-  const { items, columns, keyFn, defaultSortBy, emptyMessage, rowActions, selection } = props;
+  const { items, columns, keyFn, defaultSortBy, emptyMessage, onRowClick, rowActions, selection } = props;
 
   const [sortBy, setSortBy] = useState<{ key: string, direction: SortDirection } | null>(defaultSortBy ? {
     key: defaultSortBy[0],
@@ -50,6 +51,7 @@ export default function GenericTable<T>(props: GenericTableProps<T>) {
     pagination={{ page, pageSize, onPageChange: setPage, onPageSizeChange: setPageSize, pageSizes: [10, 25, 50] }}
     selection={selection}
     rowActions={rowActions}
+    onRowClick={onRowClick}
     empty={<EmptyState title={emptyMessage ?? t('console.table.noData')} />}
   />);
 }

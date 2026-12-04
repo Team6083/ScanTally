@@ -1,8 +1,8 @@
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Link as RouterLink, useNavigate } from 'react-router-dom';
+import { useNavigate } from 'react-router-dom';
 
-import { Button, ButtonGroup, CloseButton, Dialog, Field, Input, Link, NativeSelect, Portal, Switch, Textarea } from '@chakra-ui/react';
+import { Button, ButtonGroup, CloseButton, Dialog, Field, Input, NativeSelect, Portal, Switch, Textarea } from '@chakra-ui/react';
 import { FilterBar } from '@team6083/ui';
 import { LuPlus } from 'react-icons/lu';
 
@@ -17,7 +17,7 @@ import { useCreateJob, useJobsList } from '../hooks/useJobs';
 function useColumns(): Column<JobListItem>[] {
   const { t } = useTranslation();
   return [
-    { dataKey: 'name', header: t('console.fields.name'), sortable: true, render: (j) => <Link asChild><RouterLink to={`/jobs/${j.id}`}>{j.name}</RouterLink></Link> },
+    { dataKey: 'name', header: t('console.fields.name'), sortable: true, render: (j) => j.name },
     { dataKey: 'status', header: t('console.fields.status'), sortable: true, render: (j) => <StatusBadge status={j.status} /> },
     { dataKey: 'createdByName', header: t('console.jobs.columns.createdBy'), render: (j) => j.createdByName },
     { dataKey: 'createdAt', header: t('console.jobs.columns.created'), sortable: true, render: (j) => new Date(j.createdAt).toLocaleString() },
@@ -34,6 +34,7 @@ export default function JobsListPage() {
   const [archived, setArchived] = useState(false);
   const [search, setSearch] = useState('');
   const [createOpen, setCreateOpen] = useState(false);
+  const navigate = useNavigate();
 
   const { data, isLoading, error } = useJobsList({ status: status || undefined, archived, search: search || undefined });
 
@@ -82,6 +83,7 @@ export default function JobsListPage() {
           keyFn={(j) => j.id}
           defaultSortBy={['updatedAt', -1]}
           emptyMessage={t('console.jobs.empty')}
+          onRowClick={(j) => navigate(`/jobs/${j.id}`)}
         />
       </QueryState>
 
