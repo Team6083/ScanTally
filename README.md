@@ -24,7 +24,7 @@ ScanTally is an open-source, Cloudflare-hosted web app for barcode-based stockta
 - Scanner client: vanilla TypeScript bundled to an ES2017 IIFE with esbuild, no framework, targeting the old Android Chrome found on handheld scanners
 - Admin console: React + Vite + Chakra UI v3, TanStack Query
 - Both UIs are served as Workers Static Assets from the same Worker
-- Vitest, with `@cloudflare/vitest-pool-workers` for integration tests against a real local D1/Workers runtime
+- Vitest, with `@cloudflare/vitest-plugin` for integration tests against a real local D1/Workers runtime
 
 Business rules live in `src/domain/` as pure functions with no Cloudflare imports.
 
