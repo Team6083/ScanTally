@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { applyEventResult, findLastUndoableScan } from '../../../src/scanner/recent';
+import { applyEventResult, findLastUndoableScan, markRequeued, resolveUndoTarget } from '../../../src/scanner/recent';
 import type { LocalRecentEntry } from '../../../src/scanner/recent';
 import type { QueuedEvent } from '../../../src/scanner/types';
 
@@ -89,5 +89,48 @@ describe('applyEventResult', () => {
     const map = mapOf(target);
     applyEventResult(map, voidEvent(target.id), { id: 'v1', result: 'duplicate' });
     expect(target.voided).toBe(true);
+  });
+});
+
+describe('resolveUndoTarget (commit-time check of the entry captured when Undo / Edit qty opened)', () => {
+  it('returns the captured entry even when a newer scan has arrived since', () => {
+    const seen = entry();
+    const newer = entry();
+    expect(resolveUndoTarget(mapOf(seen, newer), seen.id)).toBe(seen);
+  });
+
+  it('returns null, never another scan, once the captured entry was voided', () => {
+    const prev = entry();
+    const seen = entry({ voided: true });
+    expect(resolveUndoTarget(mapOf(prev, seen), seen.id)).toBeNull();
+  });
+
+  it('returns null when the captured entry was rejected, failed, trimmed away or never captured', () => {
+    const prev = entry();
+    const rejected = entry({ status: 'rejected' });
+    const failed = entry({ status: 'failed' });
+    const m = mapOf(prev, rejected, failed);
+    expect(resolveUndoTarget(m, rejected.id)).toBeNull();
+    expect(resolveUndoTarget(m, failed.id)).toBeNull();
+    expect(resolveUndoTarget(m, 'gone')).toBeNull();
+    expect(resolveUndoTarget(m, null)).toBeNull();
+  });
+});
+
+describe('markRequeued', () => {
+  it('turns failed entries back into queued so Undo / Edit qty can target them again', () => {
+    const prev = entry();
+    const parked = entry({ status: 'failed' });
+    const m = mapOf(prev, parked);
+    expect(findLastUndoableScan(m.values())).toBe(prev);
+    markRequeued(m, [parked.id, 'unknown-id']);
+    expect(parked.status).toBe('queued');
+    expect(findLastUndoableScan(m.values())).toBe(parked);
+  });
+
+  it('leaves entries that are not failed alone', () => {
+    const done = entry({ status: 'inserted' });
+    markRequeued(mapOf(done), [done.id]);
+    expect(done.status).toBe('inserted');
   });
 });

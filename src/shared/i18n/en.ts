@@ -47,6 +47,7 @@ export const scanner = {
     knownDetail: 'Qty +{qty} · Total {total}',
     jobPaused: 'Job is paused',
     jobClosed: 'Job is closed',
+    targetUnavailable: 'That scan can no longer be changed',
     copiedFailed: 'Copied failed scans',
   },
   qtyPending: {
