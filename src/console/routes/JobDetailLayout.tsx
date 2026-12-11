@@ -47,7 +47,9 @@ export default function JobDetailLayout() {
 
   const activeTab = location.pathname.split('/').pop() ?? 'qr';
   const job = data?.job;
-  const tabs = TABS.filter((tab) => !('closedOnly' in tab) || job?.status === 'closed');
+  const tabs = TABS.filter(
+    (tab) => (!('closedOnly' in tab) || job?.status === 'closed') && (tab.value !== 'mappings' || job?.skuResolution !== false),
+  );
 
   // The tab list element, held in state (not a ref) so the effects below re-run whenever the list
   // remounts — e.g. when switching jobs (the layout shows a spinner in between).

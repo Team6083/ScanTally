@@ -11,7 +11,7 @@ import StatusTab from './routes/job/StatusTab';
 import CorrectionsTab from './routes/job/CorrectionsTab';
 import MappingsPage from './routes/MappingsPage';
 import SkusPage from './routes/SkusPage';
-import JobMappingsTab from './routes/job/JobMappingsTab';
+import JobMappingsRoute from './routes/job/JobMappingsRoute';
 import SettingsPage from './routes/SettingsPage';
 import NoAccessPage from './routes/NoAccessPage';
 
@@ -28,7 +28,7 @@ export default function App() {
               <Route index element={<Navigate to="qr" replace />} />
               <Route path="qr" element={<QrTab />} />
               <Route path="summary" element={<SummaryTab />} />
-              <Route path="mappings" element={<JobMappingsTab />} />
+              <Route path="mappings" element={<JobMappingsRoute />} />
               <Route path="events" element={<EventsTab />} />
               <Route path="devices" element={<DevicesTab />} />
               <Route path="status" element={<StatusTab />} />

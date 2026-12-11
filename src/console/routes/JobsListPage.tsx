@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useNavigate } from 'react-router-dom';
 
-import { Button, ButtonGroup, CloseButton, Dialog, Field, Input, NativeSelect, Portal, Switch, Textarea } from '@chakra-ui/react';
+import { Button, ButtonGroup, CloseButton, Collapsible, Dialog, Field, Input, NativeSelect, Portal, RadioGroup, Stack, Switch, Text, Textarea } from '@chakra-ui/react';
 import { FilterBar } from '@team6083/ui';
 import { LuPlus } from 'react-icons/lu';
 
@@ -13,6 +13,8 @@ import ResponsiveButton from '../components/ResponsiveButton';
 import { QueryState } from '../components/QueryState';
 import StatusBadge from '../components/StatusBadge';
 import { useCreateJob, useJobsList } from '../hooks/useJobs';
+import { useSettings } from '../hooks/useSettings';
+import { matchPreset, PRESET_IDS, PRESETS, type JobSwitchSet, type PresetId } from '../jobPresets';
 
 function useColumns(): Column<JobListItem>[] {
   const { t } = useTranslation();
@@ -98,6 +100,10 @@ function CreateJobDialog(props: { open: boolean; onOpenChange: (open: boolean) =
   const [name, setName] = useState('');
   const [description, setDescription] = useState('');
   const [normalizeUpcEan, setNormalizeUpcEan] = useState(false);
+  const [switches, setSwitches] = useState<JobSwitchSet>(PRESETS.receiving);
+  const { data: settings } = useSettings();
+  const preset = matchPreset(switches);
+  const prefixUnset = settings !== undefined && settings.locationPrefix.length === 0;
   const navigate = useNavigate();
   const createJob = useCreateJob();
 
@@ -105,6 +111,7 @@ function CreateJobDialog(props: { open: boolean; onOpenChange: (open: boolean) =
     setName('');
     setDescription('');
     setNormalizeUpcEan(false);
+    setSwitches(PRESETS.receiving);
     createJob.reset();
   };
 
@@ -134,11 +141,70 @@ function CreateJobDialog(props: { open: boolean; onOpenChange: (open: boolean) =
                 <Field.Label>{t('console.jobs.createDialog.description')}</Field.Label>
                 <Textarea value={description} onChange={(e) => setDescription(e.target.value)} maxLength={2000} />
               </Field.Root>
-              <Switch.Root checked={normalizeUpcEan} onCheckedChange={(d) => setNormalizeUpcEan(d.checked)}>
-                <Switch.HiddenInput />
-                <Switch.Control />
-                <Switch.Label>{t('console.jobs.normalizeUpcEan')}</Switch.Label>
-              </Switch.Root>
+              <Field.Root mb={3}>
+                <Field.Label>{t('console.jobs.presetLabel')}</Field.Label>
+                <RadioGroup.Root
+                  value={preset ?? 'custom'}
+                  onValueChange={(d) => {
+                    if (d.value && d.value !== 'custom') setSwitches(PRESETS[d.value as PresetId]);
+                  }}
+                >
+                  <Stack gap={2}>
+                    {PRESET_IDS.map((id) => (
+                      <RadioGroup.Item key={id} value={id}>
+                        <RadioGroup.ItemHiddenInput />
+                        <RadioGroup.ItemIndicator />
+                        <Stack gap={0}>
+                          <RadioGroup.ItemText>{t(`console.jobs.presets.${id}.name`)}</RadioGroup.ItemText>
+                          <Text fontSize="xs" color="fg.muted">
+                            {t(`console.jobs.presets.${id}.description`)}
+                          </Text>
+                        </Stack>
+                      </RadioGroup.Item>
+                    ))}
+                    {preset === null && (
+                      <RadioGroup.Item value="custom" disabled>
+                        <RadioGroup.ItemHiddenInput />
+                        <RadioGroup.ItemIndicator />
+                        <RadioGroup.ItemText>{t('console.jobs.presets.custom')}</RadioGroup.ItemText>
+                      </RadioGroup.Item>
+                    )}
+                  </Stack>
+                </RadioGroup.Root>
+              </Field.Root>
+              <Collapsible.Root>
+                <Collapsible.Trigger asChild>
+                  <Button size="xs" variant="ghost" mb={2}>
+                    {t('console.jobs.adjustSwitches')}
+                  </Button>
+                </Collapsible.Trigger>
+                <Collapsible.Content>
+                  <Stack gap={3}>
+                    {(['skuResolution', 'locationSwitching', 'duplicateWarning', 'quantityInput'] as const).map((key) => (
+                      <Stack key={key} gap={0}>
+                        <Switch.Root checked={switches[key]} onCheckedChange={(d) => setSwitches((s) => ({ ...s, [key]: d.checked }))}>
+                          <Switch.HiddenInput />
+                          <Switch.Control />
+                          <Switch.Label>{t(`console.jobs.switches.${key}`)}</Switch.Label>
+                        </Switch.Root>
+                        <Text fontSize="xs" color="fg.muted">
+                          {t(`console.jobs.switches.${key}Hint`)}
+                        </Text>
+                        {key === 'locationSwitching' && switches.locationSwitching && prefixUnset && (
+                          <Text fontSize="xs" color="fg.error">
+                            {t('console.jobs.locationPrefixUnset')}
+                          </Text>
+                        )}
+                      </Stack>
+                    ))}
+                    <Switch.Root checked={normalizeUpcEan} onCheckedChange={(d) => setNormalizeUpcEan(d.checked)}>
+                      <Switch.HiddenInput />
+                      <Switch.Control />
+                      <Switch.Label>{t('console.jobs.normalizeUpcEan')}</Switch.Label>
+                    </Switch.Root>
+                  </Stack>
+                </Collapsible.Content>
+              </Collapsible.Root>
               {createJob.error && (
                 <Field.Root invalid mt={3}>
                   <Field.ErrorText>{(createJob.error as Error).message}</Field.ErrorText>
@@ -155,7 +221,7 @@ function CreateJobDialog(props: { open: boolean; onOpenChange: (open: boolean) =
                   disabled={name.trim().length === 0}
                   onClick={() =>
                     createJob.mutate(
-                      { name: name.trim(), description: description.trim() || undefined, normalizeUpcEan },
+                      { name: name.trim(), description: description.trim() || undefined, normalizeUpcEan, ...switches },
                       {
                         onSuccess: ({ job }) => {
                           onOpenChange(false);

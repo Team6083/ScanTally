@@ -11,6 +11,18 @@ ScanTally is an open-source, Cloudflare-hosted web app for barcode-based stockta
 - Every scan is stored as an immutable event (barcode, quantity, device, scanner name, timestamp). Totals are computed from events; mistakes are fixed by adding `void` or `correction` events, never by editing.
 - Several devices can work on the same job at once. Each device is identified by a random ID kept in the browser, and admins can revoke a device.
 - Barcodes are normalized on the way in (control and zero-width characters stripped, whitespace trimmed, optional UPC-A → EAN-13 form per job). SKUs are resolved at read time in layers: the job's own mappings, then the global mappings, then the imported SKU reference list. The first layer with an answer wins, so a job can override a global mapping for itself only. Every barcode in a summary shows which layer resolved it. Unknown or ambiguous barcodes are reported separately.
+- A job's behaviour is a set of **feature switches**, chosen when it is created (the create dialog offers presets and an "Adjust switches" section) and fixed afterwards; only UPC/EAN normalization stays editable until the job is closed. Existing jobs are "Receiving count".
+  - **SKU resolution**: on resolves barcodes to SKUs as above; off makes the barcode the item (one result line per barcode with a count, no mappings, no unknown lines).
+  - **Location switching**: a barcode starting with the global `location_prefix` setting (Settings page, default `LOC-`) is a location code. Scanning one sets that device's current location (kept on the device); scanning an item before any location is blocked on the scanner. Each event records its location and results are counted per location x SKU (or barcode). Location codes themselves are not recorded and are not validated against a list.
+  - **Duplicate warning**: a barcode already scanned anywhere in the job (any device or location) makes the scanner warn with a distinct sound and message. The scan is still recorded; Undo removes it. Offline, the device checks the scans it knows; the server's answer covers all devices.
+  - **Quantity input**: off hides Qty and Edit qty on the scanner and every scan counts as 1.
+
+  | Preset | SKU resolution | Location | Duplicate warning | Quantity input |
+  | --- | --- | --- | --- | --- |
+  | Receiving count (default) | on | off | off | on |
+  | Warehouse / shelf count | on | on | off | on |
+  | Generic capture (receipts, serials) | off | off | on | off |
+
 - **Global mappings** are the default and are managed by admins. **Job mappings** apply only to one job: members manage them while the job is open, admins can correct them after it closes (with a reason), and admins can promote them to the global table.
 - A job is `open`, `paused` or `closed`. Closing a job **freezes** the resolved per-SKU results, so later mapping changes don't alter a finished count; admins can re-freeze explicitly (re-freezing uses the job's mappings and the current global mappings). Jobs can also be archived or deleted (deletions leave a tombstone so external systems can notice).
 - Events that arrive after a job was paused or closed are flagged as late and only count once a user accepts them.
@@ -104,10 +116,10 @@ Authenticate with `Authorization: Bearer <access token>` obtained from your IdP 
 | Endpoint | Purpose |
 | --- | --- |
 | `GET /api/v1/jobs` | Jobs ordered by `updatedAt` (`status`, `updatedSince`, `includeArchived`, `cursor`, `limit`) |
-| `GET /api/v1/jobs/:id` | Job info |
-| `GET /api/v1/jobs/:id/summary` | Per-SKU and unknown-barcode totals, each barcode with its resolution source (`job_mapping`, `global_mapping`, `sku_ref`); `frozen: true` for closed jobs |
+| `GET /api/v1/jobs/:id` | Job info, including its switches (`skuResolution`, `locationSwitching`, `duplicateWarning`, `quantityInput`) |
+| `GET /api/v1/jobs/:id/summary` | Per-SKU and unknown-barcode totals (`lineType` `sku`, `unknown`, or `barcode` when SKU resolution is off), each barcode with its resolution source (`job_mapping`, `global_mapping`, `sku_ref`); `location` is set per line when the job has location switching, else `null`; `frozen: true` for closed jobs |
 | `GET /api/v1/jobs/:id/mappings` | Mappings that apply only to this job |
-| `GET /api/v1/jobs/:id/events` | Raw events, ordered by server receive time |
+| `GET /api/v1/jobs/:id/events` | Raw events (with their `location`), ordered by server receive time |
 | `GET /api/v1/deletions?since=` | Tombstones for deleted jobs |
 | `GET /api/v1/mappings`, `GET /api/v1/skus` | Global barcode mappings and SKU reference list |
 | `GET /api/v1/changes?afterSeq=` | Raw change log |

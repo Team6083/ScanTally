@@ -28,7 +28,19 @@ export default function SummaryTab() {
   const { job, session } = useJobContext();
   const { data, isLoading, error } = useJobSummary(job.id);
 
+  const locationColumns: DataColumn<ResolvedSummaryLine>[] = job.locationSwitching
+    ? [{ key: 'location', header: t('console.summary.location'), cell: (l) => l.location ?? '' }]
+    : [];
+
+  // SKU resolution off: the barcode is the item, so there is no SKU, name or unknown section.
+  const barcodeColumns: DataColumn<ResolvedSummaryLine>[] = [
+    { key: 'barcode', header: t('console.fields.barcode'), priority: 'primary', cell: (l) => l.barcodes[0]?.barcode ?? '' },
+    ...locationColumns,
+    { key: 'quantity', header: t('console.fields.quantity'), numeric: true, cell: (l) => l.quantity },
+  ];
+
   const skuColumns: DataColumn<ResolvedSummaryLine>[] = [
+    ...locationColumns,
     { key: 'sku', header: t('console.fields.sku'), cell: (l) => l.sku },
     { key: 'displayName', header: t('console.fields.name'), cell: (l) => l.displayName },
     { key: 'quantity', header: t('console.fields.quantity'), cell: (l) => l.quantity },
@@ -54,6 +66,7 @@ export default function SummaryTab() {
 
   const unknownColumns: DataColumn<ResolvedSummaryLine>[] = [
     { key: 'barcode', header: t('console.fields.barcode'), priority: 'primary', cell: (l) => l.barcodes[0]?.barcode ?? '' },
+    ...locationColumns,
     {
       key: 'reason',
       header: t('console.fields.reason'),
@@ -77,6 +90,20 @@ export default function SummaryTab() {
             </Badge>
           )}
 
+          {!job.skuResolution && (
+            <Box>
+              <TitleBar title={t('console.summary.barcodeSummary')} level={3} mb={2} />
+
+              <DataTable
+                rows={data.lines}
+                columns={barcodeColumns}
+                getRowId={(l) => l.lineKey}
+                empty={<EmptyState title={t('console.summary.noScans')} icon={<LuScanBarcode />} />}
+              />
+            </Box>
+          )}
+
+          {job.skuResolution && (<>
           <Box>
             <TitleBar
               title={t('console.summary.skuSummary')}
@@ -106,6 +133,7 @@ export default function SummaryTab() {
               empty={<EmptyState title={t('console.summary.noUnknowns')} icon={<LuScanSearch />} />}
             />
           </Box>
+          </>)}
 
           <LateEventsPanel jobId={job.id} events={data.lateEvents} />
         </>
