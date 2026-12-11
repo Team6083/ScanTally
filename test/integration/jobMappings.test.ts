@@ -2,6 +2,7 @@ import { SELF, env } from 'cloudflare:test';
 import { importJWK, SignJWT } from 'jose';
 import { describe, expect, inject, it } from 'vitest';
 import { roleClaims } from './roleClaims';
+import { applyJobMappingCsvImport, createJobMapping, DuplicateJobMappingError } from '../../src/db/jobBarcodeMappings';
 import { seedJob, sessionFor, testDb, type TestSession } from './helpers';
 
 const member = () => sessionFor('member-sub', 'Member Person', [env.ALLOWED_ROLES]);
@@ -107,7 +108,23 @@ describe('job mappings: layered resolution', () => {
     const { job, token } = await seedJob({ normalizeUpcEan: true });
     const m = await member();
     await addJobMapping(m, job.id, { barcode: '012345678905', sku: 'SKU-UPC' });
-    await addJobMapping(m, job.id, { barcode: '0012345678905', sku: 'SKU-EAN' });
+    // The API no longer lets both spellings be added, so seed the second row like legacy data.
+    const now = new Date().toISOString();
+    await testDb()
+      .insertInto('job_barcode_mappings')
+      .values({
+        id: crypto.randomUUID(),
+        job_id: job.id,
+        barcode_norm: '0012345678905',
+        barcode_ean: '0012345678905',
+        sku: 'SKU-EAN',
+        note: null,
+        created_by_sub: 'legacy',
+        created_at: now,
+        updated_at: now,
+        promoted_at: null,
+      })
+      .execute();
     // Two job mappings share the EAN key with different SKUs: ambiguous, no fall-through to global.
     await addGlobal('012345678905', 'SKU-GLOBAL');
     expect(await scan(token, '012345678905')).toMatchObject({ sku: null, unknownReason: 'ambiguous' });
@@ -160,6 +177,49 @@ describe('job mappings: permissions', () => {
     const prefixed = await addJobMapping(m, job.id, { barcode: 'LOC-A1', sku: 'S' });
     expect(prefixed.status).toBe(400);
     expect((await prefixed.json<{ error: { code: string } }>()).error.code).toBe('location_prefix');
+  });
+
+  it('in a UPC/EAN job, refuses the other spelling of an already mapped barcode', async () => {
+    const { job } = await seedJob({ normalizeUpcEan: true });
+    const m = await member();
+    expect((await addJobMapping(m, job.id, { barcode: '036000291452', sku: 'S-UPC' })).status).toBe(201);
+    const res = await addJobMapping(m, job.id, { barcode: '0036000291452', sku: 'S-EAN' });
+    expect(res.status).toBe(400);
+    expect((await res.json<{ error: { code: string } }>()).error.code).toBe('duplicate_mapping');
+    const rows = await testDb().selectFrom('job_barcode_mappings').selectAll().where('job_id', '=', job.id).execute();
+    expect(rows.map((r) => r.barcode_norm)).toEqual(['036000291452']);
+  });
+
+  it('without UPC/EAN normalization, both spellings are distinct barcodes', async () => {
+    const { job } = await seedJob({ normalizeUpcEan: false });
+    const m = await member();
+    expect((await addJobMapping(m, job.id, { barcode: '036000291452', sku: 'S-UPC' })).status).toBe(201);
+    expect((await addJobMapping(m, job.id, { barcode: '0036000291452', sku: 'S-EAN' })).status).toBe(201);
+  });
+
+  it('a lost race leaves no mapping, change log row or global mapping behind', async () => {
+    const { job } = await seedJob({ normalizeUpcEan: true });
+    const db = testDb();
+    const base = { jobId: job.id, sku: 'S', note: null, createdBySub: 'sub', reason: null, now: new Date().toISOString(), mode: 'ean' as const };
+    // Both callers have already passed their route-level check; only the insert is left.
+    await createJobMapping(env.DB, db, { ...base, barcodeNorm: '036000291452', alsoGlobal: false, globalExists: false });
+    await expect(
+      createJobMapping(env.DB, db, { ...base, barcodeNorm: '0036000291452', sku: 'S2', alsoGlobal: true, globalExists: false }),
+    ).rejects.toBeInstanceOf(DuplicateJobMappingError);
+    expect(await db.selectFrom('job_barcode_mappings').selectAll().where('job_id', '=', job.id).execute()).toHaveLength(1);
+    expect(await db.selectFrom('change_log').selectAll().where('job_id', '=', job.id).where('entity_type', '=', 'job_mapping').execute()).toHaveLength(1);
+    expect(await db.selectFrom('barcode_mappings').selectAll().where('barcode_norm', '=', '0036000291452').execute()).toHaveLength(0);
+  });
+
+  it('concurrent saves of the two spellings produce exactly one mapping', async () => {
+    const { job } = await seedJob({ normalizeUpcEan: true });
+    const m = await member();
+    const results = await Promise.all([
+      addJobMapping(m, job.id, { barcode: '036000291452', sku: 'S-UPC' }),
+      addJobMapping(m, job.id, { barcode: '0036000291452', sku: 'S-EAN' }),
+    ]);
+    expect(results.map((r) => r.status).sort()).toEqual([201, 400]);
+    expect(await testDb().selectFrom('job_barcode_mappings').selectAll().where('job_id', '=', job.id).execute()).toHaveLength(1);
   });
 
   it('closed job: a member is rejected, an admin must give a reason', async () => {
@@ -239,6 +299,69 @@ describe('job mappings: CSV', () => {
 
     const exported = await (await call(m, 'GET', `/api/console/jobs/${job.id}/mappings/export.csv`)).text();
     expect(exported).toContain('7200,S-1,Blue');
+  });
+});
+
+describe('job mappings: CSV in a UPC/EAN job', () => {
+  it('rejects a row whose other spelling is already mapped or earlier in the file', async () => {
+    const { job } = await seedJob({ normalizeUpcEan: true });
+    const m = await member();
+    expect((await addJobMapping(m, job.id, { barcode: '036000291452', sku: 'S-UPC' })).status).toBe(201);
+    const csv = 'barcode,sku,note\n0036000291452,S-EAN,\n012345678905,S-1,\n0012345678905,S-2,\n';
+    const base = `/api/console/jobs/${job.id}/mappings/import`;
+    const preview = await call(m, 'POST', `${base}?dryRun=true`, csv, 'text/csv');
+    const diff = (await preview.json<{ diff: Array<{ status: string; reason?: string }> }>()).diff;
+    expect(diff.map((d) => [d.status, d.reason])).toEqual([
+      ['rejected', 'duplicate_barcode'],
+      ['add', undefined],
+      ['rejected', 'duplicate_barcode'],
+    ]);
+    expect((await call(m, 'POST', `${base}?dryRun=false`, csv, 'text/csv')).status).toBe(200);
+    const rows = await testDb().selectFrom('job_barcode_mappings').select('barcode_norm').where('job_id', '=', job.id).orderBy('barcode_norm').execute();
+    expect(rows.map((r) => r.barcode_norm)).toEqual(['012345678905', '036000291452']);
+  });
+
+  it.each([true, false])('a barcode repeated in the file: first row saved, later row rejected (normalizeUpcEan=%s)', async (normalizeUpcEan) => {
+    const { job } = await seedJob({ normalizeUpcEan });
+    const m = await member();
+    const csv = 'barcode,sku,note\n036000291452,S-1,\n036000291452,S-2,\n';
+    const base = `/api/console/jobs/${job.id}/mappings/import`;
+    type D = { diff: Array<{ status: string; rowNumber: number; reason?: string }> };
+    const preview = (await (await call(m, 'POST', `${base}?dryRun=true`, csv, 'text/csv')).json<D>()).diff;
+    expect(preview.map((d) => [d.status, d.rowNumber, d.reason])).toEqual([
+      ['add', 2, undefined],
+      ['rejected', 3, 'duplicate_barcode'],
+    ]);
+    const applied = (await (await call(m, 'POST', `${base}?dryRun=false`, csv, 'text/csv')).json<D>()).diff;
+    expect(applied.map((d) => [d.status, d.rowNumber])).toEqual([['add', 2], ['rejected', 3]]);
+    const rows = await testDb().selectFrom('job_barcode_mappings').select('sku').where('job_id', '=', job.id).execute();
+    expect(rows.map((r) => r.sku)).toEqual(['S-1']);
+  });
+
+  it('apply reports only the add that lost, by row, and does not touch the job when nothing landed', async () => {
+    const { job } = await seedJob({ normalizeUpcEan: false });
+    const db = testDb();
+    const now = () => new Date().toISOString();
+    const add = (rowNumber: number, sku: string) => ({ status: 'add' as const, rowNumber, barcodeNorm: '7300', sku, note: null });
+    // A stale diff in which two adds target one barcode: the second insert writes nothing.
+    const skipped = await applyJobMappingCsvImport(env.DB, db, job.id, [add(2, 'S-1'), add(3, 'S-2')], new Map(), 'sub', null, now(), 'norm');
+    expect([...skipped]).toEqual([3]);
+
+    const touchedAt = (await db.selectFrom('jobs').select('updated_at').where('id', '=', job.id).executeTakeFirstOrThrow()).updated_at;
+    await new Promise((r) => setTimeout(r, 5));
+    const skippedAgain = await applyJobMappingCsvImport(env.DB, db, job.id, [add(2, 'S-3')], new Map(), 'sub', null, now(), 'norm');
+    expect([...skippedAgain]).toEqual([2]);
+    const after = (await db.selectFrom('jobs').select('updated_at').where('id', '=', job.id).executeTakeFirstOrThrow()).updated_at;
+    expect(after).toBe(touchedAt);
+  });
+
+  it('keeps both spellings in a job that does not normalize', async () => {
+    const { job } = await seedJob({ normalizeUpcEan: false });
+    const m = await member();
+    const csv = 'barcode,sku,note\n036000291452,S-1,\n0036000291452,S-2,\n';
+    const res = await call(m, 'POST', `/api/console/jobs/${job.id}/mappings/import?dryRun=false`, csv, 'text/csv');
+    expect(res.status).toBe(200);
+    expect(await testDb().selectFrom('job_barcode_mappings').selectAll().where('job_id', '=', job.id).execute()).toHaveLength(2);
   });
 });
 

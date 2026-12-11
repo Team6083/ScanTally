@@ -490,6 +490,38 @@ describe('scanner SKU entry (/api/scan/mappings)', () => {
     expect(body.error.details?.sku).toBe('WCP-1');
   });
 
+  it('in a non-normalizing job, maps the UPC-A and EAN-13 spellings separately', async () => {
+    const { token } = await seedJob({ normalizeUpcEan: false });
+    await post('session', { token, deviceId: 'device-1', scannerName: 'Alice' });
+    await scanOn(token, '036000291452', 'device-1');
+    await scanOn(token, '0036000291452', 'device-1');
+    expect((await post('mappings', { token, deviceId: 'device-1', barcode: '036000291452', sku: 'WCP-1' })).status).toBe(201);
+    expect((await post('mappings', { token, deviceId: 'device-1', barcode: '0036000291452', sku: 'WCP-2' })).status).toBe(201);
+  });
+
+  it('in a UPC/EAN job, concurrent saves of both spellings leave exactly one mapping and one log row', async () => {
+    const seeded = await seedJob({ normalizeUpcEan: true });
+    const { token } = seeded;
+    await post('session', { token, deviceId: 'device-1', scannerName: 'Alice' });
+    await post('session', { token, deviceId: 'device-2', scannerName: 'Bob' });
+    await scanOn(token, '036000291452', 'device-1');
+    await scanOn(token, '0036000291452', 'device-2');
+
+    const [a, b] = await Promise.all([
+      post('mappings', { token, deviceId: 'device-1', barcode: '036000291452', sku: 'WCP-1' }),
+      post('mappings', { token, deviceId: 'device-2', barcode: '0036000291452', sku: 'am-5' }),
+    ]);
+    expect([a.status, b.status].sort()).toEqual([201, 409]);
+    const loser = a.status === 409 ? a : b;
+    expect((await loser.json<{ error: { code: string } }>()).error.code).toBe('duplicate_mapping');
+
+    const db = testDb();
+    const rows = await db.selectFrom('job_barcode_mappings').selectAll().where('job_id', '=', seeded.job.id).execute();
+    expect(rows).toHaveLength(1);
+    const log = await db.selectFrom('change_log').selectAll().where('job_id', '=', seeded.job.id).where('entity_type', '=', 'job_mapping').execute();
+    expect(log).toHaveLength(1);
+  });
+
   it('refuses a revoked device', async () => {
     const { job, token } = await joinedJob();
     await scanOn(token, '13579');

@@ -3,7 +3,8 @@
  * Pure, no I/O.
  */
 
-import { normalizeBarcode } from './normalization';
+import { normalizeBarcode, toEan13 } from './normalization';
+import { resolutionKey, type ResolutionMode } from './resolution';
 
 /** Minimal RFC4180 parser: quoted fields, doubled-quote escaping, CRLF/CR/LF line endings. */
 export function parseCsv(text: string): string[][] {
@@ -142,15 +143,28 @@ export type MappingCsvDiffRow =
       status: 'rejected';
       rowNumber: number;
       barcode: string;
-      reason: 'invalid_barcode' | 'missing_sku' | 'location_prefix';
+      reason: 'invalid_barcode' | 'missing_sku' | 'location_prefix' | 'duplicate_barcode';
     };
 
+/**
+ * Used by both the global and the job mapping import. `mode` is the resolution column of the target
+ * ('norm' for the global import). A barcode that appears more than once in a file is rejected as
+ * `duplicate_barcode` on every repeat, for adds and changes alike: the first row wins and the
+ * preview shows the repeats, rather than the last row silently overriding earlier ones. With 'ean'
+ * (a job that treats UPC-A and EAN-13 as one barcode) the other spelling counts as a repeat, and a
+ * row whose other spelling is already mapped is rejected the same way.
+ */
 export function diffMappingCsv(
   rows: MappingCsvRow[],
   existing: ExistingMapping[],
   locationPrefix: string,
+  mode: ResolutionMode = 'norm',
 ): MappingCsvDiffRow[] {
   const existingByNorm = new Map(existing.map((m) => [m.barcodeNorm, m]));
+  const keyOf = (norm: string) => resolutionKey(mode, norm, toEan13(norm));
+  const existingKeys = new Set(existing.map((m) => keyOf(m.barcodeNorm)));
+  /** Resolution keys an earlier accepted row of this file already claimed. */
+  const claimedInFile = new Set<string>();
 
   return rows.map((r): MappingCsvDiffRow => {
     if (r.sku.length === 0) {
@@ -165,6 +179,11 @@ export function diffMappingCsv(
     }
 
     const prior = existingByNorm.get(normalized.norm);
+    const key = keyOf(normalized.norm);
+    if ((!prior && existingKeys.has(key)) || claimedInFile.has(key)) {
+      return { status: 'rejected', rowNumber: r.rowNumber, barcode: r.barcode, reason: 'duplicate_barcode' };
+    }
+    claimedInFile.add(key);
     if (!prior) {
       return { status: 'add', rowNumber: r.rowNumber, barcodeNorm: normalized.norm, sku: r.sku, note: r.note };
     }
