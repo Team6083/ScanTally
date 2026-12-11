@@ -154,6 +154,19 @@ describe('location switching', () => {
     expect(summary.lines[0]?.lineKey).toBe('loc:LOC-A01|unknown:111');
   });
 
+  it('reports the location x SKU total from /mappings even when the location has stray whitespace', async () => {
+    const { token } = await seedJob({ locationSwitching: true });
+    await join(token);
+    await send(token, [scan('MAPME', { location: 'LOC-A' }), scan('MAPME', { location: 'LOC-B' }), scan('MAPME', { location: 'LOC-B' })]);
+    const res = await SELF.fetch('https://example.com/api/scan/mappings', {
+      method: 'POST',
+      headers: json,
+      body: JSON.stringify({ token, deviceId: 'dev-1', barcode: 'MAPME', sku: 'SKU-M', location: ' LOC-B\u200B\n' }),
+    });
+    expect(res.status).toBe(201);
+    expect((await res.json<{ skuTotal: number }>()).skuTotal).toBe(2);
+  });
+
   it('ignores a sent location and stores NULL when the job does not switch locations', async () => {
     const { job, token } = await seedJob();
     await join(token);

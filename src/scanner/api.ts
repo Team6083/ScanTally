@@ -49,6 +49,7 @@ export function buildEventsBody(token: string, deviceId: string, events: QueuedE
       kind: e.kind,
       barcode: e.barcode,
       quantity: e.quantity,
+      location: e.location,
       voidsEventId: e.voidsEventId,
       groupId: e.groupId,
       clientScannedAt: e.clientScannedAt,
@@ -73,10 +74,10 @@ export function getState(token: string, deviceId: string): Promise<StateResponse
   return fetch(`/api/scan/state?${params.toString()}`).then((res) => parseJsonOrThrow<StateResponse>(res));
 }
 
-export function postMapping(token: string, deviceId: string, barcode: string, sku: string): Promise<MappingResponse> {
+export function postMapping(token: string, deviceId: string, barcode: string, sku: string, location?: string): Promise<MappingResponse> {
   return fetch('/api/scan/mappings', {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ token, deviceId, barcode, sku }),
+    body: JSON.stringify({ token, deviceId, barcode, sku, location }),
   }).then((res) => parseJsonOrThrow<MappingResponse>(res));
 }

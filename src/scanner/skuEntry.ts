@@ -36,6 +36,8 @@ function vendorLabel(format: SkuFormat): string {
 export interface SkuEntryCallbacks {
   onSaved(barcode: string, result: MappingResponse): void;
   onClosed(): void;
+  /** The device's current location (location jobs), so the saved mapping's reply reports that location's total. */
+  getLocation?(): string | undefined;
 }
 
 /**
@@ -302,7 +304,7 @@ export class SkuEntryOverlay {
     }
     this.setSaving(true);
     try {
-      const result = await postMapping(this.token, this.deviceId, this.barcode, built.sku);
+      const result = await postMapping(this.token, this.deviceId, this.barcode, built.sku, this.callbacks.getLocation?.());
       this.setSaving(false);
       this.hide();
       this.callbacks.onSaved(this.barcode, result);

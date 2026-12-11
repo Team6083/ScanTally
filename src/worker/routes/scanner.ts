@@ -428,7 +428,9 @@ export const scannerRoutes = new Hono<AppBindings>()
 
     // Report how the barcode resolves now, so the scanner can show the SKU and its running total.
     const summary = await computeLiveSummary(db, job);
-    const line = findLine(summary, job, key, body.location ?? null);
+    // Same normalization as /events, so a location with stray whitespace still matches the stored line.
+    const loc = body.location === undefined ? undefined : normalizeBarcode(body.location);
+    const line = findLine(summary, job, key, loc?.ok ? loc.norm : null);
     return c.json(
       {
         id,

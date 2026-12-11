@@ -52,6 +52,12 @@ export function playUnknownSound(): void {
   tone(1000, 140, 90);
 }
 
+/** Two descending mid tones: distinct from known (one high), unknown (two equal) and rejected (one low long). */
+export function playWarningSound(): void {
+  tone(1300, 0, 120);
+  tone(750, 160, 160);
+}
+
 export function playRejectedSound(): void {
   tone(280, 0, 380);
 }
