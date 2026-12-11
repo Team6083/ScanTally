@@ -24,7 +24,7 @@ export default function EventsTab() {
     [events],
   );
 
-  const columns: DataColumn<ScanEventRow>[] = [
+  const baseColumns: DataColumn<ScanEventRow>[] = [
     {
       key: 'id',
       header: t('console.events.columns.id'),
@@ -76,6 +76,16 @@ export default function EventsTab() {
         ) : null,
     },
   ];
+
+  // DataTable has no row-level props, so dim a voided row by dimming each of its cells.
+  const columns = baseColumns.map((col) => ({
+    ...col,
+    cell: (e: ScanEventRow) => {
+      const content = col.cell(e);
+      const empty = content === null || content === undefined || content === false || content === '';
+      return voidedIds.has(e.id) && !empty ? <Box opacity={0.6}>{content}</Box> : content;
+    },
+  }));
 
   return (
     <>
