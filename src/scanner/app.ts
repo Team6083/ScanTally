@@ -3,8 +3,10 @@ import { getOrCreateDeviceId, getScannerName, hasEnterSuffix, setEnterSuffix, se
 import { getQueue } from './lib/queue';
 import type { Queue } from './lib/queue';
 import { uuidV4 } from './lib/uuid';
-import { playKnownSound, playRejectedSound, playUnknownSound, unlockAudio } from './lib/audio';
-import { vibrateKnown, vibrateRejected, vibrateUnknown } from './lib/vibrate';
+import { playKnownSound, playRejectedSound, playUnknownSound, playWarningSound, unlockAudio } from './lib/audio';
+import { vibrateKnown, vibrateRejected, vibrateUnknown, vibrateWarning } from './lib/vibrate';
+import { KnownScans, parseLocationCode, scanKey } from './switches';
+import type { JobSwitches } from './switches';
 import { applyStaticTranslations, initI18n, t } from './i18n';
 import { applyEventResult, findLastUndoableScan, markRequeued, resolveUndoTarget } from './recent';
 import type { LocalRecentEntry } from './recent';
@@ -18,6 +20,16 @@ import type { EventResult, JobStatus, MappingResponse, QueuedEvent, Resolution, 
 const UNDO_CONFIRM_WINDOW_MS = 4000;
 const RECENT_MAP_LIMIT = 50;
 const SCAN_DEBOUNCE_MS = 100;
+const LOCATION_STORAGE_PREFIX = 'scantally.location.';
+
+const DEFAULT_SWITCHES: JobSwitches = {
+  normalizeUpcEan: false,
+  skuResolution: true,
+  locationSwitching: false,
+  duplicateWarning: false,
+  quantityInput: true,
+  locationPrefix: '',
+};
 
 function el<T extends HTMLElement = HTMLElement>(id: string): T {
   const found = document.getElementById(id);
@@ -85,6 +97,14 @@ class ScannerApp {
 
   private readonly recentMap = new Map<string, LocalRecentEntry>();
 
+  private switches: JobSwitches = DEFAULT_SWITCHES;
+  private jobId = '';
+  /** The device's current location (location jobs); kept in localStorage per job so a reload keeps it. */
+  private currentLocation: string | null = null;
+  private readonly knownScans = new KnownScans();
+  /** Scans the device already warned about at submit time, so the server verdict does not warn twice. */
+  private readonly warnedIds = new Set<string>();
+
   async init(): Promise<void> {
     initI18n();
     applyStaticTranslations();
@@ -102,6 +122,7 @@ class ScannerApp {
         this.overlayOpen = false;
         ui.focusScanInput();
       },
+      getLocation: () => (this.switches.locationSwitching ? (this.currentLocation ?? undefined) : undefined),
     });
     this.wireStaticControls();
 
@@ -122,6 +143,9 @@ class ScannerApp {
     try {
       const session = await this.joinWithRetry();
       this.jobStatus = session.status;
+      this.jobId = session.jobId;
+      this.currentLocation = this.loadLocation();
+      this.applySwitches(session);
       ui.setBanner(session.jobName, session.status);
     } catch {
       ui.showFullScreenMessage(t('scanner.rejectedSession'));
@@ -166,6 +190,36 @@ class ScannerApp {
     this.syncLoop.start();
     this.poller.start();
     ui.focusScanInput();
+  }
+
+  private loadLocation(): string | null {
+    try {
+      return window.localStorage.getItem(LOCATION_STORAGE_PREFIX + this.jobId);
+    } catch {
+      return null;
+    }
+  }
+
+  private saveLocation(location: string): void {
+    try {
+      window.localStorage.setItem(LOCATION_STORAGE_PREFIX + this.jobId, location);
+    } catch {
+      // Best effort: the location still holds for this page's lifetime.
+    }
+  }
+
+  /** The server's switches (session, and every poll so a prefix change reaches devices) shape the UI. */
+  private applySwitches(next: JobSwitches): void {
+    this.switches = {
+      normalizeUpcEan: next.normalizeUpcEan,
+      skuResolution: next.skuResolution,
+      locationSwitching: next.locationSwitching,
+      duplicateWarning: next.duplicateWarning,
+      quantityInput: next.quantityInput,
+      locationPrefix: next.locationPrefix,
+    };
+    ui.setQuantityControlsVisible(this.switches.quantityInput);
+    ui.setLocationBar(this.switches.locationSwitching, this.currentLocation);
   }
 
   private async joinWithRetry() {
@@ -416,11 +470,38 @@ class ScannerApp {
   private submitScan(barcode: string): void {
     if (this.terminated || !this.queue || !this.syncLoop) return;
     unlockAudio();
+
+    // Location codes only move the device's current location; they are never sent to the server, and
+    // work while the job is paused or closed. The pending quantity survives them.
+    if (this.switches.locationSwitching) {
+      const location = parseLocationCode(barcode, this.switches.locationPrefix);
+      if (location !== null) {
+        this.currentLocation = location;
+        this.saveLocation(location);
+        ui.setLocationBar(true, location);
+        ui.showFeedback('known', t('scanner.feedback.locationSet'), location, '');
+        playKnownSound();
+        vibrateKnown();
+        ui.focusScanInput();
+        return;
+      }
+    }
     if (this.rejectIfJobLocked(barcode)) return;
+    if (this.switches.locationSwitching && this.currentLocation === null) {
+      ui.showFeedback('rejected', t('scanner.feedback.locationRequired'), barcode, '');
+      playRejectedSound();
+      vibrateRejected();
+      ui.focusScanInput();
+      return;
+    }
 
     const id = uuidV4();
     const now = new Date().toISOString();
-    const quantity = this.pendingQuantity ?? 1;
+    const quantity = this.switches.quantityInput ? (this.pendingQuantity ?? 1) : 1;
+    const location = this.switches.locationSwitching ? this.currentLocation : null;
+    const key = this.switches.duplicateWarning ? scanKey(barcode, this.switches.normalizeUpcEan) : null;
+    const knownDuplicate = key !== null && this.knownScans.has(key);
+    if (key !== null) this.knownScans.add(id, key);
 
     this.recentMap.set(id, {
       id,
@@ -432,16 +513,23 @@ class ScannerApp {
       resolution: null,
       skuTotal: null,
       voided: false,
+      location,
     });
     this.trimRecentMap();
     this.lastFeedbackEventId = id;
     this.pendingQuantity = null;
     ui.setQtyPending(null);
-    ui.showFeedback('queued', t('scanner.feedback.queued'), barcode, '');
+    if (knownDuplicate) {
+      this.warnedIds.add(id);
+      this.showAlreadyScanned(barcode, location);
+    } else {
+      ui.showFeedback('queued', t('scanner.feedback.queued'), barcode, '');
+    }
     this.renderRecent();
     this.updateUndoButton();
 
     const queued: QueuedEvent = { id, token: this.token, kind: 'scan', barcode, quantity, clientScannedAt: now, enqueuedAt: now };
+    if (location !== null) queued.location = location;
     void this.queue.enqueue(queued).then(() => this.syncLoop?.notifyNewItem());
     ui.focusScanInput();
   }
@@ -493,6 +581,11 @@ class ScannerApp {
     if (this.rejectIfJobLocked(target.barcode ?? '')) return;
     unlockAudio();
     target.voided = true;
+    this.knownScans.remove(target.id);
+    // The panel may still show this scan (e.g. an "Already scanned" warning), and its server result
+    // may not have arrived yet: replace it now and stop that result from bringing the old verdict back.
+    if (this.lastFeedbackEventId === target.id) this.lastFeedbackEventId = null;
+    ui.showFeedback('queued', t('scanner.feedback.undone'), target.barcode ?? '', '');
 
     const id = uuidV4();
     const now = new Date().toISOString();
@@ -537,6 +630,7 @@ class ScannerApp {
     if (this.rejectIfJobLocked(target.barcode ?? '')) return;
     unlockAudio();
     target.voided = true;
+    this.knownScans.remove(target.id);
 
     const groupId = uuidV4();
     const voidId = uuidV4();
@@ -565,7 +659,10 @@ class ScannerApp {
       resolution: null,
       skuTotal: null,
       voided: false,
+      location: target.location,
     });
+    const editKey = this.switches.duplicateWarning && target.barcode ? scanKey(target.barcode, this.switches.normalizeUpcEan) : null;
+    if (editKey !== null) this.knownScans.add(scanId, editKey);
     this.lastFeedbackEventId = scanId;
 
     this.trimRecentMap();
@@ -592,6 +689,7 @@ class ScannerApp {
       clientScannedAt: scanNow,
       enqueuedAt: scanNow,
     };
+    if (target.location) scanEvent.location = target.location;
     // One write for both events: they must reach the server together or not at all.
     void this.queue.enqueueMany([voidEvent, scanEvent]).then(() => this.syncLoop?.notifyNewItem());
   }
@@ -610,6 +708,7 @@ class ScannerApp {
     const entry = this.recentMap.get(event.id);
     // Also drops the strike-through of a rejected void and restores it when a retried void is stored.
     applyEventResult(this.recentMap, event, result);
+    if (result.result === 'rejected') this.knownScans.remove(event.id);
     if (event.id === this.lastFeedbackEventId && entry) {
       this.applyFeedback(entry);
       this.lastFeedbackEventId = null;
@@ -620,10 +719,19 @@ class ScannerApp {
 
   private onState(state: StateResponse): void {
     this.jobStatus = state.status;
+    this.applySwitches(state);
     ui.setBanner(state.jobName, state.status);
     if (state.status !== 'open') ui.setEnterSkuButton(false);
 
     for (const e of state.recentEvents) {
+      // A local undo whose void has not reached the server yet: the poll does not know about it, so
+      // keep the scan voided (a rejected void already cleared this flag in applyEventResult).
+      const voided = e.voided || this.recentMap.get(e.id)?.voided === true;
+      if (e.kind === 'scan' && this.switches.duplicateWarning) {
+        const key = e.barcode ? scanKey(e.barcode, this.switches.normalizeUpcEan) : null;
+        if (key !== null && !voided) this.knownScans.add(e.id, key);
+        else this.knownScans.remove(e.id);
+      }
       this.recentMap.set(e.id, {
         id: e.id,
         kind: e.kind,
@@ -633,7 +741,8 @@ class ScannerApp {
         status: 'inserted',
         resolution: e.resolution,
         skuTotal: e.skuTotal,
-        voided: e.voided,
+        voided,
+        location: e.location,
       });
       if (e.id === this.lastFeedbackEventId) {
         this.applyFeedback(this.recentMap.get(e.id)!);
@@ -720,6 +829,22 @@ class ScannerApp {
       vibrateRejected();
       return;
     }
+    if (this.warnedIds.has(entry.id)) return; // already warned at submit time
+    if (entry.alreadyScanned && this.switches.duplicateWarning) {
+      this.showAlreadyScanned(entry.barcode ?? '', entry.location ?? null);
+      return;
+    }
+    if (!this.switches.skuResolution) {
+      ui.showFeedback(
+        'known',
+        entry.location ? t('scanner.feedback.scannedAt', { location: entry.location }) : t('scanner.feedback.scanned'),
+        entry.barcode ?? '',
+        entry.skuTotal != null ? t('scanner.feedback.barcodeDetail', { total: entry.skuTotal }) : '',
+      );
+      playKnownSound();
+      vibrateKnown();
+      return;
+    }
     const r = entry.resolution;
     if (!r || !r.sku) {
       ui.showFeedback(
@@ -730,7 +855,7 @@ class ScannerApp {
       );
       playUnknownSound();
       vibrateUnknown();
-      if (entry.barcode && this.jobStatus === 'open') {
+      if (entry.barcode && this.jobStatus === 'open' && this.switches.skuResolution) {
         this.skuTargetBarcode = entry.barcode;
         ui.setEnterSkuButton(true);
       }
@@ -744,6 +869,17 @@ class ScannerApp {
     );
     playKnownSound();
     vibrateKnown();
+  }
+
+  private showAlreadyScanned(barcode: string, location: string | null): void {
+    ui.showFeedback(
+      'warning',
+      t('scanner.feedback.alreadyScanned'),
+      location ? `${barcode} · ${location}` : barcode,
+      t('scanner.feedback.alreadyScannedHint'),
+    );
+    playWarningSound();
+    vibrateWarning();
   }
 
   private trimRecentMap(): void {
@@ -773,6 +909,8 @@ class ScannerApp {
       label = t('scanner.recent.failed', { barcode: e.barcode ?? '' });
     } else if (e.status === 'rejected') {
       label = t('scanner.recent.rejected', { barcode: e.barcode ?? '' });
+    } else if (!this.switches.skuResolution) {
+      label = e.barcode ?? '';
     } else if (e.resolution && e.resolution.sku) {
       label = e.resolution.name ? `${e.resolution.sku} ${e.resolution.name}` : e.resolution.sku;
     } else if (e.barcode && !e.voided && this.jobStatus === 'open') {

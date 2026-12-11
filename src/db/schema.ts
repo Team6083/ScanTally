@@ -6,6 +6,10 @@ export interface JobsTable {
   description: string | null;
   status: 'open' | 'paused' | 'closed';
   normalize_upc_ean: number;
+  sku_resolution: number;
+  location_switching: number;
+  duplicate_warning: number;
+  quantity_input: number;
   token_hash: string;
   token_enc: string;
   token_version: number;
@@ -53,7 +57,7 @@ export interface ScanEventsTable {
   group_id: string | null;
 }
 
-export type ResultLineType = 'sku' | 'unknown';
+export type ResultLineType = 'sku' | 'unknown' | 'barcode';
 export type UnknownReason = 'unmapped' | 'ambiguous';
 
 export interface JobResultLinesTable {
@@ -66,6 +70,7 @@ export interface JobResultLinesTable {
   barcodes: string;
   unknown_reason: UnknownReason | null;
   frozen_at: string;
+  location: string | null;
 }
 
 export interface BarcodeMappingsTable {

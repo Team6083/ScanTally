@@ -26,6 +26,10 @@ const jobSchema = z
     description: z.string().nullable(),
     status: z.enum(['open', 'paused', 'closed']),
     normalizeUpcEan: z.boolean(),
+    skuResolution: z.boolean().describe('false: the barcode is the item and summary lines have lineType "barcode"'),
+    locationSwitching: z.boolean().describe('true: summary lines are grouped by location and events carry a location'),
+    duplicateWarning: z.boolean().describe('true: the scanner warns about a barcode already scanned in the job (informational; every scan is still recorded)'),
+    quantityInput: z.boolean().describe('false: every scan counts as 1'),
     archived: z.boolean(),
     createdAt: z.string(),
     updatedAt: z.string(),
@@ -38,7 +42,8 @@ const resolutionSourceSchema = z.enum(['job_mapping', 'global_mapping', 'sku_ref
 const summaryLineSchema = z
   .object({
     lineKey: z.string(),
-    lineType: z.enum(['sku', 'unknown']),
+    lineType: z.enum(['sku', 'unknown', 'barcode']).describe('"barcode" lines (one per barcode) appear only in jobs with skuResolution false'),
+    location: z.string().nullable().describe('Location code of a location x line row; null unless the job has locationSwitching'),
     sku: z.string().nullable(),
     displayName: z.string(),
     quantity: z.number(),
@@ -65,6 +70,7 @@ const eventSchema = z
     serverReceivedAt: z.string(),
     late: z.boolean(),
     lateDecision: z.enum(['accepted', 'rejected']).nullable(),
+    location: z.string().nullable().describe('Location code the event was recorded at; null unless the job has locationSwitching'),
   })
   .openapi('ScanEvent');
 
@@ -118,6 +124,10 @@ function jobDto(job: JobsTable) {
     description: job.description,
     status: job.status,
     normalizeUpcEan: job.normalize_upc_ean === 1,
+    skuResolution: job.sku_resolution === 1,
+    locationSwitching: job.location_switching === 1,
+    duplicateWarning: job.duplicate_warning === 1,
+    quantityInput: job.quantity_input === 1,
     archived: job.archived === 1,
     createdAt: job.created_at,
     updatedAt: job.updated_at,
@@ -169,7 +179,7 @@ const getSummaryRoute = createRoute({
   responses: {
     200: {
       content: { 'application/json': { schema: z.object({ frozen: z.boolean(), lines: z.array(summaryLineSchema) }) } },
-      description: 'Per-SKU and unknown lines; each barcode carries the layer that resolved it',
+      description: 'Per-SKU, per-barcode and unknown lines (per location when the job has locationSwitching); each barcode carries the layer that resolved it',
     },
     404: { content: { 'application/json': { schema: errorSchema } }, description: 'Job not found' },
     ...authResponses,
@@ -284,7 +294,7 @@ export const externalRoutes = externalApp
     const lines =
       job.status === 'closed'
         ? (await getFrozenLines(db, job.id)).map(frozenLineToSummary)
-        : await computeLiveSummary(db, job.id, job.normalize_upc_ean === 1);
+        : await computeLiveSummary(db, job);
     return c.json({ frozen: job.status === 'closed', lines }, 200);
   })
   .openapi(getJobMappingsRoute, async (c) => {
@@ -333,6 +343,7 @@ export const externalRoutes = externalApp
         serverReceivedAt: e.server_received_at,
         late: e.late === 1,
         lateDecision: e.late_decision,
+        location: e.location,
       })),
       nextCursor,
     }, 200);

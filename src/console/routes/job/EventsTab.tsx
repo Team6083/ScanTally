@@ -58,6 +58,9 @@ export default function EventsTab() {
       cell: (e) => <Text textDecoration={voidedIds.has(e.id) ? 'line-through' : undefined}>{e.barcode_raw}</Text>,
     },
     { key: 'qty', header: t('console.events.columns.qty'), numeric: true, cell: (e) => e.quantity ?? '—' },
+    ...(job.locationSwitching
+      ? [{ key: 'location', header: t('console.events.columns.location'), cell: (e: ScanEventRow) => e.location ?? '—' }]
+      : []),
     {
       key: 'device',
       header: t('console.events.columns.device'),

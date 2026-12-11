@@ -27,6 +27,10 @@ export interface JobDto {
   description: string | null;
   status: JobStatus;
   normalizeUpcEan: boolean;
+  skuResolution: boolean;
+  locationSwitching: boolean;
+  duplicateWarning: boolean;
+  quantityInput: boolean;
   archived: boolean;
   createdBySub: string;
   createdByName: string;
@@ -150,7 +154,7 @@ export interface CsvImportResponse<Diff> {
   diff: Diff[];
 }
 
-export type CreateJobBody = z.infer<typeof createJobBody>;
+export type CreateJobBody = z.input<typeof createJobBody>;
 export type PatchJobBody = z.infer<typeof patchJobBody>;
 export type CorrectionBody = z.infer<typeof correctionBody>;
 export type MappingCreateBody = z.infer<typeof mappingCreateBody>;

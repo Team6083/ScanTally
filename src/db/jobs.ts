@@ -62,6 +62,11 @@ export interface NewJobParams {
   name: string;
   description: string | null;
   normalizeUpcEan: boolean;
+  /** Feature switches, fixed after creation. Default to the Receiving count preset. */
+  skuResolution?: boolean;
+  locationSwitching?: boolean;
+  duplicateWarning?: boolean;
+  quantityInput?: boolean;
   createdBySub: string;
   createdByName: string;
   tokenEncKey: string;
@@ -84,6 +89,10 @@ export async function createJob(d1: D1Database, db: Db, params: NewJobParams): P
     description: params.description,
     status: 'open',
     normalize_upc_ean: params.normalizeUpcEan ? 1 : 0,
+    sku_resolution: (params.skuResolution ?? true) ? 1 : 0,
+    location_switching: (params.locationSwitching ?? false) ? 1 : 0,
+    duplicate_warning: (params.duplicateWarning ?? false) ? 1 : 0,
+    quantity_input: (params.quantityInput ?? true) ? 1 : 0,
     token_hash: tokenHash,
     token_enc: tokenEnc,
     token_version: 1,

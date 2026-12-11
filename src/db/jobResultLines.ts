@@ -19,6 +19,7 @@ export function freezeLinesQueries(db: Db, jobId: string, lines: ResolvedSummary
           quantity: l.quantity,
           barcodes: JSON.stringify(l.barcodes),
           unknown_reason: l.unknownReason,
+          location: l.location,
           frozen_at: frozenAt,
         })
         .compile(),
@@ -34,6 +35,7 @@ export function frozenLineToSummary(row: JobResultLinesTable): ResolvedSummaryLi
   return {
     lineKey: row.line_key,
     lineType: row.line_type,
+    location: row.location,
     sku: row.sku,
     displayName: row.display_name ?? '',
     quantity: row.quantity,

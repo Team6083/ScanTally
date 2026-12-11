@@ -3,7 +3,7 @@ import { useTranslation } from 'react-i18next';
 import { useNavigate } from 'react-router-dom';
 
 
-import { Button, ButtonGroup, Card, HStack, Stack, Switch, Text } from '@chakra-ui/react';
+import { Badge, Button, ButtonGroup, Card, HStack, Stack, Switch, Text } from '@chakra-ui/react';
 import { TitleBar } from '@team6083/ui';
 
 import ConfirmDialog from '../../components/ConfirmDialog';
@@ -17,6 +17,7 @@ import {
   usePauseJob,
   useResumeJob,
 } from '../../hooks/useJobs';
+import { matchPreset } from '../../jobPresets';
 import { useJobContext } from './useJobContext';
 
 export default function StatusTab() {
@@ -77,6 +78,27 @@ export default function StatusTab() {
         }
         onConfirm={() => close.mutate(undefined, { onSuccess: () => setCloseConfirmOpen(false) })}
       />
+    </Stack>
+
+    <Stack gap={2}>
+      <TitleBar title={t('console.statusTab.switchesHeading')} level={3} />
+
+      <HStack wrap="wrap" gap={2}>
+        <Badge colorPalette="blue">
+          {(() => {
+            const preset = matchPreset(job);
+            return preset ? t(`console.jobs.presets.${preset}.name`) : t('console.jobs.presets.custom');
+          })()}
+        </Badge>
+        {(['skuResolution', 'locationSwitching', 'duplicateWarning', 'quantityInput'] as const).map((key) => (
+          <Badge key={key} colorPalette={job[key] ? 'green' : 'gray'} variant={job[key] ? 'solid' : 'outline'}>
+            {t(`console.jobs.switches.${key}`)}: {job[key] ? t('console.statusTab.switchOn') : t('console.statusTab.switchOff')}
+          </Badge>
+        ))}
+      </HStack>
+      <Text fontSize="sm" color="fg.muted">
+        {t('console.statusTab.switchesFixed')}
+      </Text>
     </Stack>
 
     <Stack gap={2}>

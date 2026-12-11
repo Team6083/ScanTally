@@ -1,12 +1,13 @@
+import type { JobSwitches } from './switches';
+
 /** Shapes returned by src/worker/routes/scanner.ts. Kept separate from shared/schemas since those are input schemas. */
 
 export type JobStatus = 'open' | 'paused' | 'closed';
 
-export interface SessionResponse {
+export interface SessionResponse extends JobSwitches {
   jobId: string;
   jobName: string;
   status: JobStatus;
-  normalizeUpcEan: boolean;
   serverTime: string;
 }
 
@@ -23,6 +24,8 @@ export interface EventResult {
   late?: boolean;
   resolution?: Resolution | null;
   skuTotal?: number | null;
+  /** Server verdict of the duplicate warning: an earlier live scan of this barcode exists in the job. */
+  alreadyScanned?: boolean;
 }
 
 export interface EventsResponse {
@@ -34,6 +37,7 @@ export interface RecentEvent {
   kind: 'scan' | 'void';
   barcode: string | null;
   quantity: number | null;
+  location: string | null;
   voided: boolean;
   late: boolean;
   lateDecision: 'accepted' | 'rejected' | null;
@@ -42,11 +46,10 @@ export interface RecentEvent {
   skuTotal: number | null;
 }
 
-export interface StateResponse {
+export interface StateResponse extends JobSwitches {
   jobId: string;
   jobName: string;
   status: JobStatus;
-  normalizeUpcEan: boolean;
   serverTime: string;
   recentEvents: RecentEvent[];
 }
@@ -79,6 +82,8 @@ export interface QueuedEvent {
   kind: 'scan' | 'void';
   barcode?: string;
   quantity?: number;
+  /** Location the device was at when it scanned (location jobs only). */
+  location?: string;
   voidsEventId?: string;
   /** Events sharing a groupId are delivered and acknowledged as one unit (Edit qty: void + new scan). */
   groupId?: string;
@@ -88,4 +93,4 @@ export interface QueuedEvent {
   failure?: FailureInfo;
 }
 
-export type FeedbackKind = 'known' | 'unknown' | 'rejected' | 'queued';
+export type FeedbackKind = 'known' | 'unknown' | 'rejected' | 'queued' | 'warning';

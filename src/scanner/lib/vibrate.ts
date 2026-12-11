@@ -12,6 +12,10 @@ export function vibrateUnknown(): void {
   vibrate([60, 80, 60]);
 }
 
+export function vibrateWarning(): void {
+  vibrate([120, 60, 120, 60, 120]);
+}
+
 export function vibrateRejected(): void {
   vibrate(300);
 }

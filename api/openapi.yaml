@@ -27,6 +27,21 @@ components:
             - closed
         normalizeUpcEan:
           type: boolean
+        skuResolution:
+          type: boolean
+          description: 'false: the barcode is the item and summary lines have lineType
+            "barcode"'
+        locationSwitching:
+          type: boolean
+          description: "true: summary lines are grouped by location and events carry a
+            location"
+        duplicateWarning:
+          type: boolean
+          description: "true: the scanner warns about a barcode already scanned in the job
+            (informational; every scan is still recorded)"
+        quantityInput:
+          type: boolean
+          description: "false: every scan counts as 1"
         archived:
           type: boolean
         createdAt:
@@ -43,6 +58,10 @@ components:
         - description
         - status
         - normalizeUpcEan
+        - skuResolution
+        - locationSwitching
+        - duplicateWarning
+        - quantityInput
         - archived
         - createdAt
         - updatedAt
@@ -75,6 +94,15 @@ components:
           enum:
             - sku
             - unknown
+            - barcode
+          description: '"barcode" lines (one per barcode) appear only in jobs with
+            skuResolution false'
+        location:
+          type:
+            - string
+            - "null"
+          description: Location code of a location x line row; null unless the job has
+            locationSwitching
         sku:
           type:
             - string
@@ -106,6 +134,7 @@ components:
       required:
         - lineKey
         - lineType
+        - location
         - sku
         - displayName
         - quantity
@@ -220,6 +249,12 @@ components:
             - accepted
             - rejected
             - null
+        location:
+          type:
+            - string
+            - "null"
+          description: Location code the event was recorded at; null unless the job has
+            locationSwitching
       required:
         - id
         - kind
@@ -237,6 +272,7 @@ components:
         - serverReceivedAt
         - late
         - lateDecision
+        - location
     Deletion:
       type: object
       properties:
@@ -425,8 +461,9 @@ paths:
           in: path
       responses:
         "200":
-          description: Per-SKU and unknown lines; each barcode carries the layer that
-            resolved it
+          description: Per-SKU, per-barcode and unknown lines (per location when the job
+            has locationSwitching); each barcode carries the layer that resolved
+            it
           content:
             application/json:
               schema:

@@ -6,11 +6,13 @@ import { hashToken } from '../../auth/scannerToken';
 import { getJobByTokenHash } from '../../db/jobs';
 import { getDevice, touchDeviceLastSeen, upsertDeviceOnJoin } from '../../db/jobDevices';
 import { insertScanEvents, lastEventsForDevice, lastNonVoidedScanForDevice, listAllEvents } from '../../db/scanEvents';
-import { computeLiveSummary } from '../../db/summary';
+import { computeLiveSummary, type ResolvedSummaryLine } from '../../db/summary';
+import { getLocationPrefix } from '../../db/settings';
+import { findAlreadyScanned } from '../../domain/duplicates';
 import { createJobMapping, DuplicateJobMappingError, jobMappingsMatchingKeys } from '../../db/jobBarcodeMappings';
 import { mappingsMatchingKeys } from '../../db/barcodeMappings';
 import { existingSkuSet } from '../../db/skuRefs';
-import { checkMappingBarcode, SCANNER_ACTOR_PREFIX } from '../mappingBarcode';
+import { assertSkuResolutionOn, checkMappingBarcode, SCANNER_ACTOR_PREFIX } from '../mappingBarcode';
 import { normalizeBarcode, toEan13 } from '../../domain/normalization';
 import { isLateArrival } from '../../domain/lifecycle';
 import { resolutionKey, resolutionMode, resolveBarcode } from '../../domain/resolution';
@@ -51,7 +53,7 @@ export const scannerRoutes = new Hono<AppBindings>()
       jobId: job.id,
       jobName: job.name,
       status: job.status,
-      normalizeUpcEan: job.normalize_upc_ean === 1,
+      ...(await jobSwitches(db, job)),
       serverTime: now,
     });
   })
@@ -118,6 +120,11 @@ export const scannerRoutes = new Hono<AppBindings>()
         rejected.push({ id: input.id, reason: 'group_id_conflict' });
         continue;
       }
+      // Without quantity input every scan counts 1 and there is nothing to edit, so Edit qty groups are refused outright.
+      if (input.groupId && job.quantity_input !== 1) {
+        rejected.push({ id: input.id, reason: 'quantity_input_off' });
+        continue;
+      }
       if (input.kind === 'scan') {
         if (!input.barcode) {
           rejected.push({ id: input.id, reason: 'missing_barcode' });
@@ -129,9 +136,19 @@ export const scannerRoutes = new Hono<AppBindings>()
           continue;
         }
         const quantity = input.quantity ?? 1;
-        if (quantity < MIN_QUANTITY || quantity > MAX_QUANTITY) {
+        if (quantity < MIN_QUANTITY || quantity > MAX_QUANTITY || (job.quantity_input !== 1 && quantity !== 1)) {
           rejected.push({ id: input.id, reason: 'invalid_quantity' });
           continue;
+        }
+        // The location is only meaningful (and only kept) for jobs that switch locations.
+        let location: string | null = null;
+        if (job.location_switching === 1) {
+          const loc = input.location === undefined ? undefined : normalizeBarcode(input.location);
+          if (!loc?.ok) {
+            rejected.push({ id: input.id, reason: 'location_required' });
+            continue;
+          }
+          location = loc.norm;
         }
         toInsert.push({
           input,
@@ -143,6 +160,7 @@ export const scannerRoutes = new Hono<AppBindings>()
             barcodeEan: normalized.ean,
             quantity,
             voidsEventId: null,
+            location,
             deviceId: body.deviceId,
             scannerName: device?.scanner_name ?? null,
             actorSub: null,
@@ -165,7 +183,7 @@ export const scannerRoutes = new Hono<AppBindings>()
           ? toInsert.find((t) => t.input.id === input.voidsEventId)?.row
           : undefined;
         const targetRow = target
-          ? { barcodeRaw: target.barcode_raw, barcodeNorm: target.barcode_norm, barcodeEan: target.barcode_ean }
+          ? { barcodeRaw: target.barcode_raw, barcodeNorm: target.barcode_norm, barcodeEan: target.barcode_ean, location: target.location }
           : targetInRequest;
         if (!targetRow) {
           rejected.push({ id: input.id, reason: 'void_target_not_found' });
@@ -182,6 +200,7 @@ export const scannerRoutes = new Hono<AppBindings>()
             barcodeEan: targetRow.barcodeEan,
             quantity: null,
             voidsEventId: input.voidsEventId,
+            location: targetRow.location,
             deviceId: body.deviceId,
             scannerName: device?.scanner_name ?? null,
             actorSub: null,
@@ -237,8 +256,22 @@ export const scannerRoutes = new Hono<AppBindings>()
       if (!members.every((m) => insertedById.get(m.id))) for (const m of members) insertedById.set(m.id, false);
     }
     const mode = resolutionMode(job.normalize_upc_ean === 1);
-    const summary = toInsert.length > 0 ? await computeLiveSummary(db, job.id, job.normalize_upc_ean === 1) : [];
-    const summaryByLineKey = new Map(summary.map((l) => [l.lineKey, l]));
+    // One read of the job's events serves both the summary and the duplicate check.
+    const allEvents = toInsert.length > 0 ? await listAllEvents(db, job.id) : [];
+    const summary = toInsert.length > 0 ? await computeLiveSummary(db, job, allEvents) : [];
+    const alreadyScanned =
+      job.duplicate_warning === 1
+        ? findAlreadyScanned(
+            allEvents.map((e) => ({
+              id: e.id,
+              kind: e.kind,
+              key: resolutionKey(mode, e.barcode_norm, e.barcode_ean),
+              late: e.late === 1,
+              lateDecision: e.late_decision,
+              voidsEventId: e.voids_event_id,
+            })),
+          )
+        : new Set<string>();
 
     const results = body.events.map((input) => {
       const rejection = rejected.find((r) => r.id === input.id);
@@ -253,21 +286,15 @@ export const scannerRoutes = new Hono<AppBindings>()
       }
 
       const key = resolutionKey(mode, entry.row.barcodeNorm, entry.row.barcodeEan);
-      const resolvedLine = [...summaryByLineKey.values()].find((l) => l.barcodes.some((b) => b.barcode === key));
+      const resolvedLine = findLine(summary, job, key, entry.row.location ?? null);
 
       return {
         id: input.id,
         result: wasInserted ? ('inserted' as const) : ('duplicate' as const),
         late,
-        resolution: resolvedLine
-          ? {
-              sku: resolvedLine.sku,
-              name: resolvedLine.displayName,
-              unknownReason: resolvedLine.unknownReason,
-              source: lineSource(resolvedLine, key),
-            }
-          : null,
+        resolution: resolvedLine ? resolutionOf(resolvedLine, key) : null,
         skuTotal: resolvedLine ? resolvedLine.quantity : null,
+        alreadyScanned: alreadyScanned.has(input.id),
       };
     });
 
@@ -290,21 +317,22 @@ export const scannerRoutes = new Hono<AppBindings>()
     const voidedIds = new Set(allVoids.map((e) => e.voids_event_id).filter((v): v is string => v !== null));
 
     const mode = resolutionMode(job.normalize_upc_ean === 1);
-    const summary = await computeLiveSummary(db, job.id, job.normalize_upc_ean === 1);
+    const summary = await computeLiveSummary(db, job);
 
     const recentEvents = recent.map((e) => {
       const key = resolutionKey(mode, e.barcode_norm, e.barcode_ean);
-      const line = summary.find((l) => l.barcodes.some((b) => b.barcode === key));
+      const line = findLine(summary, job, key, e.location);
       return {
         id: e.id,
         kind: e.kind,
         barcode: e.barcode_raw,
         quantity: e.quantity,
+        location: e.location,
         voided: voidedIds.has(e.id),
         late: e.late === 1,
         lateDecision: e.late_decision,
         clientScannedAt: e.client_scanned_at,
-        resolution: line ? { sku: line.sku, name: line.displayName, unknownReason: line.unknownReason, source: lineSource(line, key) } : null,
+        resolution: line ? resolutionOf(line, key) : null,
         skuTotal: line ? line.quantity : null,
       };
     });
@@ -313,7 +341,7 @@ export const scannerRoutes = new Hono<AppBindings>()
       jobId: job.id,
       jobName: job.name,
       status: job.status,
-      normalizeUpcEan: job.normalize_upc_ean === 1,
+      ...(await jobSwitches(db, job)),
       serverTime: new Date().toISOString(),
       recentEvents,
     });
@@ -330,6 +358,7 @@ export const scannerRoutes = new Hono<AppBindings>()
     c.set('logJobId', job.id);
     const db = c.get('db');
 
+    assertSkuResolutionOn(job);
     const device = await getDevice(db, job.id, body.deviceId);
     if (!device) throw forbidden('Device has not joined this job');
     if (device.revoked_at) throw deviceRevoked();
@@ -398,13 +427,15 @@ export const scannerRoutes = new Hono<AppBindings>()
     }
 
     // Report how the barcode resolves now, so the scanner can show the SKU and its running total.
-    const summary = await computeLiveSummary(db, job.id, job.normalize_upc_ean === 1);
-    const line = summary.find((l) => l.barcodes.some((b) => b.barcode === key));
+    const summary = await computeLiveSummary(db, job);
+    // Same normalization as /events, so a location with stray whitespace still matches the stored line.
+    const loc = body.location === undefined ? undefined : normalizeBarcode(body.location);
+    const line = findLine(summary, job, key, loc?.ok ? loc.norm : null);
     return c.json(
       {
         id,
         sku: body.sku,
-        resolution: line ? { sku: line.sku, name: line.displayName, unknownReason: line.unknownReason, source: lineSource(line, key) } : null,
+        resolution: line ? resolutionOf(line, key) : null,
         skuTotal: line ? line.quantity : null,
       },
       201,
@@ -437,6 +468,7 @@ export const scannerRoutes = new Hono<AppBindings>()
           barcodeEan: target.barcode_ean,
           quantity: null,
           voidsEventId: target.id,
+          location: target.location,
           deviceId: body.deviceId,
           scannerName: device?.scanner_name ?? null,
           actorSub: null,
@@ -453,6 +485,34 @@ export const scannerRoutes = new Hono<AppBindings>()
 
     return c.json({ voidedEventId: target.id, voidId });
   });
+
+/** Switches the scanner needs to shape its UI; the prefix rides along so a settings change reaches devices on the next poll. */
+async function jobSwitches(db: Db, job: JobsTable) {
+  return {
+    normalizeUpcEan: job.normalize_upc_ean === 1,
+    skuResolution: job.sku_resolution === 1,
+    locationSwitching: job.location_switching === 1,
+    duplicateWarning: job.duplicate_warning === 1,
+    quantityInput: job.quantity_input === 1,
+    locationPrefix: await getLocationPrefix(db),
+  };
+}
+
+/**
+ * The summary line a scan landed in. With locations the same barcode shows up in several lines, so
+ * the location has to match too (a job without locations has null on every line).
+ */
+function findLine(summary: ResolvedSummaryLine[], job: Pick<JobsTable, 'location_switching'>, key: string, location: string | null) {
+  return summary.find(
+    (l) => l.barcodes.some((b) => b.barcode === key) && (job.location_switching !== 1 || l.location === (location ?? '')),
+  );
+}
+
+/** Barcode lines carry no SKU or name; the scanner presents them from the job's switch. */
+function resolutionOf(line: ResolvedSummaryLine, key: string) {
+  if (line.lineType === 'barcode') return { sku: null, name: null, unknownReason: null, source: null };
+  return { sku: line.sku, name: line.displayName, unknownReason: line.unknownReason, source: lineSource(line, key) };
+}
 
 function lineSource(line: { barcodes: Array<{ barcode: string; source: string | null }> }, key: string): string | null {
   return line.barcodes.find((b) => b.barcode === key)?.source ?? null;

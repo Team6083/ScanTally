@@ -10,6 +10,8 @@
   --color-unknown-bg: #3a2e0c;
   --color-rejected: #c0392b;
   --color-rejected-bg: #3a1512;
+  --color-warning: #d97706;
+  --color-warning-bg: #4a2a05;
   --color-neutral: #6b7280;
   --color-neutral-bg: #23262d;
   --color-accent: #2f6fed;
@@ -121,6 +123,25 @@ button {
 .feedback-panel.unknown {
   background: var(--color-unknown-bg);
   border-color: var(--color-unknown);
+}
+
+.feedback-panel.warning {
+  background: var(--color-warning-bg);
+  border-color: var(--color-warning);
+}
+
+.location-bar {
+  flex: 0 0 auto;
+  border-radius: 10px;
+  padding: 8px 14px;
+  font-weight: 600;
+  background: var(--color-panel);
+  border: 2px solid var(--color-border);
+}
+
+.location-bar.missing {
+  background: var(--color-warning-bg);
+  border-color: var(--color-warning);
 }
 
 .feedback-panel.rejected {

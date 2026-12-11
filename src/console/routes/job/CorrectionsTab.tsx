@@ -18,10 +18,10 @@ export default function CorrectionsTab() {
     return <Text color="fg.muted">{t('console.corrections.adminOnly')}</Text>;
   }
 
-  return <CorrectionsForm jobId={job.id} />;
+  return <CorrectionsForm jobId={job.id} needsLocation={job.locationSwitching} />;
 }
 
-function CorrectionsForm({ jobId }: { jobId: string }) {
+function CorrectionsForm({ jobId, needsLocation }: { jobId: string; needsLocation: boolean }) {
   const { t } = useTranslation();
   const applyCorrection = useApplyCorrection(jobId);
   const refreeze = useRefreezeJob(jobId);
@@ -29,12 +29,14 @@ function CorrectionsForm({ jobId }: { jobId: string }) {
   const [kind, setKind] = useState<'correction' | 'void'>('correction');
   const [barcode, setBarcode] = useState('');
   const [quantity, setQuantity] = useState('');
+  const [location, setLocation] = useState('');
   const [eventId, setEventId] = useState('');
   const [reason, setReason] = useState('');
 
   const reset = () => {
     setBarcode('');
     setQuantity('');
+    setLocation('');
     setEventId('');
     setReason('');
   };
@@ -42,7 +44,7 @@ function CorrectionsForm({ jobId }: { jobId: string }) {
   const canSubmit =
     reason.trim().length > 0 &&
     (kind === 'correction'
-      ? barcode.trim().length > 0 && quantity.trim().length > 0 && Number(quantity) !== 0
+      ? barcode.trim().length > 0 && quantity.trim().length > 0 && Number(quantity) !== 0 && (!needsLocation || location.trim().length > 0)
       : eventId.trim().length > 0);
 
   return (<>
@@ -65,6 +67,14 @@ function CorrectionsForm({ jobId }: { jobId: string }) {
               </Field.Label>
               <Input value={barcode} onChange={(e) => setBarcode(e.target.value)} />
             </Field.Root>
+            {needsLocation && (
+              <Field.Root required>
+                <Field.Label>
+                  {t('console.corrections.location')} <Field.RequiredIndicator />
+                </Field.Label>
+                <Input value={location} onChange={(e) => setLocation(e.target.value)} />
+              </Field.Root>
+            )}
             <Field.Root required>
               <Field.Label>
                 {t('console.corrections.signedQuantity')} <Field.RequiredIndicator />
@@ -107,7 +117,13 @@ function CorrectionsForm({ jobId }: { jobId: string }) {
             onClick={() =>
               applyCorrection.mutate(
                 kind === 'correction'
-                  ? { kind: 'correction', barcode: barcode.trim(), quantity: Number(quantity), reason: reason.trim() }
+                  ? {
+                      kind: 'correction',
+                      barcode: barcode.trim(),
+                      quantity: Number(quantity),
+                      location: needsLocation ? location.trim() : undefined,
+                      reason: reason.trim(),
+                    }
                   : { kind: 'void', eventId: eventId.trim(), reason: reason.trim() },
                 { onSuccess: reset },
               )

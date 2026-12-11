@@ -49,7 +49,7 @@ export function setSyncIndicator(pendingCount: number, online: boolean, failedCo
   offlineBadgeEl().classList.toggle('hidden', online);
 }
 
-const FEEDBACK_CLASSES = ['neutral', 'known', 'unknown', 'rejected'];
+const FEEDBACK_CLASSES = ['neutral', 'known', 'unknown', 'rejected', 'warning'];
 
 export function showFeedback(kind: FeedbackKind, label: string, sku: string, detail: string): void {
   const panel = feedbackPanelEl();
@@ -64,6 +64,20 @@ export function showFeedback(kind: FeedbackKind, label: string, sku: string, det
 /** The "Enter SKU" button under an unknown-barcode feedback. */
 export function setEnterSkuButton(visible: boolean): void {
   el('enter-sku-button').classList.toggle('hidden', !visible);
+}
+
+/** The location bar under the banner (location jobs only): the current location, or a prompt to scan one. */
+export function setLocationBar(enabled: boolean, location: string | null): void {
+  const bar = el('location-bar');
+  bar.classList.toggle('hidden', !enabled);
+  bar.classList.toggle('missing', location === null);
+  bar.textContent = location === null ? t('scanner.location.missing') : t('scanner.location.current', { location });
+}
+
+/** Qty and Edit qty only exist for jobs with quantity input. */
+export function setQuantityControlsVisible(visible: boolean): void {
+  el('qty-button').classList.toggle('hidden', !visible);
+  el('edit-qty-button').classList.toggle('hidden', !visible);
 }
 
 export function setQtyPending(value: number | null): void {

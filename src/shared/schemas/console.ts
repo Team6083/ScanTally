@@ -4,6 +4,11 @@ export const createJobBody = z.object({
   name: z.string().min(1).max(120),
   description: z.string().max(2000).optional(),
   normalizeUpcEan: z.boolean().optional().default(false),
+  // Feature switches: settable on create only (patchJobBody deliberately has none). Defaults are the Receiving count preset.
+  skuResolution: z.boolean().optional().default(true),
+  locationSwitching: z.boolean().optional().default(false),
+  duplicateWarning: z.boolean().optional().default(false),
+  quantityInput: z.boolean().optional().default(true),
 });
 
 export const patchJobBody = z.object({
@@ -22,6 +27,8 @@ export const correctionBody = z.discriminatedUnion('kind', [
     kind: z.literal('correction'),
     barcode: z.string().min(1).max(200),
     quantity: z.number().int().refine((v) => v !== 0, 'quantity must be non-zero'),
+    /** Required when the job switches locations (the route enforces that); ignored otherwise. */
+    location: z.string().max(200).optional(),
     reason: z.string().min(1).max(500),
   }),
   z.object({
