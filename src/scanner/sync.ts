@@ -337,7 +337,8 @@ export class SyncLoop {
           this.stop();
           return;
         }
-        if (!(err instanceof HeldBackoff)) this.callbacks.onOnlineStateChange(false);
+        // HeldBackoff means the server answered 200 (only held voids), so the device is online.
+        this.callbacks.onOnlineStateChange(err instanceof HeldBackoff);
         this.backoffMs = Math.min(this.backoffMs * 2, MAX_BACKOFF_MS);
         this.schedule(this.backoffMs);
       }

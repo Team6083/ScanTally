@@ -6,7 +6,7 @@ import { uuidV4 } from './lib/uuid';
 import { playKnownSound, playRejectedSound, playUnknownSound, unlockAudio } from './lib/audio';
 import { vibrateKnown, vibrateRejected, vibrateUnknown } from './lib/vibrate';
 import { applyStaticTranslations, initI18n, t } from './i18n';
-import { applyEventResult, findLastUndoableScan, isLastScanNotRecorded, markRequeued, resolveUndoTarget } from './recent';
+import { applyEventResult, findLastUndoableScan, markRequeued, resolveUndoTarget } from './recent';
 import type { LocalRecentEntry } from './recent';
 import { SyncLoop } from './sync';
 import { StatePoller } from './poll';
@@ -229,10 +229,7 @@ class ScannerApp {
     this.editQtyButton.addEventListener('click', () => {
       if (this.terminated) return;
       const target = this.findLastUndoableScan();
-      if (!target) {
-        this.hintLastScanNotRecorded();
-        return;
-      }
+      if (!target) return;
       if (this.rejectIfJobLocked(target.barcode ?? '')) return;
       this.overlayOpen = true;
       this.qtyOverlayMode = 'editLast';
@@ -453,10 +450,7 @@ class ScannerApp {
     if (this.terminated) return;
     if (!this.undoConfirming) {
       const target = this.findLastUndoableScan();
-      if (!target) {
-        this.hintLastScanNotRecorded();
-        return;
-      }
+      if (!target) return;
       if (this.rejectIfJobLocked(target.barcode ?? '')) return;
       this.undoConfirming = true;
       this.undoTargetId = target.id;
@@ -464,7 +458,7 @@ class ScannerApp {
       this.undoConfirmTimer = setTimeout(() => {
         this.undoConfirming = false;
         this.undoTargetId = null;
-        ui.setUndoButtonState(false, !!this.findLastUndoableScan());
+        this.updateUndoButton();
       }, UNDO_CONFIRM_WINDOW_MS);
       return;
     }
@@ -477,15 +471,6 @@ class ScannerApp {
 
   private findLastUndoableScan(): LocalRecentEntry | null {
     return findLastUndoableScan(this.recentMap.values());
-  }
-
-  /** Short hint when Undo / Edit qty is pressed while the newest scan was rejected or failed. Silent if there is simply nothing to undo. */
-  private hintLastScanNotRecorded(): void {
-    if (!isLastScanNotRecorded(this.recentMap.values())) return;
-    ui.showFeedback('rejected', t('scanner.feedback.lastScanNotRecorded'), '', '');
-    playRejectedSound();
-    vibrateRejected();
-    ui.focusScanInput();
   }
 
   /** Cancels an Undo / Edit qty whose captured scan can no longer be undone (never picks another scan). */
@@ -614,7 +599,10 @@ class ScannerApp {
   private updateUndoButton(): void {
     const jobLocked = this.jobStatus === 'paused' || this.jobStatus === 'closed';
     const canUndo = !jobLocked && !!this.findLastUndoableScan();
-    ui.setUndoButtonState(this.undoConfirming, canUndo);
+    // While the confirm window is open, the second tap acts on the captured scan, so keep the button
+    // usable as long as that scan is still undoable, even if a newer scan has failed meanwhile.
+    const canConfirm = !jobLocked && !!resolveUndoTarget(this.recentMap, this.undoTargetId);
+    ui.setUndoButtonState(this.undoConfirming, this.undoConfirming ? canConfirm : canUndo);
     ui.setEditQtyButtonEnabled(canUndo);
   }
 
