@@ -212,7 +212,16 @@ export const consoleNs = {
       custom: 'Custom',
     },
     presetLabel: 'Job type',
-    adjustSwitches: 'Adjust switches',
+    includes: 'Includes:',
+    includesNothing: 'Plain barcode count',
+    customize: 'Customize',
+    switchTags: {
+      skuResolution: 'SKU resolution',
+      locationSwitching: 'Locations',
+      duplicateWarning: 'Duplicate warning',
+      quantityInput: 'Qty input',
+      normalizeUpcEan: 'UPC/EAN as one',
+    },
     switches: {
       skuResolution: 'Resolve barcodes to SKUs',
       skuResolutionHint: 'Off: the barcode is the item, one line per barcode.',
