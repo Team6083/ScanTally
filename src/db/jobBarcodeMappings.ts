@@ -252,14 +252,12 @@ export async function applyJobMappingCsvImport(
   // Touch the job only if something took effect: a change, or at least one add that landed. Adds of
   // this import carry created_at = now and created_by_sub = actor; matching on those keeps the bound
   // parameter count fixed (D1 allows 100 per statement, and an import can have more adds than that).
-  const anyAddLanded =
-    addIndexes.length > 0
-      ? sql`exists (select 1 from job_barcode_mappings where job_id = ${jobId} and created_at = ${now} and created_by_sub = ${actor})`
-      : sql`0`;
+  // Without a change row, every statement so far is an add, so the guard is always meaningful.
   queries.push(
     hasOtherWrites
       ? touchJob(db, jobId, now)
-      : sql`update jobs set updated_at = ${now} where id = ${jobId} and ${anyAddLanded}`.compile(db),
+      : sql`update jobs set updated_at = ${now} where id = ${jobId}
+          and exists (select 1 from job_barcode_mappings where job_id = ${jobId} and created_at = ${now} and created_by_sub = ${actor})`.compile(db),
   );
   const results = await runBatch(d1, queries);
   // Adds whose barcode was already taken are skipped, not applied.

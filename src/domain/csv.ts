@@ -147,9 +147,12 @@ export type MappingCsvDiffRow =
     };
 
 /**
- * `mode` is the resolution column of the job being imported into. With 'ean' (a job that treats
- * UPC-A and EAN-13 as one barcode) a row whose other spelling is already mapped, or appears earlier
- * in the same file (in either mode, even the same spelling), is rejected as `duplicate_barcode` instead of making the job ambiguous.
+ * Used by both the global and the job mapping import. `mode` is the resolution column of the target
+ * ('norm' for the global import). A barcode that appears more than once in a file is rejected as
+ * `duplicate_barcode` on every repeat, for adds and changes alike: the first row wins and the
+ * preview shows the repeats, rather than the last row silently overriding earlier ones. With 'ean'
+ * (a job that treats UPC-A and EAN-13 as one barcode) the other spelling counts as a repeat, and a
+ * row whose other spelling is already mapped is rejected the same way.
  */
 export function diffMappingCsv(
   rows: MappingCsvRow[],
