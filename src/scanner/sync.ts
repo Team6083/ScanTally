@@ -17,7 +17,22 @@ export interface SyncCallbacks {
   onFailedCountChange(count: number): void;
   /** Called when an event is parked as failed, so the UI can stop showing it as queued. */
   onEventFailed(event: QueuedEvent, failure: FailureInfo): void;
+  /** Called with the ids of parked events that "retry failed" put back in the queue. */
+  onEventsRequeued?(ids: string[]): void;
 }
+
+/** What one delivered request did: events the server accepted (inserted/duplicate) and voids kept queued. */
+interface DeliverOutcome {
+  accepted: number;
+  held: number;
+}
+
+/**
+ * Thrown when a request only produced held voids (nothing accepted): the tick backs off like after
+ * an error, so a void waiting for its target is not resent every drain pause. It is not a network
+ * problem, so the UI is not told it is offline.
+ */
+class HeldBackoff extends Error {}
 
 export type FailureClass = 'definitive' | 'ambiguous' | 'retryable';
 
@@ -89,8 +104,10 @@ export class SyncLoop {
   private timer: ReturnType<typeof setTimeout> | null = null;
   private stopped = false;
   private running = false;
-  /** Consecutive solo failures with an ambiguous 4xx, per unit. Reset by any successful request. */
+  /** Consecutive solo failures with an ambiguous 4xx, per unit. Cleared by any request in which the server accepted at least one event. */
   private readonly strikes = new Map<string, number>();
+  /** Bumped on every park, so a tick can tell whether it made progress. */
+  private parkCount = 0;
 
   constructor(
     private readonly token: string,
@@ -134,28 +151,36 @@ export class SyncLoop {
    *
    * Parking is decided by status class (see classifyFailure):
    *  - definitive (400/413/422): park the unit as soon as it fails alone, no sibling success needed.
-   *  - ambiguous 4xx: park immediately if another unit succeeded in this tick (the path works, so
+   *  - ambiguous 4xx: park immediately if another unit was accepted by the server in this tick (a request in which at least one event was inserted/duplicate; the path works, so
    *    the unit is the problem); otherwise count a strike for the unit and park on the
    *    AMBIGUOUS_STRIKES-th consecutive solo failure. Until then it stays queued and the error is
    *    rethrown so the normal backoff applies (no hot loop).
+   *    A unit that was only put on hold (see deliver) is not a sibling success.
    *  - anything else is never parked.
    * Scans are never deleted; parked units can be retried or exported from the menu.
    */
   private async sendBatch(batch: QueuedEvent[]): Promise<void> {
     try {
-      await this.deliver(batch);
+      const parkedBefore = this.parkCount;
+      const outcome = await this.deliver(batch);
+      if (outcome.held > 0 && outcome.accepted === 0 && this.parkCount === parkedBefore) throw new HeldBackoff('held');
       return;
     } catch (err) {
       if (classifyFailure(err) === 'retryable') throw err;
       const units = splitUnits(batch);
+      const parkedBefore = this.parkCount;
       const ambiguous: { unit: QueuedEvent[]; err: ApiError }[] = [];
+      // True once a request in this tick had at least one event accepted by the server.
       let delivered = false;
+      let anyHeld = false;
       for (const unit of units) {
         try {
           // A single-unit batch has already been sent alone; reuse its error instead of resending.
           if (units.length === 1) throw err;
-          await this.deliver(unit);
-          delivered = true;
+          const outcome = await this.deliver(unit);
+          // Only events the server actually accepted prove the path works; a void kept on hold does not.
+          if (outcome.accepted > 0) delivered = true;
+          else if (outcome.held > 0) anyHeld = true;
         } catch (unitErr) {
           const kind = classifyFailure(unitErr);
           if (kind === 'retryable') throw unitErr;
@@ -176,6 +201,8 @@ export class SyncLoop {
         }
       }
       if (held) throw held;
+      // Parking a unit changes what a held void is waiting for, so retry soon instead of backing off.
+      if (anyHeld && !delivered && this.parkCount === parkedBefore) throw new HeldBackoff('held');
     }
   }
 
@@ -183,18 +210,24 @@ export class SyncLoop {
    * A 200 can still carry per-event `rejected` results (bad barcode, unknown void target, a rejected
    * group, ...). Those never applied and resending cannot help, so they are parked like a permanent
    * 4xx instead of being dropped. `duplicate` is a separate result and stays a silent success.
+   *
+   * One exception: a void rejected with `void_target_not_found` whose target scan is still queued
+   * locally is not permanent, the server just has not stored the target yet (for example the target
+   * hit an ambiguous 4xx and was isolated). That unit is kept queued behind its target and the UI is
+   * not told it was rejected. If the target is parked (or rejected in this same response) the void is
+   * parked with it, so a manual retry requeues both and they are delivered in order.
    */
-  private async deliver(events: QueuedEvent[]): Promise<void> {
+  private async deliver(events: QueuedEvent[]): Promise<DeliverOutcome> {
     const { results } = await postEvents(this.token, this.deviceId, events);
-    this.strikes.clear();
     const byId = new Map(events.map((e) => [e.id, e]));
     const accepted: string[] = [];
     const rejected: QueuedEvent[] = [];
     const reasonById = new Map<string, string>();
+    const known: { event: QueuedEvent; result: EventResult }[] = [];
     for (const result of results) {
       const event = byId.get(result.id);
       if (!event) continue;
-      this.callbacks.onEventResult(event, result);
+      known.push({ event, result });
       if (result.result === 'rejected') {
         rejected.push(event);
         reasonById.set(event.id, result.reason ?? 'unknown');
@@ -202,13 +235,48 @@ export class SyncLoop {
         accepted.push(result.id);
       }
     }
-    await this.queue.remove(accepted);
-    // One park per unit so a group is never half-parked; its members share the root reason.
+    if (accepted.length > 0) this.strikes.clear();
+
+    // Units that may still be put on hold; only their results wait for the hold decision, which
+    // needs queue I/O. Everything else is reported first, so a storage error cannot hide it from the UI.
+    const maybeHeld = new Set<string>();
     for (const unit of splitUnits(rejected)) {
+      if (unit.some((e) => reasonById.get(e.id) === 'void_target_not_found' && !!e.voidsEventId)) {
+        for (const e of unit) maybeHeld.add(e.id);
+      }
+    }
+    for (const { event, result } of known) {
+      if (!maybeHeld.has(event.id)) this.callbacks.onEventResult(event, result);
+    }
+
+    await this.queue.remove(accepted);
+
+    const held = new Set<string>();
+    if (maybeHeld.size > 0) {
+      const pendingIds = new Set((await this.queue.listPending(this.token)).map((e) => e.id));
+      const rejectedIds = new Set(rejected.map((e) => e.id));
+      for (const unit of splitUnits(rejected.filter((e) => maybeHeld.has(e.id)))) {
+        const waiting = unit.some(
+          (e) =>
+            reasonById.get(e.id) === 'void_target_not_found' &&
+            !!e.voidsEventId &&
+            pendingIds.has(e.voidsEventId) &&
+            !rejectedIds.has(e.voidsEventId),
+        );
+        if (waiting) for (const e of unit) held.add(e.id);
+      }
+    }
+
+    for (const { event, result } of known) {
+      if (maybeHeld.has(event.id) && !held.has(event.id)) this.callbacks.onEventResult(event, result);
+    }
+    // One park per unit so a group is never half-parked; its members share the root reason.
+    for (const unit of splitUnits(rejected.filter((e) => !held.has(e.id)))) {
       const reasons = unit.map((e) => reasonById.get(e.id)!);
       const message = reasons.find((r) => r !== 'group_rejected') ?? reasons[0]!;
       await this.park(unit, { status: 200, code: 'rejected', message, failedAt: new Date().toISOString() });
     }
+    return { accepted: accepted.length, held: held.size };
   }
 
   /**
@@ -221,6 +289,7 @@ export class SyncLoop {
   }
 
   private async park(unit: QueuedEvent[], failure: FailureInfo): Promise<void> {
+    this.parkCount++;
     await this.queue.markFailed(
       unit.map((e) => e.id),
       failure,
@@ -231,7 +300,10 @@ export class SyncLoop {
 
   /** Requeues every failed event for this token and syncs again right away. */
   async retryFailed(): Promise<number> {
-    const count = await this.queue.retryFailed(this.token);
+    // The queue reports the ids it actually requeued, so a unit parked by a concurrent tick is not missed.
+    const ids = await this.queue.retryFailed(this.token);
+    const count = ids.length;
+    if (count > 0) this.callbacks.onEventsRequeued?.(ids);
     this.callbacks.onFailedCountChange(await this.queue.countFailed(this.token));
     this.notifyNewItem();
     return count;
@@ -265,7 +337,8 @@ export class SyncLoop {
           this.stop();
           return;
         }
-        this.callbacks.onOnlineStateChange(false);
+        // HeldBackoff means the server answered 200 (only held voids), so the device is online.
+        this.callbacks.onOnlineStateChange(err instanceof HeldBackoff);
         this.backoffMs = Math.min(this.backoffMs * 2, MAX_BACKOFF_MS);
         this.schedule(this.backoffMs);
       }

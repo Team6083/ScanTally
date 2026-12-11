@@ -430,3 +430,243 @@ describe('SyncLoop with permanent and retryable errors', () => {
     });
   });
 });
+
+describe('void_target_not_found while the target is still local', () => {
+  let h: Harness;
+  const resultsResponse = (results: EventResult[]) => new Response(JSON.stringify({ results }), { status: 200 });
+
+  beforeEach(() => {
+    vi.useFakeTimers();
+    vi.stubGlobal('window', { addEventListener: () => {}, removeEventListener: () => {} });
+    store = new Map();
+    vi.stubGlobal('localStorage', {
+      getItem: (k: string) => store.get(k) ?? null,
+      setItem: (k: string, v: string) => void store.set(k, v),
+    });
+    h = { delivered: [], calls: [], results: [] };
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+  });
+
+  it('keeps a void queued while its target is pending, and delivers it once the target is stored', async () => {
+    const queue = await freshQueue();
+    const s = ev();
+    const v = ev({ kind: 'void', voidsEventId: s.id });
+    await queue.enqueueMany([s, v]);
+    const stored = new Set<string>();
+    let sBlocked = true;
+    stubFetch(h, (ids) => {
+      // Whole batch: ambiguous 409; S alone: 409 until unblocked; V alone: stored only if S was.
+      if (ids.length > 1) return errorResponse(409, 'conflict');
+      if (ids[0] === s.id) {
+        if (sBlocked) return errorResponse(409, 'conflict');
+        stored.add(s.id);
+        return okResponse(ids);
+      }
+      if (!stored.has(s.id)) return resultsResponse([{ id: v.id, result: 'rejected', reason: 'void_target_not_found' }]);
+      return okResponse(ids);
+    });
+    const failedEvents: string[] = [];
+    const cb = makeCallbacks(h);
+    cb.onEventFailed = (e) => void failedEvents.push(e.id);
+    const loop = new SyncLoop('tok', 'dev', queue, cb);
+    loop.start();
+    await vi.advanceTimersByTimeAsync(10);
+
+    // The void was never parked on its own, and the UI was not told it was rejected.
+    expect(failedEvents).not.toContain(v.id);
+    expect(h.results.some((r) => r.id === v.id && r.result === 'rejected')).toBe(false);
+    expect((await queue.listFailed('tok')).map((e) => e.id)).not.toContain(v.id);
+    expect((await queue.listPending('tok')).map((e) => e.id)).toContain(v.id);
+
+    // A held void is not a sibling success: S has only strike 1 and is not parked.
+    expect(await queue.countFailed('tok')).toBe(0);
+
+    // Strike 2 on the next tick (after backoff): still nothing parked, V still waiting.
+    await vi.advanceTimersByTimeAsync(2100);
+    expect(await queue.countFailed('tok')).toBe(0);
+    expect((await queue.listPending('tok')).map((e) => e.id)).toEqual([s.id, v.id]);
+    expect(failedEvents).toEqual([]);
+
+    // S recovers before reaching the strike limit: S is stored first, then V.
+    sBlocked = false;
+    await vi.advanceTimersByTimeAsync(5000);
+    loop.stop();
+
+    // (`delivered` also counts 200s that carried a rejected result, so look at the tail.)
+    expect(h.delivered.slice(-2)).toEqual([s.id, v.id]);
+    expect(stored.has(s.id)).toBe(true);
+    expect(await queue.countPending('tok')).toBe(0);
+    expect(await queue.countFailed('tok')).toBe(0);
+    expect(failedEvents).toEqual([]);
+  });
+
+  it('parks the held void after its target hits the strike limit, and a retry requeues both in order', async () => {
+    const queue = await freshQueue();
+    const s = ev();
+    const v = ev({ kind: 'void', voidsEventId: s.id });
+    await queue.enqueueMany([s, v]);
+    const stored = new Set<string>();
+    let sBlocked = true;
+    stubFetch(h, (ids) => {
+      if (ids.length > 1) return errorResponse(409, 'conflict');
+      if (ids[0] === s.id) {
+        if (sBlocked) return errorResponse(409, 'conflict');
+        stored.add(s.id);
+        return okResponse(ids);
+      }
+      if (!stored.has(s.id)) return resultsResponse([{ id: v.id, result: 'rejected', reason: 'void_target_not_found' }]);
+      return okResponse(ids);
+    });
+    const loop = new SyncLoop('tok', 'dev', queue, makeCallbacks(h));
+    loop.start();
+    await vi.advanceTimersByTimeAsync(10); // strike 1
+    await vi.advanceTimersByTimeAsync(2100); // strike 2
+    expect(await queue.countFailed('tok')).toBe(0);
+    await vi.advanceTimersByTimeAsync(4100); // strike 3: S parked
+    expect((await queue.listFailed('tok')).map((e) => e.id)).toEqual([s.id]);
+    await vi.advanceTimersByTimeAsync(1000); // V now finds S gone from the queue and is parked with it
+    expect((await queue.listFailed('tok')).map((e) => e.id).sort()).toEqual([s.id, v.id].sort());
+    expect(await queue.countPending('tok')).toBe(0);
+
+    sBlocked = false;
+    expect(await loop.retryFailed()).toBe(2);
+    await vi.advanceTimersByTimeAsync(5000);
+    loop.stop();
+    expect(h.delivered.slice(-2)).toEqual([s.id, v.id]);
+    expect(await queue.countFailed('tok')).toBe(0);
+    expect(await queue.countPending('tok')).toBe(0);
+  });
+
+  it('does not resend a held void every drain pause while its target is in backoff', async () => {
+    const queue = await freshQueue();
+    const s = ev();
+    const v = ev({ kind: 'void', voidsEventId: s.id });
+    await queue.enqueueMany([s, v]);
+    stubFetch(h, (ids) => {
+      if (ids.length > 1 || ids[0] === s.id) return errorResponse(409, 'conflict');
+      return resultsResponse([{ id: v.id, result: 'rejected', reason: 'void_target_not_found' }]);
+    });
+    const loop = new SyncLoop('tok', 'dev', queue, makeCallbacks(h));
+    loop.start();
+    await vi.advanceTimersByTimeAsync(10);
+    const afterFirstTick = h.calls.length;
+    await vi.advanceTimersByTimeAsync(1500); // well past the 250ms drain pause, before the 2s backoff
+    expect(h.calls).toHaveLength(afterFirstTick);
+    loop.stop();
+  });
+
+  it('backs off when a response only holds voids and accepts nothing (no 250ms hot loop)', async () => {
+    const queue = await freshQueue();
+    const s = ev();
+    const v = ev({ kind: 'void', voidsEventId: s.id });
+    await queue.enqueueMany([s, v]);
+    // Contrived server: answers only for the void, claims its target is missing, never stores S.
+    stubFetch(h, () => resultsResponse([{ id: v.id, result: 'rejected', reason: 'void_target_not_found' }]));
+    const loop = new SyncLoop('tok', 'dev', queue, makeCallbacks(h));
+    loop.start();
+    await vi.advanceTimersByTimeAsync(1500);
+    loop.stop();
+    expect(h.calls.length).toBeLessThanOrEqual(1);
+    expect(await queue.countPending('tok')).toBe(2);
+  });
+
+  it('tells the UI which events a manual retry requeued', async () => {
+    const queue = await freshQueue();
+    const a = ev();
+    await queue.enqueue(a);
+    await queue.markFailed([a.id], { status: 400, code: 'bad', message: 'bad', failedAt: new Date().toISOString() });
+    stubFetch(h, okResponse);
+    const requeued: string[][] = [];
+    const cb = makeCallbacks(h);
+    cb.onEventsRequeued = (ids) => void requeued.push(ids);
+    const loop = new SyncLoop('tok', 'dev', queue, cb);
+    expect(await loop.retryFailed()).toBe(1);
+    loop.stop();
+    expect(requeued).toEqual([[a.id]]);
+  });
+
+  it('queue.retryFailed returns the ids it requeued, for this token only', async () => {
+    const queue = await freshQueue();
+    const a = ev();
+    const b = ev();
+    const other = ev({ token: 'other' });
+    const live = ev();
+    await queue.enqueueMany([a, b, other, live]);
+    const failure = { status: 400, code: 'bad', message: 'bad', failedAt: new Date().toISOString() };
+    await queue.markFailed([a.id, b.id, other.id], failure);
+    expect((await queue.retryFailed('tok')).sort()).toEqual([a.id, b.id].sort());
+    expect(await queue.retryFailed('tok')).toEqual([]);
+    expect(await queue.countFailed('other')).toBe(1);
+  });
+
+  it('reports every unit a manual retry requeued, even one parked after a separate listFailed read', async () => {
+    const queue = await freshQueue();
+    const a = ev();
+    await queue.enqueue(a);
+    await queue.markFailed([a.id], { status: 400, code: 'bad', message: 'bad', failedAt: new Date().toISOString() });
+    // A stale read, as if a tick parked the unit right after the list.
+    vi.spyOn(queue, 'listFailed').mockResolvedValueOnce([]);
+    stubFetch(h, okResponse);
+    const requeued: string[][] = [];
+    const cb = makeCallbacks(h);
+    cb.onEventsRequeued = (ids) => void requeued.push(ids);
+    const loop = new SyncLoop('tok', 'dev', queue, cb);
+    expect(await loop.retryFailed()).toBe(1);
+    loop.stop();
+    expect(requeued).toEqual([[a.id]]);
+  });
+
+  it('reports stored results to the UI even when queue I/O fails afterwards', async () => {
+    const queue = await freshQueue();
+    const a = ev();
+    const s = ev();
+    const v = ev({ kind: 'void', voidsEventId: s.id });
+    await queue.enqueueMany([a, s, v]);
+    vi.spyOn(queue, 'remove').mockRejectedValue(new Error('idb down'));
+    stubFetch(h, () =>
+      resultsResponse([
+        { id: a.id, result: 'inserted' },
+        { id: s.id, result: 'inserted' },
+        { id: v.id, result: 'rejected', reason: 'void_target_not_found' },
+      ]),
+    );
+    const loop = new SyncLoop('tok', 'dev', queue, makeCallbacks(h));
+    loop.start();
+    await vi.advanceTimersByTimeAsync(10);
+    loop.stop();
+    expect(h.results.filter((r) => r.result === 'inserted').map((r) => r.id)).toEqual([a.id, s.id]);
+  });
+
+  it('parks the void together with its target when the target is parked', async () => {
+    const queue = await freshQueue();
+    const s = ev();
+    const v = ev({ kind: 'void', voidsEventId: s.id });
+    await queue.enqueueMany([s, v]);
+    await queue.markFailed([s.id], { status: 400, code: 'bad', message: 'bad', failedAt: new Date().toISOString() });
+    stubFetch(h, (ids) => resultsResponse(ids.map((id) => ({ id, result: 'rejected' as const, reason: 'void_target_not_found' }))));
+    const loop = new SyncLoop('tok', 'dev', queue, makeCallbacks(h));
+    loop.start();
+    await vi.advanceTimersByTimeAsync(2000);
+    loop.stop();
+    expect(h.calls).toEqual([[v.id]]);
+    expect((await queue.listFailed('tok')).map((e) => e.id).sort()).toEqual([s.id, v.id].sort());
+    expect(await queue.countPending('tok')).toBe(0);
+  });
+
+  it('still parks a void whose target is not known locally at all', async () => {
+    const queue = await freshQueue();
+    const v = ev({ kind: 'void', voidsEventId: 'not-in-the-queue' });
+    await queue.enqueue(v);
+    stubFetch(h, () => resultsResponse([{ id: v.id, result: 'rejected', reason: 'void_target_not_found' }]));
+    const loop = new SyncLoop('tok', 'dev', queue, makeCallbacks(h));
+    loop.start();
+    await vi.advanceTimersByTimeAsync(2000);
+    loop.stop();
+    expect(h.calls).toHaveLength(1);
+    expect((await queue.listFailed('tok')).map((e) => e.id)).toEqual([v.id]);
+    expect((await queue.listFailed('tok'))[0]!.failure).toMatchObject({ code: 'rejected', message: 'void_target_not_found' });
+  });
+});

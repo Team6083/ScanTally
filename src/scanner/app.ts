@@ -6,6 +6,8 @@ import { uuidV4 } from './lib/uuid';
 import { playKnownSound, playRejectedSound, playUnknownSound, unlockAudio } from './lib/audio';
 import { vibrateKnown, vibrateRejected, vibrateUnknown } from './lib/vibrate';
 import { applyStaticTranslations, initI18n, t } from './i18n';
+import { applyEventResult, findLastUndoableScan, markRequeued, resolveUndoTarget } from './recent';
+import type { LocalRecentEntry } from './recent';
 import { SyncLoop } from './sync';
 import { StatePoller } from './poll';
 import { SkuEntryOverlay } from './skuEntry';
@@ -16,18 +18,6 @@ import type { EventResult, JobStatus, MappingResponse, QueuedEvent, Resolution, 
 const UNDO_CONFIRM_WINDOW_MS = 4000;
 const RECENT_MAP_LIMIT = 50;
 const SCAN_DEBOUNCE_MS = 100;
-
-interface LocalRecentEntry {
-  id: string;
-  kind: 'scan' | 'void';
-  barcode: string | null;
-  quantity: number | null;
-  clientScannedAt: string;
-  status: 'queued' | 'inserted' | 'duplicate' | 'rejected' | 'failed';
-  resolution: Resolution | null;
-  skuTotal: number | null;
-  voided: boolean;
-}
 
 function el<T extends HTMLElement = HTMLElement>(id: string): T {
   const found = document.getElementById(id);
@@ -86,6 +76,9 @@ class ScannerApp {
 
   private undoConfirming = false;
   private undoConfirmTimer: ReturnType<typeof setTimeout> | null = null;
+  /** The scan the user was looking at when the Undo confirm window / Edit qty overlay opened. */
+  private undoTargetId: string | null = null;
+  private editTargetId: string | null = null;
   private scanDebounceTimer: ReturnType<typeof setTimeout> | null = null;
   private nameJoinResolve: (() => void) | null = null;
   private nameOverlayForJoin = false;
@@ -152,7 +145,13 @@ class ScannerApp {
         if (entry) {
           entry.status = 'failed';
           this.renderRecent();
+          this.updateUndoButton();
         }
+      },
+      onEventsRequeued: (ids) => {
+        markRequeued(this.recentMap, ids);
+        this.renderRecent();
+        this.updateUndoButton();
       },
       onFailedCountChange: (count) => {
         this.failedCount = count;
@@ -234,6 +233,7 @@ class ScannerApp {
       if (this.rejectIfJobLocked(target.barcode ?? '')) return;
       this.overlayOpen = true;
       this.qtyOverlayMode = 'editLast';
+      this.editTargetId = target.id;
       ui.setQtyOverlayTitle(t('scanner.qtyOverlay.titleEdit', { barcode: target.barcode ?? '' }));
       this.qtyInput.value = String(target.quantity ?? 1);
       ui.showOverlay('qty-overlay');
@@ -369,6 +369,7 @@ class ScannerApp {
   }
 
   private closeQtyOverlay(): void {
+    this.editTargetId = null;
     ui.hideOverlay('qty-overlay');
     this.overlayOpen = false;
     ui.focusScanInput();
@@ -452,31 +453,43 @@ class ScannerApp {
       if (!target) return;
       if (this.rejectIfJobLocked(target.barcode ?? '')) return;
       this.undoConfirming = true;
+      this.undoTargetId = target.id;
       ui.setUndoButtonState(true, true);
       this.undoConfirmTimer = setTimeout(() => {
         this.undoConfirming = false;
-        ui.setUndoButtonState(false, !!this.findLastUndoableScan());
+        this.undoTargetId = null;
+        this.updateUndoButton();
       }, UNDO_CONFIRM_WINDOW_MS);
       return;
     }
     if (this.undoConfirmTimer !== null) clearTimeout(this.undoConfirmTimer);
     this.undoConfirming = false;
-    this.performUndo();
+    const targetId = this.undoTargetId;
+    this.undoTargetId = null;
+    this.performUndo(targetId);
   }
 
   private findLastUndoableScan(): LocalRecentEntry | null {
-    let best: LocalRecentEntry | null = null;
-    for (const entry of this.recentMap.values()) {
-      if (entry.kind !== 'scan' || entry.voided) continue;
-      if (!best || entry.clientScannedAt > best.clientScannedAt) best = entry;
-    }
-    return best;
+    return findLastUndoableScan(this.recentMap.values());
   }
 
-  private performUndo(): void {
-    const target = this.findLastUndoableScan();
+  /** Cancels an Undo / Edit qty whose captured scan can no longer be undone (never picks another scan). */
+  private rejectUnavailableTarget(barcode: string): void {
+    ui.showFeedback('rejected', t('scanner.feedback.targetUnavailable'), barcode, '');
+    playRejectedSound();
+    vibrateRejected();
+    this.updateUndoButton();
+    ui.focusScanInput();
+  }
+
+  private performUndo(targetId: string | null): void {
+    const target = resolveUndoTarget(this.recentMap, targetId);
     ui.setUndoButtonState(false, false);
-    if (!target || !this.queue || !this.syncLoop) return;
+    if (!this.queue || !this.syncLoop) return;
+    if (!target) {
+      this.rejectUnavailableTarget(targetId !== null ? (this.recentMap.get(targetId)?.barcode ?? '') : '');
+      return;
+    }
     if (this.rejectIfJobLocked(target.barcode ?? '')) return;
     unlockAudio();
     target.voided = true;
@@ -513,8 +526,14 @@ class ScannerApp {
    * new quantity — scan_events are append-only, so this is how a correction becomes visible in
    * the event history instead of silently rewriting a row. */
   private editLastQuantity(newQty: number): void {
-    const target = this.findLastUndoableScan();
-    if (!target || !this.queue || !this.syncLoop) return;
+    const targetId = this.editTargetId;
+    this.editTargetId = null;
+    const target = resolveUndoTarget(this.recentMap, targetId);
+    if (!this.queue || !this.syncLoop) return;
+    if (!target) {
+      this.rejectUnavailableTarget(targetId !== null ? (this.recentMap.get(targetId)?.barcode ?? '') : '');
+      return;
+    }
     if (this.rejectIfJobLocked(target.barcode ?? '')) return;
     unlockAudio();
     target.voided = true;
@@ -580,22 +599,17 @@ class ScannerApp {
   private updateUndoButton(): void {
     const jobLocked = this.jobStatus === 'paused' || this.jobStatus === 'closed';
     const canUndo = !jobLocked && !!this.findLastUndoableScan();
-    ui.setUndoButtonState(this.undoConfirming, canUndo);
+    // While the confirm window is open, the second tap acts on the captured scan, so keep the button
+    // usable as long as that scan is still undoable, even if a newer scan has failed meanwhile.
+    const canConfirm = !jobLocked && !!resolveUndoTarget(this.recentMap, this.undoTargetId);
+    ui.setUndoButtonState(this.undoConfirming, this.undoConfirming ? canConfirm : canUndo);
     ui.setEditQtyButtonEnabled(canUndo);
   }
 
   private onEventResult(event: QueuedEvent, result: EventResult): void {
     const entry = this.recentMap.get(event.id);
-    if (entry) {
-      entry.status = result.result;
-      entry.resolution = result.resolution ?? null;
-      entry.skuTotal = result.skuTotal ?? null;
-    }
-    // A rejected void (incl. a rejected Edit qty group) never applied, so undo the optimistic strike-through.
-    if (event.kind === 'void' && result.result === 'rejected' && event.voidsEventId) {
-      const voidedTarget = this.recentMap.get(event.voidsEventId);
-      if (voidedTarget) voidedTarget.voided = false;
-    }
+    // Also drops the strike-through of a rejected void and restores it when a retried void is stored.
+    applyEventResult(this.recentMap, event, result);
     if (event.id === this.lastFeedbackEventId && entry) {
       this.applyFeedback(entry);
       this.lastFeedbackEventId = null;
