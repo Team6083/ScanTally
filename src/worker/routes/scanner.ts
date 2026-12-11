@@ -7,7 +7,7 @@ import { getJobByTokenHash } from '../../db/jobs';
 import { getDevice, touchDeviceLastSeen, upsertDeviceOnJoin } from '../../db/jobDevices';
 import { insertScanEvents, lastEventsForDevice, lastNonVoidedScanForDevice, listAllEvents } from '../../db/scanEvents';
 import { computeLiveSummary } from '../../db/summary';
-import { createJobMapping, getJobMappingByNorm, jobMappingsMatchingKeys } from '../../db/jobBarcodeMappings';
+import { createJobMapping, DuplicateJobMappingError, jobMappingsMatchingKeys } from '../../db/jobBarcodeMappings';
 import { mappingsMatchingKeys } from '../../db/barcodeMappings';
 import { existingSkuSet } from '../../db/skuRefs';
 import { checkMappingBarcode, SCANNER_ACTOR_PREFIX } from '../mappingBarcode';
@@ -388,12 +388,13 @@ export const scannerRoutes = new Hono<AppBindings>()
         now,
         alsoGlobal: false,
         globalExists: false,
+        mode,
       });
     } catch (err) {
-      // Another device mapped the same barcode between the check above and this insert.
-      if (!(err instanceof Error) || !/UNIQUE constraint failed/i.test(err.message)) throw err;
-      const winner = await getJobMappingByNorm(db, job.id, barcodeNorm);
-      throw new AppError(409, 'duplicate_mapping', 'This job already has a mapping for this barcode', { sku: winner?.sku ?? null });
+      // Another device mapped this barcode (or its other spelling) between the check above and
+      // the insert. The insert is conditional on the key still being free, so nothing was written.
+      if (!(err instanceof DuplicateJobMappingError)) throw err;
+      throw new AppError(409, 'duplicate_mapping', 'This job already has a mapping for this barcode', { sku: err.sku });
     }
 
     // Report how the barcode resolves now, so the scanner can show the SKU and its running total.

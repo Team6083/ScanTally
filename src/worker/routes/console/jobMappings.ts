@@ -8,7 +8,8 @@ import {
   createJobMapping,
   deleteJobMapping,
   getJobMapping,
-  getJobMappingByNorm,
+  DuplicateJobMappingError,
+  jobMappingsMatchingKeys,
   getJobMappingsByIds,
   listJobMappings,
   promoteJobMappings,
@@ -19,8 +20,9 @@ import { getMappingByNorm, mappingsMatchingKeys } from '../../../db/barcodeMappi
 import { getLocationPrefix } from '../../../db/settings';
 import { checkMappingBarcode, SCANNER_ACTOR_PREFIX } from '../../mappingBarcode';
 import { listDevices } from '../../../db/jobDevices';
-import { diffMappingCsv, parseMappingCsv, toCsv, withBom } from '../../../domain/csv';
-import { resolutionMode } from '../../../domain/resolution';
+import { diffMappingCsv, parseMappingCsv, toCsv, withBom, type MappingCsvDiffRow } from '../../../domain/csv';
+import { toEan13 } from '../../../domain/normalization';
+import { resolutionKey, resolutionMode } from '../../../domain/resolution';
 import {
   jobMappingCreateBody,
   jobMappingDeleteBody,
@@ -98,7 +100,11 @@ export const jobMappingsRoutes = new Hono<AppBindings>()
     assertCanWrite(c, job);
     const body = jobMappingCreateBody.parse(await readJson(c));
     const barcodeNorm = await checkMappingBarcode(db, body.barcode);
-    if (await getJobMappingByNorm(db, job.id, barcodeNorm)) {
+    // Compare on the column this job resolves by: in a UPC/EAN job the UPC-A and EAN-13 spellings
+    // of one barcode are the same barcode, so mapping both would make the job layer ambiguous.
+    const mode = resolutionMode(job.normalize_upc_ean === 1);
+    const key = resolutionKey(mode, barcodeNorm, toEan13(barcodeNorm));
+    if ((await jobMappingsMatchingKeys(db, job.id, mode, [key])).length > 0) {
       throw badRequest('duplicate_mapping', 'This job already has a mapping for this barcode');
     }
 
@@ -115,17 +121,27 @@ export const jobMappingsRoutes = new Hono<AppBindings>()
 
     const session = c.get('session');
     if (!session) throw forbidden();
-    const id = await createJobMapping(c.env.DB, db, {
-      jobId: job.id,
-      barcodeNorm,
-      sku: body.sku,
-      note: body.note ?? null,
-      createdBySub: session.sub,
-      reason,
-      now: new Date().toISOString(),
-      alsoGlobal: body.alsoGlobal,
-      globalExists,
-    });
+    let id: string;
+    try {
+      id = await createJobMapping(c.env.DB, db, {
+        jobId: job.id,
+        barcodeNorm,
+        sku: body.sku,
+        note: body.note ?? null,
+        createdBySub: session.sub,
+        reason,
+        now: new Date().toISOString(),
+        alsoGlobal: body.alsoGlobal,
+        globalExists,
+        mode,
+      });
+    } catch (err) {
+      // Lost a race with another save of the same barcode (or its other spelling).
+      if (err instanceof DuplicateJobMappingError) {
+        throw badRequest('duplicate_mapping', 'This job already has a mapping for this barcode');
+      }
+      throw err;
+    }
     return c.json({ id }, 201);
   })
   .post('/import', requireRole('member'), async (c) => {
@@ -138,17 +154,19 @@ export const jobMappingsRoutes = new Hono<AppBindings>()
     if (parsed.error) throw badRequest('invalid_csv', 'Missing required header row (barcode,sku[,note])');
 
     const [existing, locationPrefix] = await Promise.all([listJobMappings(db, job.id), getLocationPrefix(db)]);
-    const diff = diffMappingCsv(
+    const mode = resolutionMode(job.normalize_upc_ean === 1);
+    let diff = diffMappingCsv(
       parsed.rows,
       existing.map((m) => ({ barcodeNorm: m.barcode_norm, sku: m.sku, note: m.note })),
       locationPrefix,
+      mode,
     );
     if (dryRun) return c.json({ diff });
 
     const reason = await confirmWrite(c, job, c.req.query('reason')?.trim() || undefined);
     const session = c.get('session');
     if (!session) throw forbidden();
-    await applyJobMappingCsvImport(
+    const skipped = await applyJobMappingCsvImport(
       c.env.DB,
       db,
       job.id,
@@ -157,6 +175,15 @@ export const jobMappingsRoutes = new Hono<AppBindings>()
       session.sub,
       reason,
       new Date().toISOString(),
+      mode,
+    );
+    // Adds that lost a race since the preview were not written; report them as rejected, with the
+    // barcode as typed in the file.
+    const rawBarcode = new Map(parsed.rows.map((r) => [r.rowNumber, r.barcode]));
+    diff = diff.map((row): MappingCsvDiffRow =>
+      row.status === 'add' && skipped.has(row.rowNumber)
+        ? { status: 'rejected', rowNumber: row.rowNumber, barcode: rawBarcode.get(row.rowNumber) ?? row.barcodeNorm, reason: 'duplicate_barcode' }
+        : row,
     );
     return c.json({ diff });
   })

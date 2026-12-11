@@ -1,3 +1,4 @@
+import { sql, type RawBuilder } from 'kysely';
 import type { Db } from './client';
 import type { ChangeEntityType, ChangeKind } from './schema';
 
@@ -26,4 +27,15 @@ export function changeLogInsert(db: Db, entry: ChangeLogEntry) {
       at: entry.at,
     })
     .compile();
+}
+
+/**
+ * Like changeLogInsert, but writes the row only while `guard` holds. Used in batches whose first
+ * statement may legitimately turn into a no-op, so the log never records a change that didn't happen.
+ */
+export function changeLogInsertWhere(db: Db, entry: ChangeLogEntry, guard: RawBuilder<unknown>) {
+  const jobId = entry.jobId ?? (entry.entityType === 'job' ? entry.entityId : null);
+  return sql`insert into change_log (entity_type, entity_id, job_id, change, actor, reason, at)
+    select ${entry.entityType}, ${entry.entityId}, ${jobId}, ${entry.change}, ${entry.actor}, ${entry.reason ?? null}, ${entry.at}
+    where ${guard}`.compile(db);
 }

@@ -26,6 +26,8 @@ ScanTally is an open-source, Cloudflare-hosted web app for barcode-based stockta
 - Both UIs are served as Workers Static Assets from the same Worker
 - Vitest, with `@cloudflare/vitest-plugin` for integration tests against a real local D1/Workers runtime
 
+`i18next` (27.2.10) and `react-i18next` (18.0.3) are pinned to exact versions, without a caret, because both major versions are very new (i18next 27 shipped in November 2026 and had many patch releases in its first weeks). Unpin them (back to `^`) once 27.x and 18.x have gone a few weeks without a regression-fix patch, and bump them deliberately with a console smoke test rather than through a blanket `npm update`.
+
 Business rules live in `src/domain/` as pure functions with no Cloudflare imports.
 
 ## Deploying

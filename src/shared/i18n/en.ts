@@ -158,27 +158,13 @@ export const consoleNs = {
       skus: 'SKU reference',
       settings: 'Settings',
     },
-    menu: 'Menu',
-    openMenu: 'Open menu',
     signOut: 'Sign out',
-    toggleColorMode: 'Toggle color mode',
-    language: 'Language',
-  },
-  noAccess: {
-    title: 'No access',
-    description:
-      "Your account doesn't have a ScanTally role yet. Ask an admin to grant access, then sign out and sign in again.",
   },
   confirm: {
     typeToConfirm: 'Type "{text}" to confirm',
   },
   table: {
     noData: 'No data',
-    noEntries: 'No entries',
-    showing: 'Showing {from}–{to} of {total}',
-    previousPage: 'Previous page',
-    nextPage: 'Next page',
-    page: 'Page {page}',
   },
   csv: {
     export: 'Export CSV',
@@ -397,7 +383,6 @@ export const consoleNs = {
     setByScanner: 'Scanner {name} ({device})',
     setByConsole: 'Console',
     empty: 'No job mappings yet.',
-    selectRow: 'Select {barcode}',
     reasonPlaceholder: 'Why is this closed job being corrected?',
     add: 'Add job mapping',
     edit: 'Edit job mapping',
