@@ -48,6 +48,7 @@ export const scanner = {
     jobPaused: 'Job is paused',
     jobClosed: 'Job is closed',
     targetUnavailable: 'That scan can no longer be changed',
+    lastScanNotRecorded: 'Last scan was not recorded — nothing to undo',
     copiedFailed: 'Copied failed scans',
   },
   qtyPending: {

@@ -11,8 +11,8 @@ export interface Queue {
   markFailed(ids: string[], failure: FailureInfo): Promise<void>;
   listFailed(token: string): Promise<QueuedEvent[]>;
   countFailed(token: string): Promise<number>;
-  /** Clears the failure flag so the events are sent again; returns how many were requeued. */
-  retryFailed(token: string): Promise<number>;
+  /** Clears the failure flag so the events are sent again; returns the ids it requeued, read in the same operation. */
+  retryFailed(token: string): Promise<string[]>;
 }
 
 const DB_NAME = 'scantally';
@@ -93,15 +93,24 @@ class IndexedDbQueue implements Queue {
     return this.updateMany(ids, (e) => ({ ...e, failure }));
   }
 
-  async retryFailed(token: string): Promise<number> {
-    const failed = await this.listFailed(token);
-    await this.updateMany(
-      failed.map((e) => e.id),
-      (e) => {
-        return withoutFailure(e);
-      },
-    );
-    return failed.length;
+  /** Lists and clears the failed events of this token in one readwrite transaction, so the returned ids are exactly the ones requeued. */
+  retryFailed(token: string): Promise<string[]> {
+    return new Promise((resolve, reject) => {
+      const tx = this.db.transaction(STORE_NAME, 'readwrite');
+      const store = tx.objectStore(STORE_NAME);
+      const ids: string[] = [];
+      const req = store.getAll();
+      req.onsuccess = () => {
+        const failed = sortByEnqueuedAt((req.result as QueuedEvent[]).filter((e) => e.token === token && !!e.failure));
+        for (const e of failed) {
+          ids.push(e.id);
+          store.put(withoutFailure(e));
+        }
+      };
+      tx.oncomplete = () => resolve(ids);
+      tx.onerror = () => reject(tx.error);
+      tx.onabort = () => reject(tx.error);
+    });
   }
 
   async countFailed(token: string): Promise<number> {
@@ -156,16 +165,16 @@ class LocalStorageQueue implements Queue {
     this.write(this.read().map((e) => (idSet.has(e.id) ? { ...e, failure } : e)));
   }
 
-  async retryFailed(token: string): Promise<number> {
-    let count = 0;
+  async retryFailed(token: string): Promise<string[]> {
+    const ids: string[] = [];
     this.write(
       this.read().map((e) => {
         if (e.token !== token || !e.failure) return e;
-        count++;
+        ids.push(e.id);
         return withoutFailure(e);
       }),
     );
-    return count;
+    return ids;
   }
 
   async countFailed(token: string): Promise<number> {

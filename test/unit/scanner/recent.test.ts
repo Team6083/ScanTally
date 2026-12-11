@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { applyEventResult, findLastUndoableScan, markRequeued, resolveUndoTarget } from '../../../src/scanner/recent';
+import { applyEventResult, findLastUndoableScan, isLastScanNotRecorded, markRequeued, resolveUndoTarget } from '../../../src/scanner/recent';
 import type { LocalRecentEntry } from '../../../src/scanner/recent';
 import type { QueuedEvent } from '../../../src/scanner/types';
 
@@ -31,16 +31,44 @@ describe('findLastUndoableScan', () => {
     expect(findLastUndoableScan(mapOf(a, b).values())).toBe(b);
   });
 
-  it('skips a failed newest scan and targets the previous one (Undo and Edit qty share this)', () => {
+  it('returns null when the newest scan failed: no fallback to an older scan (Undo and Edit qty share this)', () => {
     const prev = entry();
     const failed = entry({ status: 'failed' });
-    expect(findLastUndoableScan(mapOf(prev, failed).values())).toBe(prev);
+    expect(findLastUndoableScan(mapOf(prev, failed).values())).toBeNull();
+    expect(isLastScanNotRecorded(mapOf(prev, failed).values())).toBe(true);
   });
 
-  it('skips a rejected newest scan', () => {
+  it('returns null when the newest scan was rejected', () => {
     const prev = entry();
     const rejected = entry({ status: 'rejected' });
-    expect(findLastUndoableScan(mapOf(prev, rejected).values())).toBe(prev);
+    expect(findLastUndoableScan(mapOf(prev, rejected).values())).toBeNull();
+    expect(isLastScanNotRecorded(mapOf(prev, rejected).values())).toBe(true);
+  });
+
+  it('ignores a failed older scan when the newest scan is live', () => {
+    const failed = entry({ status: 'failed' });
+    const newest = entry();
+    expect(findLastUndoableScan(mapOf(failed, newest).values())).toBe(newest);
+    expect(isLastScanNotRecorded(mapOf(failed, newest).values())).toBe(false);
+  });
+
+  it('goes to the previous live scan when the newest scan is voided', () => {
+    const prev = entry();
+    const voided = entry({ voided: true });
+    expect(findLastUndoableScan(mapOf(prev, voided).values())).toBe(prev);
+    expect(isLastScanNotRecorded(mapOf(prev, voided).values())).toBe(false);
+  });
+
+  it('resumes normal behaviour once a new scan follows a not-recorded one', () => {
+    const failed = entry({ status: 'failed' });
+    const next = entry();
+    expect(findLastUndoableScan(mapOf(failed, next).values())).toBe(next);
+  });
+
+  it('does not treat a newer void entry as the newest scan', () => {
+    const scan = entry();
+    const v = entry({ kind: 'void', status: 'failed' });
+    expect(findLastUndoableScan(mapOf(scan, v).values())).toBe(scan);
   });
 
   it('still targets a scan that is queued (not yet synced), so its void is queued after it', () => {
@@ -122,7 +150,7 @@ describe('markRequeued', () => {
     const prev = entry();
     const parked = entry({ status: 'failed' });
     const m = mapOf(prev, parked);
-    expect(findLastUndoableScan(m.values())).toBe(prev);
+    expect(findLastUndoableScan(m.values())).toBeNull();
     markRequeued(m, [parked.id, 'unknown-id']);
     expect(parked.status).toBe('queued');
     expect(findLastUndoableScan(m.values())).toBe(parked);

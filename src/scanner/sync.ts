@@ -104,7 +104,7 @@ export class SyncLoop {
   private timer: ReturnType<typeof setTimeout> | null = null;
   private stopped = false;
   private running = false;
-  /** Consecutive solo failures with an ambiguous 4xx, per unit. Reset by any successful request. */
+  /** Consecutive solo failures with an ambiguous 4xx, per unit. Cleared by any request in which the server accepted at least one event. */
   private readonly strikes = new Map<string, number>();
   /** Bumped on every park, so a tick can tell whether it made progress. */
   private parkCount = 0;
@@ -151,7 +151,7 @@ export class SyncLoop {
    *
    * Parking is decided by status class (see classifyFailure):
    *  - definitive (400/413/422): park the unit as soon as it fails alone, no sibling success needed.
-   *  - ambiguous 4xx: park immediately if another unit succeeded in this tick (the path works, so
+   *  - ambiguous 4xx: park immediately if another unit was accepted by the server in this tick (a request in which at least one event was inserted/duplicate; the path works, so
    *    the unit is the problem); otherwise count a strike for the unit and park on the
    *    AMBIGUOUS_STRIKES-th consecutive solo failure. Until then it stays queued and the error is
    *    rethrown so the normal backoff applies (no hot loop).
@@ -170,6 +170,7 @@ export class SyncLoop {
       const units = splitUnits(batch);
       const parkedBefore = this.parkCount;
       const ambiguous: { unit: QueuedEvent[]; err: ApiError }[] = [];
+      // True once a request in this tick had at least one event accepted by the server.
       let delivered = false;
       let anyHeld = false;
       for (const unit of units) {
@@ -299,8 +300,9 @@ export class SyncLoop {
 
   /** Requeues every failed event for this token and syncs again right away. */
   async retryFailed(): Promise<number> {
-    const ids = (await this.queue.listFailed(this.token)).map((e) => e.id);
-    const count = await this.queue.retryFailed(this.token);
+    // The queue reports the ids it actually requeued, so a unit parked by a concurrent tick is not missed.
+    const ids = await this.queue.retryFailed(this.token);
+    const count = ids.length;
     if (count > 0) this.callbacks.onEventsRequeued?.(ids);
     this.callbacks.onFailedCountChange(await this.queue.countFailed(this.token));
     this.notifyNewItem();

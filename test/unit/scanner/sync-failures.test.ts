@@ -588,6 +588,37 @@ describe('void_target_not_found while the target is still local', () => {
     expect(requeued).toEqual([[a.id]]);
   });
 
+  it('queue.retryFailed returns the ids it requeued, for this token only', async () => {
+    const queue = await freshQueue();
+    const a = ev();
+    const b = ev();
+    const other = ev({ token: 'other' });
+    const live = ev();
+    await queue.enqueueMany([a, b, other, live]);
+    const failure = { status: 400, code: 'bad', message: 'bad', failedAt: new Date().toISOString() };
+    await queue.markFailed([a.id, b.id, other.id], failure);
+    expect((await queue.retryFailed('tok')).sort()).toEqual([a.id, b.id].sort());
+    expect(await queue.retryFailed('tok')).toEqual([]);
+    expect(await queue.countFailed('other')).toBe(1);
+  });
+
+  it('reports every unit a manual retry requeued, even one parked after a separate listFailed read', async () => {
+    const queue = await freshQueue();
+    const a = ev();
+    await queue.enqueue(a);
+    await queue.markFailed([a.id], { status: 400, code: 'bad', message: 'bad', failedAt: new Date().toISOString() });
+    // A stale read, as if a tick parked the unit right after the list.
+    vi.spyOn(queue, 'listFailed').mockResolvedValueOnce([]);
+    stubFetch(h, okResponse);
+    const requeued: string[][] = [];
+    const cb = makeCallbacks(h);
+    cb.onEventsRequeued = (ids) => void requeued.push(ids);
+    const loop = new SyncLoop('tok', 'dev', queue, cb);
+    expect(await loop.retryFailed()).toBe(1);
+    loop.stop();
+    expect(requeued).toEqual([[a.id]]);
+  });
+
   it('reports stored results to the UI even when queue I/O fails afterwards', async () => {
     const queue = await freshQueue();
     const a = ev();

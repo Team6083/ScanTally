@@ -14,18 +14,41 @@ export interface LocalRecentEntry {
 }
 
 /**
- * The newest scan Undo / Edit qty may target. A `rejected` or `failed` (parked) scan was never stored
- * by the server, so a void for it would only be rejected with void_target_not_found; skip it and
- * fall back to the user's real previous scan. A `queued` scan is still fine: its void is queued
- * after it and the sync loop delivers them in order.
+ * Whether a scan can be undone/edited on its own: not already voided, and the server stored it or
+ * will (`queued`: its void is queued after it and the sync loop delivers them in order).
  */
 export function isUndoableScan(entry: LocalRecentEntry): boolean {
   return entry.kind === 'scan' && !entry.voided && entry.status !== 'rejected' && entry.status !== 'failed';
 }
 
-export function findLastUndoableScan(entries: Iterable<LocalRecentEntry>): LocalRecentEntry | null {
-  let best: LocalRecentEntry | null = null;
+function newestScan(entries: Iterable<LocalRecentEntry>): LocalRecentEntry | null {
+  let newest: LocalRecentEntry | null = null;
   for (const entry of entries) {
+    if (entry.kind !== 'scan') continue;
+    if (!newest || entry.clientScannedAt > newest.clientScannedAt) newest = entry;
+  }
+  return newest;
+}
+
+/**
+ * True when the newest scan was `rejected` or `failed`, i.e. never stored by the server. Undo / Edit
+ * qty are then unavailable (no fallback to an older scan) until the user scans again.
+ */
+export function isLastScanNotRecorded(entries: Iterable<LocalRecentEntry>): boolean {
+  const newest = newestScan(entries);
+  return !!newest && (newest.status === 'rejected' || newest.status === 'failed');
+}
+
+/**
+ * The scan Undo / Edit qty may target: the newest live scan, except that when the newest scan itself
+ * was not recorded (rejected/failed) there is nothing to undo and no older scan is offered. A voided
+ * newest scan does not block: the next undo goes to the previous live scan.
+ */
+export function findLastUndoableScan(entries: Iterable<LocalRecentEntry>): LocalRecentEntry | null {
+  const list = Array.from(entries);
+  if (isLastScanNotRecorded(list)) return null;
+  let best: LocalRecentEntry | null = null;
+  for (const entry of list) {
     if (!isUndoableScan(entry)) continue;
     if (!best || entry.clientScannedAt > best.clientScannedAt) best = entry;
   }
