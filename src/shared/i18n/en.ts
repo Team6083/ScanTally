@@ -54,6 +54,7 @@ export const scanner = {
     barcodeDetail: 'Count {total}',
     alreadyScanned: 'Already scanned',
     alreadyScannedHint: 'Undo if this was a mistake',
+    undone: 'Undone',
     locationSet: 'Location set',
     locationRequired: 'Scan a location code first',
   },

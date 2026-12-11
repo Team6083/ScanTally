@@ -582,6 +582,10 @@ class ScannerApp {
     unlockAudio();
     target.voided = true;
     this.knownScans.remove(target.id);
+    // The panel may still show this scan (e.g. an "Already scanned" warning), and its server result
+    // may not have arrived yet: replace it now and stop that result from bringing the old verdict back.
+    if (this.lastFeedbackEventId === target.id) this.lastFeedbackEventId = null;
+    ui.showFeedback('queued', t('scanner.feedback.undone'), target.barcode ?? '', '');
 
     const id = uuidV4();
     const now = new Date().toISOString();
@@ -720,9 +724,12 @@ class ScannerApp {
     if (state.status !== 'open') ui.setEnterSkuButton(false);
 
     for (const e of state.recentEvents) {
+      // A local undo whose void has not reached the server yet: the poll does not know about it, so
+      // keep the scan voided (a rejected void already cleared this flag in applyEventResult).
+      const voided = e.voided || this.recentMap.get(e.id)?.voided === true;
       if (e.kind === 'scan' && this.switches.duplicateWarning) {
         const key = e.barcode ? scanKey(e.barcode, this.switches.normalizeUpcEan) : null;
-        if (key !== null && !e.voided) this.knownScans.add(e.id, key);
+        if (key !== null && !voided) this.knownScans.add(e.id, key);
         else this.knownScans.remove(e.id);
       }
       this.recentMap.set(e.id, {
@@ -734,7 +741,7 @@ class ScannerApp {
         status: 'inserted',
         resolution: e.resolution,
         skuTotal: e.skuTotal,
-        voided: e.voided,
+        voided,
         location: e.location,
       });
       if (e.id === this.lastFeedbackEventId) {
