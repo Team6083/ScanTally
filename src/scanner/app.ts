@@ -6,6 +6,8 @@ import { uuidV4 } from './lib/uuid';
 import { playKnownSound, playRejectedSound, playUnknownSound, unlockAudio } from './lib/audio';
 import { vibrateKnown, vibrateRejected, vibrateUnknown } from './lib/vibrate';
 import { applyStaticTranslations, initI18n, t } from './i18n';
+import { applyEventResult, findLastUndoableScan } from './recent';
+import type { LocalRecentEntry } from './recent';
 import { SyncLoop } from './sync';
 import { StatePoller } from './poll';
 import { SkuEntryOverlay } from './skuEntry';
@@ -16,18 +18,6 @@ import type { EventResult, JobStatus, MappingResponse, QueuedEvent, Resolution, 
 const UNDO_CONFIRM_WINDOW_MS = 4000;
 const RECENT_MAP_LIMIT = 50;
 const SCAN_DEBOUNCE_MS = 100;
-
-interface LocalRecentEntry {
-  id: string;
-  kind: 'scan' | 'void';
-  barcode: string | null;
-  quantity: number | null;
-  clientScannedAt: string;
-  status: 'queued' | 'inserted' | 'duplicate' | 'rejected' | 'failed';
-  resolution: Resolution | null;
-  skuTotal: number | null;
-  voided: boolean;
-}
 
 function el<T extends HTMLElement = HTMLElement>(id: string): T {
   const found = document.getElementById(id);
@@ -465,12 +455,7 @@ class ScannerApp {
   }
 
   private findLastUndoableScan(): LocalRecentEntry | null {
-    let best: LocalRecentEntry | null = null;
-    for (const entry of this.recentMap.values()) {
-      if (entry.kind !== 'scan' || entry.voided) continue;
-      if (!best || entry.clientScannedAt > best.clientScannedAt) best = entry;
-    }
-    return best;
+    return findLastUndoableScan(this.recentMap.values());
   }
 
   private performUndo(): void {
@@ -586,16 +571,8 @@ class ScannerApp {
 
   private onEventResult(event: QueuedEvent, result: EventResult): void {
     const entry = this.recentMap.get(event.id);
-    if (entry) {
-      entry.status = result.result;
-      entry.resolution = result.resolution ?? null;
-      entry.skuTotal = result.skuTotal ?? null;
-    }
-    // A rejected void (incl. a rejected Edit qty group) never applied, so undo the optimistic strike-through.
-    if (event.kind === 'void' && result.result === 'rejected' && event.voidsEventId) {
-      const voidedTarget = this.recentMap.get(event.voidsEventId);
-      if (voidedTarget) voidedTarget.voided = false;
-    }
+    // Also drops the strike-through of a rejected void and restores it when a retried void is stored.
+    applyEventResult(this.recentMap, event, result);
     if (event.id === this.lastFeedbackEventId && entry) {
       this.applyFeedback(entry);
       this.lastFeedbackEventId = null;

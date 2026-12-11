@@ -183,6 +183,12 @@ export class SyncLoop {
    * A 200 can still carry per-event `rejected` results (bad barcode, unknown void target, a rejected
    * group, ...). Those never applied and resending cannot help, so they are parked like a permanent
    * 4xx instead of being dropped. `duplicate` is a separate result and stays a silent success.
+   *
+   * One exception: a void rejected with `void_target_not_found` whose target scan is still queued
+   * locally is not permanent, the server just has not stored the target yet (for example the target
+   * hit an ambiguous 4xx and was isolated). That unit is kept queued behind its target and the UI is
+   * not told it was rejected. If the target is parked (or rejected in this same response) the void is
+   * parked with it, so a manual retry requeues both and they are delivered in order.
    */
   private async deliver(events: QueuedEvent[]): Promise<void> {
     const { results } = await postEvents(this.token, this.deviceId, events);
@@ -191,10 +197,11 @@ export class SyncLoop {
     const accepted: string[] = [];
     const rejected: QueuedEvent[] = [];
     const reasonById = new Map<string, string>();
+    const known: { event: QueuedEvent; result: EventResult }[] = [];
     for (const result of results) {
       const event = byId.get(result.id);
       if (!event) continue;
-      this.callbacks.onEventResult(event, result);
+      known.push({ event, result });
       if (result.result === 'rejected') {
         rejected.push(event);
         reasonById.set(event.id, result.reason ?? 'unknown');
@@ -203,8 +210,28 @@ export class SyncLoop {
       }
     }
     await this.queue.remove(accepted);
+
+    const held = new Set<string>();
+    if (rejected.some((e) => reasonById.get(e.id) === 'void_target_not_found' && e.voidsEventId)) {
+      const pendingIds = new Set((await this.queue.listPending(this.token)).map((e) => e.id));
+      const rejectedIds = new Set(rejected.map((e) => e.id));
+      for (const unit of splitUnits(rejected)) {
+        const waiting = unit.some(
+          (e) =>
+            reasonById.get(e.id) === 'void_target_not_found' &&
+            !!e.voidsEventId &&
+            pendingIds.has(e.voidsEventId) &&
+            !rejectedIds.has(e.voidsEventId),
+        );
+        if (waiting) for (const e of unit) held.add(e.id);
+      }
+    }
+
+    for (const { event, result } of known) {
+      if (!held.has(event.id)) this.callbacks.onEventResult(event, result);
+    }
     // One park per unit so a group is never half-parked; its members share the root reason.
-    for (const unit of splitUnits(rejected)) {
+    for (const unit of splitUnits(rejected.filter((e) => !held.has(e.id)))) {
       const reasons = unit.map((e) => reasonById.get(e.id)!);
       const message = reasons.find((r) => r !== 'group_rejected') ?? reasons[0]!;
       await this.park(unit, { status: 200, code: 'rejected', message, failedAt: new Date().toISOString() });
