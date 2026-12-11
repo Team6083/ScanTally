@@ -23,19 +23,6 @@ export async function getJobMapping(db: Db, jobId: string, id: string): Promise<
   return db.selectFrom('job_barcode_mappings').selectAll().where('job_id', '=', jobId).where('id', '=', id).executeTakeFirst();
 }
 
-export async function getJobMappingByNorm(
-  db: Db,
-  jobId: string,
-  barcodeNorm: string,
-): Promise<JobBarcodeMappingsTable | undefined> {
-  return db
-    .selectFrom('job_barcode_mappings')
-    .selectAll()
-    .where('job_id', '=', jobId)
-    .where('barcode_norm', '=', barcodeNorm)
-    .executeTakeFirst();
-}
-
 export async function getJobMappingsByIds(db: Db, jobId: string, ids: string[]): Promise<JobBarcodeMappingsTable[]> {
   if (ids.length === 0) return [];
   return db.selectFrom('job_barcode_mappings').selectAll().where('job_id', '=', jobId).where('id', 'in', ids).execute();
@@ -215,9 +202,9 @@ export async function deleteJobMapping(
 }
 
 /**
- * Applies a previously-previewed dry-run diff to one job's mappings. Returns the barcode_norm of
- * every add that was skipped because another writer took its barcode (on the job's resolution
- * column) after the preview.
+ * Applies a previously-previewed dry-run diff to one job's mappings. Returns the row number of
+ * every add that was skipped because its barcode (on the job's resolution column) was already taken,
+ * by another writer after the preview or by an earlier add of the same diff.
  */
 export async function applyJobMappingCsvImport(
   d1: D1Database,
@@ -229,14 +216,15 @@ export async function applyJobMappingCsvImport(
   reason: string | null,
   now: string,
   mode: ResolutionMode,
-): Promise<Set<string>> {
+): Promise<Set<number>> {
   const queries: CompiledQuery[] = [];
-  /** Statement index of each add's insert, to find the ones that lost a race with another writer. */
-  const addIndexes: Array<{ index: number; barcodeNorm: string }> = [];
+  /** Statement index of each add's insert, to find the ones that wrote nothing. */
+  const addIndexes: Array<{ index: number; id: string; rowNumber: number }> = [];
+  let hasOtherWrites = false;
   for (const row of diff) {
     if (row.status === 'add') {
       const id = ulid();
-      addIndexes.push({ index: queries.length, barcodeNorm: row.barcodeNorm });
+      addIndexes.push({ index: queries.length, id, rowNumber: row.rowNumber });
       queries.push(
         insertJobMappingIfKeyFree(
           db,
@@ -248,6 +236,7 @@ export async function applyJobMappingCsvImport(
     } else if (row.status === 'change') {
       const id = existingIdByNorm.get(row.barcodeNorm);
       if (!id) continue;
+      hasOtherWrites = true;
       queries.push(
         db
           .updateTable('job_barcode_mappings')
@@ -260,10 +249,21 @@ export async function applyJobMappingCsvImport(
     }
   }
   if (queries.length === 0) return new Set();
-  queries.push(touchJob(db, jobId, now));
+  // Touch the job only if something took effect: a change, or at least one add that landed. Adds of
+  // this import carry created_at = now and created_by_sub = actor; matching on those keeps the bound
+  // parameter count fixed (D1 allows 100 per statement, and an import can have more adds than that).
+  const anyAddLanded =
+    addIndexes.length > 0
+      ? sql`exists (select 1 from job_barcode_mappings where job_id = ${jobId} and created_at = ${now} and created_by_sub = ${actor})`
+      : sql`0`;
+  queries.push(
+    hasOtherWrites
+      ? touchJob(db, jobId, now)
+      : sql`update jobs set updated_at = ${now} where id = ${jobId} and ${anyAddLanded}`.compile(db),
+  );
   const results = await runBatch(d1, queries);
-  // Rows whose barcode another writer claimed since the preview are skipped, not applied.
-  return new Set(addIndexes.filter((a) => results[a.index]?.meta.changes === 0).map((a) => a.barcodeNorm));
+  // Adds whose barcode was already taken are skipped, not applied.
+  return new Set(addIndexes.filter((a) => results[a.index]?.meta.changes === 0).map((a) => a.rowNumber));
 }
 
 export type PromoteAction =

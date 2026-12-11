@@ -177,10 +177,12 @@ export const jobMappingsRoutes = new Hono<AppBindings>()
       new Date().toISOString(),
       mode,
     );
-    // Adds that lost a race since the preview were not written; report them as rejected.
+    // Adds that lost a race since the preview were not written; report them as rejected, with the
+    // barcode as typed in the file.
+    const rawBarcode = new Map(parsed.rows.map((r) => [r.rowNumber, r.barcode]));
     diff = diff.map((row): MappingCsvDiffRow =>
-      row.status === 'add' && skipped.has(row.barcodeNorm)
-        ? { status: 'rejected', rowNumber: row.rowNumber, barcode: row.barcodeNorm, reason: 'duplicate_barcode' }
+      row.status === 'add' && skipped.has(row.rowNumber)
+        ? { status: 'rejected', rowNumber: row.rowNumber, barcode: rawBarcode.get(row.rowNumber) ?? row.barcodeNorm, reason: 'duplicate_barcode' }
         : row,
     );
     return c.json({ diff });

@@ -167,4 +167,10 @@ describe('diffMappingCsv in an EAN-resolution job', () => {
     const diff = diffMappingCsv(rows('036000291452', '0036000291452'), [], '', 'norm');
     expect(diff.map((d) => d.status)).toEqual(['add', 'add']);
   });
+
+  it.each(['norm', 'ean'] as const)('rejects a repeat of the same spelling in %s mode', (mode) => {
+    const diff = diffMappingCsv(rows('036000291452', '036000291452'), [], '', mode);
+    expect(diff.map((d) => d.status)).toEqual(['add', 'rejected']);
+    expect(diff[1]).toMatchObject({ reason: 'duplicate_barcode', barcode: '036000291452' });
+  });
 });

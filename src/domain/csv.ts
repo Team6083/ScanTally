@@ -149,7 +149,7 @@ export type MappingCsvDiffRow =
 /**
  * `mode` is the resolution column of the job being imported into. With 'ean' (a job that treats
  * UPC-A and EAN-13 as one barcode) a row whose other spelling is already mapped, or appears earlier
- * in the same file, is rejected as `duplicate_barcode` instead of making the job ambiguous.
+ * in the same file (in either mode, even the same spelling), is rejected as `duplicate_barcode` instead of making the job ambiguous.
  */
 export function diffMappingCsv(
   rows: MappingCsvRow[],
@@ -160,8 +160,8 @@ export function diffMappingCsv(
   const existingByNorm = new Map(existing.map((m) => [m.barcodeNorm, m]));
   const keyOf = (norm: string) => resolutionKey(mode, norm, toEan13(norm));
   const existingKeys = new Set(existing.map((m) => keyOf(m.barcodeNorm)));
-  /** key -> the spelling of it that an earlier row of this file already claimed. */
-  const claimedInFile = new Map<string, string>();
+  /** Resolution keys an earlier accepted row of this file already claimed. */
+  const claimedInFile = new Set<string>();
 
   return rows.map((r): MappingCsvDiffRow => {
     if (r.sku.length === 0) {
@@ -177,11 +177,10 @@ export function diffMappingCsv(
 
     const prior = existingByNorm.get(normalized.norm);
     const key = keyOf(normalized.norm);
-    const claimedBy = claimedInFile.get(key);
-    if ((!prior && existingKeys.has(key)) || (claimedBy !== undefined && claimedBy !== normalized.norm)) {
+    if ((!prior && existingKeys.has(key)) || claimedInFile.has(key)) {
       return { status: 'rejected', rowNumber: r.rowNumber, barcode: r.barcode, reason: 'duplicate_barcode' };
     }
-    claimedInFile.set(key, normalized.norm);
+    claimedInFile.add(key);
     if (!prior) {
       return { status: 'add', rowNumber: r.rowNumber, barcodeNorm: normalized.norm, sku: r.sku, note: r.note };
     }

@@ -2,7 +2,7 @@ import { SELF, env } from 'cloudflare:test';
 import { importJWK, SignJWT } from 'jose';
 import { describe, expect, inject, it } from 'vitest';
 import { roleClaims } from './roleClaims';
-import { createJobMapping, DuplicateJobMappingError } from '../../src/db/jobBarcodeMappings';
+import { applyJobMappingCsvImport, createJobMapping, DuplicateJobMappingError } from '../../src/db/jobBarcodeMappings';
 import { seedJob, sessionFor, testDb, type TestSession } from './helpers';
 
 const member = () => sessionFor('member-sub', 'Member Person', [env.ALLOWED_ROLES]);
@@ -319,6 +319,40 @@ describe('job mappings: CSV in a UPC/EAN job', () => {
     expect((await call(m, 'POST', `${base}?dryRun=false`, csv, 'text/csv')).status).toBe(200);
     const rows = await testDb().selectFrom('job_barcode_mappings').select('barcode_norm').where('job_id', '=', job.id).orderBy('barcode_norm').execute();
     expect(rows.map((r) => r.barcode_norm)).toEqual(['012345678905', '036000291452']);
+  });
+
+  it.each([true, false])('a barcode repeated in the file: first row saved, later row rejected (normalizeUpcEan=%s)', async (normalizeUpcEan) => {
+    const { job } = await seedJob({ normalizeUpcEan });
+    const m = await member();
+    const csv = 'barcode,sku,note\n036000291452,S-1,\n036000291452,S-2,\n';
+    const base = `/api/console/jobs/${job.id}/mappings/import`;
+    type D = { diff: Array<{ status: string; rowNumber: number; reason?: string }> };
+    const preview = (await (await call(m, 'POST', `${base}?dryRun=true`, csv, 'text/csv')).json<D>()).diff;
+    expect(preview.map((d) => [d.status, d.rowNumber, d.reason])).toEqual([
+      ['add', 2, undefined],
+      ['rejected', 3, 'duplicate_barcode'],
+    ]);
+    const applied = (await (await call(m, 'POST', `${base}?dryRun=false`, csv, 'text/csv')).json<D>()).diff;
+    expect(applied.map((d) => [d.status, d.rowNumber])).toEqual([['add', 2], ['rejected', 3]]);
+    const rows = await testDb().selectFrom('job_barcode_mappings').select('sku').where('job_id', '=', job.id).execute();
+    expect(rows.map((r) => r.sku)).toEqual(['S-1']);
+  });
+
+  it('apply reports only the add that lost, by row, and does not touch the job when nothing landed', async () => {
+    const { job } = await seedJob({ normalizeUpcEan: false });
+    const db = testDb();
+    const now = () => new Date().toISOString();
+    const add = (rowNumber: number, sku: string) => ({ status: 'add' as const, rowNumber, barcodeNorm: '7300', sku, note: null });
+    // A stale diff in which two adds target one barcode: the second insert writes nothing.
+    const skipped = await applyJobMappingCsvImport(env.DB, db, job.id, [add(2, 'S-1'), add(3, 'S-2')], new Map(), 'sub', null, now(), 'norm');
+    expect([...skipped]).toEqual([3]);
+
+    const touchedAt = (await db.selectFrom('jobs').select('updated_at').where('id', '=', job.id).executeTakeFirstOrThrow()).updated_at;
+    await new Promise((r) => setTimeout(r, 5));
+    const skippedAgain = await applyJobMappingCsvImport(env.DB, db, job.id, [add(2, 'S-3')], new Map(), 'sub', null, now(), 'norm');
+    expect([...skippedAgain]).toEqual([2]);
+    const after = (await db.selectFrom('jobs').select('updated_at').where('id', '=', job.id).executeTakeFirstOrThrow()).updated_at;
+    expect(after).toBe(touchedAt);
   });
 
   it('keeps both spellings in a job that does not normalize', async () => {
