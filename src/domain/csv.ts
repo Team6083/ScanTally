@@ -3,7 +3,8 @@
  * Pure, no I/O.
  */
 
-import { normalizeBarcode } from './normalization';
+import { normalizeBarcode, toEan13 } from './normalization';
+import { resolutionKey, type ResolutionMode } from './resolution';
 
 /** Minimal RFC4180 parser: quoted fields, doubled-quote escaping, CRLF/CR/LF line endings. */
 export function parseCsv(text: string): string[][] {
@@ -142,15 +143,25 @@ export type MappingCsvDiffRow =
       status: 'rejected';
       rowNumber: number;
       barcode: string;
-      reason: 'invalid_barcode' | 'missing_sku' | 'location_prefix';
+      reason: 'invalid_barcode' | 'missing_sku' | 'location_prefix' | 'duplicate_barcode';
     };
 
+/**
+ * `mode` is the resolution column of the job being imported into. With 'ean' (a job that treats
+ * UPC-A and EAN-13 as one barcode) a row whose other spelling is already mapped, or appears earlier
+ * in the same file, is rejected as `duplicate_barcode` instead of making the job ambiguous.
+ */
 export function diffMappingCsv(
   rows: MappingCsvRow[],
   existing: ExistingMapping[],
   locationPrefix: string,
+  mode: ResolutionMode = 'norm',
 ): MappingCsvDiffRow[] {
   const existingByNorm = new Map(existing.map((m) => [m.barcodeNorm, m]));
+  const keyOf = (norm: string) => resolutionKey(mode, norm, toEan13(norm));
+  const existingKeys = new Set(existing.map((m) => keyOf(m.barcodeNorm)));
+  /** key -> the spelling of it that an earlier row of this file already claimed. */
+  const claimedInFile = new Map<string, string>();
 
   return rows.map((r): MappingCsvDiffRow => {
     if (r.sku.length === 0) {
@@ -165,6 +176,12 @@ export function diffMappingCsv(
     }
 
     const prior = existingByNorm.get(normalized.norm);
+    const key = keyOf(normalized.norm);
+    const claimedBy = claimedInFile.get(key);
+    if ((!prior && existingKeys.has(key)) || (claimedBy !== undefined && claimedBy !== normalized.norm)) {
+      return { status: 'rejected', rowNumber: r.rowNumber, barcode: r.barcode, reason: 'duplicate_barcode' };
+    }
+    claimedInFile.set(key, normalized.norm);
     if (!prior) {
       return { status: 'add', rowNumber: r.rowNumber, barcodeNorm: normalized.norm, sku: r.sku, note: r.note };
     }

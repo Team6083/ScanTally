@@ -149,3 +149,22 @@ describe('toCsv / withBom', () => {
     expect(withBomResult.slice(1)).toBe('a,b\r\n');
   });
 });
+
+describe('diffMappingCsv in an EAN-resolution job', () => {
+  const rows = (...barcodes: string[]) => barcodes.map((barcode, i) => ({ rowNumber: i + 2, barcode, sku: 'S', note: null }));
+
+  it('rejects the other spelling of an existing or earlier barcode, keeps exact matches', () => {
+    const diff = diffMappingCsv(
+      rows('0036000291452', '036000291452', '012345678905', '0012345678905'),
+      [{ barcodeNorm: '036000291452', sku: 'S', note: null }],
+      '',
+      'ean',
+    );
+    expect(diff.map((d) => d.status)).toEqual(['rejected', 'unchanged', 'add', 'rejected']);
+  });
+
+  it('allows both spellings in norm mode', () => {
+    const diff = diffMappingCsv(rows('036000291452', '0036000291452'), [], '', 'norm');
+    expect(diff.map((d) => d.status)).toEqual(['add', 'add']);
+  });
+});
