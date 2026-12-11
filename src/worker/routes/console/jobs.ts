@@ -26,6 +26,7 @@ import { computeLiveSummary } from '../../../db/summary';
 import { frozenLineToSummary, getFrozenLines } from '../../../db/jobResultLines';
 import { closeAndFreeze, refreeze } from '../../../db/freeze';
 import { listJobChangesAfter } from '../../../db/changeLogQueries';
+import { getLocationPrefix } from '../../../db/settings';
 import { decryptToken } from '../../../auth/scannerToken';
 import { checkStatusTransition, lateDecisionRequiredRole } from '../../../domain/lifecycle';
 import { normalizeBarcode } from '../../../domain/normalization';
@@ -49,7 +50,7 @@ export const jobsRoutes = new Hono<AppBindings>()
         const lines =
           job.status === 'closed'
             ? (await getFrozenLines(db, job.id)).map(frozenLineToSummary)
-            : await computeLiveSummary(db, job.id, job.normalize_upc_ean === 1);
+            : await computeLiveSummary(db, job);
         const totalUnits = lines.reduce((sum, l) => sum + l.quantity, 0);
         const unknownCount = lines.filter((l) => l.lineType === 'unknown').length;
         return { ...jobDto(job), totalUnits, unknownCount };
@@ -61,11 +62,19 @@ export const jobsRoutes = new Hono<AppBindings>()
     const body = createJobBody.parse(await readJson(c));
     const session = c.get('session');
     if (!session) throw forbidden();
+    // Location codes are told apart by the global prefix, so switching on needs one.
+    if (body.locationSwitching && (await getLocationPrefix(c.get('db'))).length === 0) {
+      throw badRequest('location_prefix_unset', 'Set a location prefix in the settings before using location switching');
+    }
     const now = new Date().toISOString();
     const { job, token } = await createJob(c.env.DB, c.get('db'), {
       name: body.name,
       description: body.description ?? null,
       normalizeUpcEan: body.normalizeUpcEan,
+      skuResolution: body.skuResolution,
+      locationSwitching: body.locationSwitching,
+      duplicateWarning: body.duplicateWarning,
+      quantityInput: body.quantityInput,
       createdBySub: session.sub,
       createdByName: session.name,
       tokenEncKey: c.env.TOKEN_ENC_KEY,
@@ -108,7 +117,7 @@ export const jobsRoutes = new Hono<AppBindings>()
     const session = c.get('session');
     if (!session) throw forbidden();
 
-    const lines = await computeLiveSummary(db, job.id, job.normalize_upc_ean === 1);
+    const lines = await computeLiveSummary(db, job);
     const now = new Date().toISOString();
     await closeAndFreeze(c.env.DB, db, job.id, lines, session.sub, now);
     return c.json({ job: jobDto(await requireJob(db, job.id)) });
@@ -137,7 +146,7 @@ export const jobsRoutes = new Hono<AppBindings>()
     const lines =
       job.status === 'closed'
         ? (await getFrozenLines(db, job.id)).map(frozenLineToSummary)
-        : await computeLiveSummary(db, job.id, job.normalize_upc_ean === 1);
+        : await computeLiveSummary(db, job);
     const lateEvents = await listLateUndecidedEvents(db, job.id);
     return c.json({
       frozen: job.status === 'closed',
@@ -196,7 +205,7 @@ export const jobsRoutes = new Hono<AppBindings>()
     await applyLateDecisions(c.env.DB, db, job.id, body.eventIds, body.decision, session.sub, now);
 
     if (job.status === 'closed') {
-      const lines = await computeLiveSummary(db, job.id, job.normalize_upc_ean === 1);
+      const lines = await computeLiveSummary(db, job);
       await refreeze(c.env.DB, db, job.id, lines, session.sub, now);
     }
     return c.json({ ok: true });
@@ -216,6 +225,12 @@ export const jobsRoutes = new Hono<AppBindings>()
     if (body.kind === 'correction') {
       const normalized = normalizeBarcode(body.barcode);
       if (!normalized.ok) throw badRequest('invalid_barcode', 'Barcode failed normalization');
+      let location: string | null = null;
+      if (job.location_switching === 1) {
+        const loc = body.location === undefined ? undefined : normalizeBarcode(body.location);
+        if (!loc?.ok) throw badRequest('location_required', 'A location is required for this job');
+        location = loc.norm;
+      }
       await insertScanEvents(
         c.env.DB,
         db,
@@ -229,6 +244,7 @@ export const jobsRoutes = new Hono<AppBindings>()
             barcodeEan: normalized.ean,
             quantity: body.quantity,
             voidsEventId: null,
+            location,
             deviceId: null,
             scannerName: null,
             actorSub: session.sub,
@@ -260,6 +276,7 @@ export const jobsRoutes = new Hono<AppBindings>()
             barcodeEan: target.barcode_ean,
             quantity: null,
             voidsEventId: body.eventId,
+            location: target.location,
             deviceId: null,
             scannerName: null,
             actorSub: session.sub,
@@ -276,7 +293,7 @@ export const jobsRoutes = new Hono<AppBindings>()
       );
     }
 
-    const lines = await computeLiveSummary(db, job.id, job.normalize_upc_ean === 1);
+    const lines = await computeLiveSummary(db, job);
     await refreeze(c.env.DB, db, job.id, lines, session.sub, now);
     return c.json({ ok: true });
   })
@@ -287,7 +304,7 @@ export const jobsRoutes = new Hono<AppBindings>()
     if (!check.ok) throw invalidTransition('Re-freeze is only allowed on closed jobs');
     const session = c.get('session');
     if (!session) throw forbidden();
-    const lines = await computeLiveSummary(db, job.id, job.normalize_upc_ean === 1);
+    const lines = await computeLiveSummary(db, job);
     await refreeze(c.env.DB, db, job.id, lines, session.sub, new Date().toISOString());
     return c.json({ ok: true });
   })
@@ -309,10 +326,17 @@ export const jobsRoutes = new Hono<AppBindings>()
     const lines =
       job.status === 'closed'
         ? (await getFrozenLines(db, job.id)).map(frozenLineToSummary)
-        : await computeLiveSummary(db, job.id, job.normalize_upc_ean === 1);
+        : await computeLiveSummary(db, job);
     const rows = [
-      ['line_type', 'sku', 'name', 'quantity', 'barcodes'],
-      ...lines.map((l) => [l.lineType, l.sku ?? '', l.displayName, String(l.quantity), l.barcodes.map((b) => b.barcode).join('|')]),
+      ['line_type', 'sku', 'name', 'quantity', 'barcodes', 'location'],
+      ...lines.map((l) => [
+        l.lineType,
+        l.sku ?? '',
+        l.displayName,
+        String(l.quantity),
+        l.barcodes.map((b) => b.barcode).join('|'),
+        l.location ?? '',
+      ]),
     ];
     return csvResponse(c, `job-${job.id}-summary.csv`, withBom(toCsv(rows)));
   })
@@ -337,6 +361,7 @@ export const jobsRoutes = new Hono<AppBindings>()
       'server_received_at',
       'late',
       'late_decision',
+      'location',
     ];
     const rows = [
       header,
@@ -357,6 +382,7 @@ export const jobsRoutes = new Hono<AppBindings>()
         e.server_received_at,
         String(e.late),
         e.late_decision ?? '',
+        e.location ?? '',
       ]),
     ];
     return csvResponse(c, `job-${job.id}-events.csv`, withBom(toCsv(rows)));

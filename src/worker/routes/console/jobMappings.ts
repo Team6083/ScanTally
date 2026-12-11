@@ -18,7 +18,7 @@ import {
 } from '../../../db/jobBarcodeMappings';
 import { getMappingByNorm, mappingsMatchingKeys } from '../../../db/barcodeMappings';
 import { getLocationPrefix } from '../../../db/settings';
-import { checkMappingBarcode, SCANNER_ACTOR_PREFIX } from '../../mappingBarcode';
+import { assertSkuResolutionOn, checkMappingBarcode, SCANNER_ACTOR_PREFIX } from '../../mappingBarcode';
 import { listDevices } from '../../../db/jobDevices';
 import { diffMappingCsv, parseMappingCsv, toCsv, withBom, type MappingCsvDiffRow } from '../../../domain/csv';
 import { toEan13 } from '../../../domain/normalization';
@@ -38,6 +38,7 @@ import type { Db } from '../../../db/client';
  * open to every member regardless of status.
  */
 function assertCanWrite(c: Context<AppBindings>, job: JobsTable): void {
+  assertSkuResolutionOn(job);
   const role = job.status === 'closed' ? 'admin' : 'member';
   if (!sessionHasRole(c, role)) throw missingRole(`Requires the ${role} role`);
 }
@@ -199,6 +200,7 @@ export const jobMappingsRoutes = new Hono<AppBindings>()
   .post('/promote', requireRoleFresh('admin'), async (c) => {
     const db = c.get('db');
     const job = await requireJob(db, c.req.param('id'));
+    assertSkuResolutionOn(job);
     const body = promoteBody.parse(await readJson(c));
 
     const mappings = await getJobMappingsByIds(db, job.id, body.mappingIds);

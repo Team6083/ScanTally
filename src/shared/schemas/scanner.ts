@@ -19,6 +19,8 @@ export const scanEventInput = z.object({
   barcode: z.string().max(200).optional(),
   quantity: z.number().int().optional(),
   voidsEventId: z.string().optional(),
+  /** Current location code of the device (jobs with location switching only). */
+  location: z.string().max(200).optional(),
   groupId: z.string().uuid().optional(),
   clientScannedAt: z.string().min(1),
 });
@@ -37,4 +39,6 @@ export const scannerMappingBody = z.object({
   deviceId: z.string().min(1).max(100),
   barcode: z.string().min(1).max(200),
   sku: z.string().trim().min(1).max(MAX_SKU_LENGTH),
+  /** The device's current location (location jobs), so the reply reports the right location x SKU total. */
+  location: z.string().max(200).optional(),
 });

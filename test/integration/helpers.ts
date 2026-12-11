@@ -9,13 +9,26 @@ export function testDb() {
   return createDb(env.DB);
 }
 
-export async function seedJob(overrides: Partial<{ name: string; normalizeUpcEan: boolean }> = {}) {
+export async function seedJob(
+  overrides: Partial<{
+    name: string;
+    normalizeUpcEan: boolean;
+    skuResolution: boolean;
+    locationSwitching: boolean;
+    duplicateWarning: boolean;
+    quantityInput: boolean;
+  }> = {},
+) {
   const db = testDb();
   const now = new Date().toISOString();
   return createJob(env.DB, db, {
     name: overrides.name ?? 'Test Job',
     description: null,
     normalizeUpcEan: overrides.normalizeUpcEan ?? false,
+    skuResolution: overrides.skuResolution,
+    locationSwitching: overrides.locationSwitching,
+    duplicateWarning: overrides.duplicateWarning,
+    quantityInput: overrides.quantityInput,
     createdBySub: 'test-sub',
     createdByName: 'Test User',
     tokenEncKey: env.TOKEN_ENC_KEY,

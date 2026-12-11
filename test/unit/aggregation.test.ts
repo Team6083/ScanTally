@@ -47,6 +47,7 @@ describe('buildSummary', () => {
       {
         lineKey: 'sku:SKU-1',
         lineType: 'sku',
+        location: null,
         sku: 'SKU-1',
         quantity: 4,
         barcodes: [
@@ -64,6 +65,7 @@ describe('buildSummary', () => {
       {
         lineKey: 'unknown:mystery',
         lineType: 'unknown',
+        location: null,
         sku: null,
         quantity: 1,
         barcodes: [{ barcode: 'mystery', source: null }],
@@ -113,5 +115,64 @@ describe('buildSummary', () => {
       resolve,
     );
     expect(lines[0]?.quantity).toBe(3);
+  });
+});
+
+describe('buildSummary with SKU resolution off', () => {
+  const neverResolve = () => {
+    throw new Error('resolver must not be consulted');
+  };
+
+  it('makes every barcode its own line without consulting the resolver', () => {
+    const lines = buildSummary(
+      [scan({ id: 'e1', key: 'B' }), scan({ id: 'e2', key: 'A' }), scan({ id: 'e3', key: 'B', quantity: 2 })],
+      neverResolve,
+      { skuResolution: false },
+    );
+    expect(lines).toEqual([
+      { lineKey: 'barcode:A', lineType: 'barcode', location: null, sku: null, quantity: 1, barcodes: [{ barcode: 'A', source: null }], unknownReason: null },
+      { lineKey: 'barcode:B', lineType: 'barcode', location: null, sku: null, quantity: 3, barcodes: [{ barcode: 'B', source: null }], unknownReason: null },
+    ]);
+  });
+});
+
+describe('buildSummary with location switching', () => {
+  const resolve = resolverFromMap({
+    a: { kind: 'resolved', sku: 'SKU-1', mappingNote: null, source: 'sku_ref' },
+    b: { kind: 'resolved', sku: 'SKU-1', mappingNote: null, source: 'sku_ref' },
+  });
+
+  it('groups by location x base line key and sorts by location then key', () => {
+    const lines = buildSummary(
+      [
+        scan({ id: '1', key: 'a', location: 'LOC-B' }),
+        scan({ id: '2', key: 'b', location: 'LOC-A' }),
+        scan({ id: '3', key: 'a', location: 'LOC-A', quantity: 4 }),
+        scan({ id: '4', key: 'zz', location: 'LOC-A' }),
+      ],
+      resolve,
+      { locationSwitching: true },
+    );
+    expect(lines.map((l) => [l.lineKey, l.location, l.quantity])).toEqual([
+      ['loc:LOC-A|sku:SKU-1', 'LOC-A', 5],
+      ['loc:LOC-A|unknown:zz', 'LOC-A', 1],
+      ['loc:LOC-B|sku:SKU-1', 'LOC-B', 1],
+    ]);
+  });
+
+  it('url-encodes the location inside the line key', () => {
+    const lines = buildSummary([scan({ id: '1', key: 'a', location: 'LOC-A|1 x' })], resolve, { locationSwitching: true });
+    expect(lines[0]?.lineKey).toBe('loc:LOC-A%7C1%20x|sku:SKU-1');
+    expect(lines[0]?.location).toBe('LOC-A|1 x');
+  });
+
+  it('combines with barcode lines', () => {
+    const lines = buildSummary([scan({ id: '1', key: 'X', location: 'LOC-1' })], resolve, { skuResolution: false, locationSwitching: true });
+    expect(lines[0]).toMatchObject({ lineKey: 'loc:LOC-1|barcode:X', lineType: 'barcode', location: 'LOC-1' });
+  });
+
+  it('keeps the old keys and a null location when switching is off', () => {
+    const lines = buildSummary([scan({ id: '1', key: 'a', location: 'LOC-A' })], resolve);
+    expect(lines[0]).toMatchObject({ lineKey: 'sku:SKU-1', location: null });
   });
 });

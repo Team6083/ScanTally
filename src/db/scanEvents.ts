@@ -1,3 +1,4 @@
+import { sql } from 'kysely';
 import type { Db } from './client';
 import { runBatch } from './batch';
 import { changeLogInsert } from './changeLog';
@@ -11,6 +12,7 @@ export interface ScanEventInsert {
   barcodeEan: string;
   quantity: number | null;
   voidsEventId: string | null;
+  location?: string | null;
   deviceId: string | null;
   scannerName: string | null;
   actorSub: string | null;
@@ -54,7 +56,7 @@ export async function insertScanEvents(
         barcode_ean: e.barcodeEan,
         quantity: e.quantity,
         voids_event_id: e.voidsEventId,
-        location: null,
+        location: e.location ?? null,
         device_id: e.deviceId,
         scanner_name: e.scannerName,
         actor_sub: e.actorSub,
@@ -84,7 +86,8 @@ export async function getEvent(db: Db, jobId: string, id: string): Promise<ScanE
 }
 
 export async function listAllEvents(db: Db, jobId: string): Promise<ScanEventsTable[]> {
-  return db.selectFrom('scan_events').selectAll().where('job_id', '=', jobId).execute();
+  // Arrival order (insertion order breaks ties inside one request), which the duplicate rule relies on.
+  return db.selectFrom('scan_events').selectAll().where('job_id', '=', jobId).orderBy('server_received_at').orderBy(sql`rowid`).execute();
 }
 
 /** Per-device event counts for the console's Devices screen. */
