@@ -140,3 +140,7 @@ export const conversionRuleImportBody = z.object({
   version: z.literal(1),
   rules: z.array(conversionRuleExportItem).max(200),
 });
+
+export const shareLevelBody = z.object({ level: z.enum(['viewer', 'editor']) });
+export const generalAccessBody = z.object({ level: z.enum(['off', 'view', 'edit']) });
+export const transferOwnerBody = z.object({ sub: z.string().min(1).max(200) });

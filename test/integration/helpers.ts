@@ -1,6 +1,7 @@
 import { env } from 'cloudflare:test';
 import { createDb } from '../../src/db/client';
 import { createJob } from '../../src/db/jobs';
+import type { GeneralAccess } from '../../src/db/schema';
 import { insertSession } from '../../src/db/sessions';
 import { encryptToken } from '../../src/auth/scannerToken';
 import { createSessionCookie } from '../../src/auth/sessionCookie';
@@ -17,11 +18,19 @@ export async function seedJob(
     locationSwitching: boolean;
     duplicateWarning: boolean;
     quantityInput: boolean;
+    /** Who creates and owns the job. */
+    ownerSub: string;
+    ownerName: string;
+    /**
+     * Defaults to 'edit' (every member may edit) so tests that act as arbitrary members keep working.
+     * Pass 'off' for a private job, the state a job created through the API starts in.
+     */
+    generalAccess: GeneralAccess;
   }> = {},
 ) {
   const db = testDb();
   const now = new Date().toISOString();
-  return createJob(env.DB, db, {
+  const created = await createJob(env.DB, db, {
     name: overrides.name ?? 'Test Job',
     description: null,
     normalizeUpcEan: overrides.normalizeUpcEan ?? false,
@@ -29,11 +38,17 @@ export async function seedJob(
     locationSwitching: overrides.locationSwitching,
     duplicateWarning: overrides.duplicateWarning,
     quantityInput: overrides.quantityInput,
-    createdBySub: 'test-sub',
-    createdByName: 'Test User',
+    createdBySub: overrides.ownerSub ?? 'test-sub',
+    createdByName: overrides.ownerName ?? 'Test User',
     tokenEncKey: env.TOKEN_ENC_KEY,
     now,
   });
+  const generalAccess = overrides.generalAccess ?? 'edit';
+  if (generalAccess !== 'off') {
+    await db.updateTable('jobs').set({ general_access: generalAccess }).where('id', '=', created.job.id).execute();
+    created.job.general_access = generalAccess;
+  }
+  return created;
 }
 
 export interface TestSession {

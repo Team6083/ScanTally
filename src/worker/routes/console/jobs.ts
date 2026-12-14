@@ -2,9 +2,14 @@ import { Hono, type Context } from 'hono';
 import type { AppBindings } from '../../app-context';
 import { badRequest, forbidden, invalidTransition, missingRole, notFound, readJson } from '../../errors';
 import { reauthenticateAndRecheck, requireRole, requireRoleFresh, sessionHasRole } from '../../roleGuard';
-import { jobDto, requireJob } from './helpers';
+import { jobDtoOf, jobDtos } from './helpers';
+import { requireJobAccess, requireJobAccessFresh } from '../../jobAccess';
 import { jobMappingsRoutes } from './jobMappings';
+import { jobSharesRoutes } from './jobShares';
+import type { Db } from '../../../db/client';
+import type { JobsTable } from '../../../db/schema';
 import {
+  getJob,
   createJob,
   deleteJobCascade,
   listJobs,
@@ -29,6 +34,7 @@ import { listJobChangesAfter } from '../../../db/changeLogQueries';
 import { getLocationPrefix } from '../../../db/settings';
 import { decryptToken } from '../../../auth/scannerToken';
 import { loadEventConversion } from '../../../db/conversionPreview';
+import { accessAtLeast } from '../../../domain/jobAccess';
 import { checkStatusTransition, lateDecisionRequiredRole } from '../../../domain/lifecycle';
 import { normalizeBarcode } from '../../../domain/normalization';
 import { toCsv, withBom } from '../../../domain/csv';
@@ -39,22 +45,30 @@ export const jobsRoutes = new Hono<AppBindings>()
     const status = c.req.query('status');
     const archived = c.req.query('archived');
     const search = c.req.query('search');
-    const jobs = await listJobs(c.get('db'), {
-      status: status === 'open' || status === 'paused' || status === 'closed' ? status : undefined,
-      archived: archived === 'true',
-      search: search || undefined,
-    });
-
+    const scope = c.req.query('scope');
+    const session = c.get('session');
+    if (!session) throw forbidden();
     const db = c.get('db');
+    const jobs = await listJobs(
+      db,
+      {
+        status: status === 'open' || status === 'paused' || status === 'closed' ? status : undefined,
+        archived: archived === 'true',
+        search: search || undefined,
+        scope: scope === 'mine' || scope === 'shared' ? scope : 'all',
+      },
+      { sub: session.sub, isAdmin: sessionHasRole(c, 'admin') },
+    );
+    const dtos = await jobDtos(c, jobs);
     const withTotals = await Promise.all(
-      jobs.map(async (job) => {
+      jobs.map(async (job, i) => {
         const lines =
           job.status === 'closed'
             ? (await getFrozenLines(db, job.id)).map(frozenLineToSummary)
             : await computeLiveSummary(db, job);
         const totalUnits = lines.reduce((sum, l) => sum + l.quantity, 0);
         const unknownCount = lines.filter((l) => l.lineType === 'unknown').length;
-        return { ...jobDto(job), totalUnits, unknownCount };
+        return { ...dtos[i]!, totalUnits, unknownCount };
       }),
     );
     return c.json({ jobs: withTotals });
@@ -82,16 +96,17 @@ export const jobsRoutes = new Hono<AppBindings>()
       now,
     });
     const joinUrl = new URL(`/s/${token}`, c.env.PUBLIC_BASE_URL).toString();
-    return c.json({ job: jobDto(job), joinUrl }, 201);
+    return c.json({ job: await jobDtoOf(c, job), joinUrl }, 201);
   })
   .route('/:id/mappings', jobMappingsRoutes)
+  .route('/:id', jobSharesRoutes)
   .get('/:id', requireRole('member'), async (c) => {
-    const job = await requireJob(c.get('db'), c.req.param('id'));
-    return c.json({ job: jobDto(job) });
+    const job = (await requireJobAccess(c, c.req.param('id'), 'viewer')).job;
+    return c.json({ job: await jobDtoOf(c, job) });
   })
   .patch('/:id', requireRole('member'), async (c) => {
     const db = c.get('db');
-    const job = await requireJob(db, c.req.param('id'));
+    const job = (await requireJobAccess(c, c.req.param('id'), 'editor')).job;
     const body = patchJobBody.parse(await readJson(c));
     if (body.normalizeUpcEan !== undefined && job.status === 'closed') {
       throw invalidTransition('Cannot change normalization switch on a closed job');
@@ -106,13 +121,13 @@ export const jobsRoutes = new Hono<AppBindings>()
       session.sub,
       new Date().toISOString(),
     );
-    return c.json({ job: jobDto(await requireJob(db, job.id)) });
+    return c.json({ job: await jobDtoOf(c, await requireJobById(db, job.id)) });
   })
   .post('/:id/pause', requireRole('member'), (c) => transitionStatus(c, 'pause', 'paused'))
   .post('/:id/resume', requireRole('member'), (c) => transitionStatus(c, 'resume', 'open'))
   .post('/:id/close', requireRole('member'), async (c) => {
     const db = c.get('db');
-    const job = await requireJob(db, c.req.param('id'));
+    const job = (await requireJobAccess(c, c.req.param('id'), 'editor')).job;
     const check = checkStatusTransition('close', job.status);
     if (!check.ok) throw invalidTransition();
     const session = c.get('session');
@@ -121,11 +136,11 @@ export const jobsRoutes = new Hono<AppBindings>()
     const lines = await computeLiveSummary(db, job);
     const now = new Date().toISOString();
     await closeAndFreeze(c.env.DB, db, job.id, lines, session.sub, now);
-    return c.json({ job: jobDto(await requireJob(db, job.id)) });
+    return c.json({ job: await jobDtoOf(c, await requireJobById(db, job.id)) });
   })
   .post('/:id/regenerate-token', requireRole('member'), async (c) => {
     const db = c.get('db');
-    const job = await requireJob(db, c.req.param('id'));
+    const job = (await requireJobAccess(c, c.req.param('id'), 'editor')).job;
     const check = checkStatusTransition('regenerateToken', job.status);
     if (!check.ok) throw invalidTransition();
     const session = c.get('session');
@@ -136,14 +151,14 @@ export const jobsRoutes = new Hono<AppBindings>()
     return c.json({ joinUrl });
   })
   .get('/:id/qr', requireRole('member'), async (c) => {
-    const job = await requireJob(c.get('db'), c.req.param('id'));
+    const job = (await requireJobAccess(c, c.req.param('id'), 'editor')).job;
     const token = await decryptToken(job.token_enc, c.env.TOKEN_ENC_KEY);
     const joinUrl = new URL(`/s/${token}`, c.env.PUBLIC_BASE_URL).toString();
     return c.json({ joinUrl });
   })
   .get('/:id/summary', requireRole('member'), async (c) => {
     const db = c.get('db');
-    const job = await requireJob(db, c.req.param('id'));
+    const job = (await requireJobAccess(c, c.req.param('id'), 'viewer')).job;
     const lines =
       job.status === 'closed'
         ? (await getFrozenLines(db, job.id)).map(frozenLineToSummary)
@@ -157,7 +172,7 @@ export const jobsRoutes = new Hono<AppBindings>()
     });
   })
   .get('/:id/changes', requireRole('member'), async (c) => {
-    const job = await requireJob(c.get('db'), c.req.param('id'));
+    const job = (await requireJobAccess(c, c.req.param('id'), 'viewer')).job;
     const cursor = Number(c.req.query('cursor') ?? '0');
     // Job changes plus changes to this job's own mappings, which also move its summary.
     const scoped = await listJobChangesAfter(c.get('db'), job.id, Number.isFinite(cursor) ? cursor : 0, 200);
@@ -166,7 +181,7 @@ export const jobsRoutes = new Hono<AppBindings>()
   })
   .get('/:id/events', requireRole('member'), async (c) => {
     const db = c.get('db');
-    const job = await requireJob(db, c.req.param('id'));
+    const job = (await requireJobAccess(c, c.req.param('id'), 'viewer')).job;
     const limit = Math.min(Number(c.req.query('limit') ?? '200') || 200, 1000);
     const { events, nextCursor } = await listEventsPaged(db, job.id, {
       deviceId: c.req.query('device') || undefined,
@@ -182,24 +197,25 @@ export const jobsRoutes = new Hono<AppBindings>()
   })
   .get('/:id/devices', requireRole('member'), async (c) => {
     const db = c.get('db');
-    const job = await requireJob(db, c.req.param('id'));
+    const job = (await requireJobAccess(c, c.req.param('id'), 'editor')).job;
     const [devices, eventCounts] = await Promise.all([listDevices(db, job.id), countEventsByDevice(db, job.id)]);
     return c.json({
       devices: devices.map((d) => ({ ...d, event_count: eventCounts.get(d.device_id) ?? 0 })),
     });
   })
   .post('/:id/devices/:deviceId/revoke', requireRole('member'), async (c) => {
-    const job = await requireJob(c.get('db'), c.req.param('id'));
+    const job = (await requireJobAccess(c, c.req.param('id'), 'editor')).job;
     await revokeDevice(c.get('db'), job.id, c.req.param('deviceId'), new Date().toISOString());
     return c.json({ ok: true });
   })
   .post('/:id/late-decisions', async (c) => {
     const db = c.get('db');
-    const job = await requireJob(db, c.req.param('id'));
+    const { job, access } = await requireJobAccess(c, c.req.param('id'), 'viewer');
     const session = c.get('session');
     if (!session) throw forbidden();
     const requiredRole = lateDecisionRequiredRole(job.status);
     if (!sessionHasRole(c, requiredRole)) throw missingRole(`Requires the ${requiredRole} role`);
+    if (!accessAtLeast(access, 'editor')) throw forbidden('Requires editor access to this job');
 
     const body = lateDecisionsBody.parse(await readJson(c));
     // Deciding late events on a finished job changes its frozen result, i.e. it is a correction.
@@ -215,7 +231,7 @@ export const jobsRoutes = new Hono<AppBindings>()
   })
   .post('/:id/corrections', requireRoleFresh('admin'), async (c) => {
     const db = c.get('db');
-    const job = await requireJob(db, c.req.param('id'));
+    const job = (await requireJobAccess(c, c.req.param('id'), 'owner')).job;
     const check = checkStatusTransition('correctionOrVoid', job.status);
     if (!check.ok) throw invalidTransition('Corrections are only allowed on closed jobs');
     const session = c.get('session');
@@ -302,7 +318,7 @@ export const jobsRoutes = new Hono<AppBindings>()
   })
   .post('/:id/refreeze', requireRoleFresh('admin'), async (c) => {
     const db = c.get('db');
-    const job = await requireJob(db, c.req.param('id'));
+    const job = (await requireJobAccess(c, c.req.param('id'), 'owner')).job;
     const check = checkStatusTransition('refreeze', job.status);
     if (!check.ok) throw invalidTransition('Re-freeze is only allowed on closed jobs');
     const session = c.get('session');
@@ -311,11 +327,12 @@ export const jobsRoutes = new Hono<AppBindings>()
     await refreeze(c.env.DB, db, job.id, lines, session.sub, new Date().toISOString());
     return c.json({ ok: true });
   })
-  .post('/:id/archive', requireRole('admin'), (c) => setArchived(c, true))
-  .post('/:id/unarchive', requireRole('admin'), (c) => setArchived(c, false))
-  .delete('/:id', requireRoleFresh('admin'), async (c) => {
+  .post('/:id/archive', requireRole('member'), (c) => setArchived(c, true))
+  .post('/:id/unarchive', requireRole('member'), (c) => setArchived(c, false))
+  .delete('/:id', requireRole('member'), async (c) => {
     const db = c.get('db');
-    const job = await requireJob(db, c.req.param('id'));
+    // Re-authenticates, then re-checks the member role and owner access against what the IdP now says.
+    const job = (await requireJobAccessFresh(c, c.req.param('id'), 'owner')).job;
     const body = deleteJobBody.parse(await readJson(c));
     if (body.confirmName !== job.name) throw badRequest('name_mismatch', 'confirmName does not match the job name');
     const session = c.get('session');
@@ -325,7 +342,7 @@ export const jobsRoutes = new Hono<AppBindings>()
   })
   .get('/:id/export/summary.csv', requireRole('member'), async (c) => {
     const db = c.get('db');
-    const job = await requireJob(db, c.req.param('id'));
+    const job = (await requireJobAccess(c, c.req.param('id'), 'viewer')).job;
     const lines =
       job.status === 'closed'
         ? (await getFrozenLines(db, job.id)).map(frozenLineToSummary)
@@ -348,7 +365,7 @@ export const jobsRoutes = new Hono<AppBindings>()
   })
   .get('/:id/export/events.csv', requireRole('member'), async (c) => {
     const db = c.get('db');
-    const job = await requireJob(db, c.req.param('id'));
+    const job = (await requireJobAccess(c, c.req.param('id'), 'viewer')).job;
     const events = await listAllEvents(db, job.id);
     const conversionOf = await loadEventConversion(db, job);
     const header = [
@@ -414,20 +431,26 @@ function csvResponse(c: Context<AppBindings>, filename: string, csv: string) {
   return c.body(csv);
 }
 
+async function requireJobById(db: Db, id: string): Promise<JobsTable> {
+  const job = await getJob(db, id);
+  if (!job) throw notFound('Job not found');
+  return job;
+}
+
 async function transitionStatus(c: Context<AppBindings>, action: 'pause' | 'resume', newStatus: 'open' | 'paused') {
   const db = c.get('db');
-  const job = await requireJob(db, c.req.param('id'));
+  const job = (await requireJobAccess(c, c.req.param('id'), 'editor')).job;
   const check = checkStatusTransition(action, job.status);
   if (!check.ok) throw invalidTransition();
   const session = c.get('session');
   if (!session) throw forbidden();
   await setJobStatus(c.env.DB, db, job.id, newStatus, session.sub, new Date().toISOString());
-  return c.json({ job: jobDto(await requireJob(db, job.id)) });
+  return c.json({ job: await jobDtoOf(c, await requireJobById(db, job.id)) });
 }
 
 async function setArchived(c: Context<AppBindings>, archived: boolean) {
   const db = c.get('db');
-  const job = await requireJob(db, c.req.param('id'));
+  const job = (await requireJobAccess(c, c.req.param('id'), 'owner')).job;
   const session = c.get('session');
   if (!session) throw forbidden();
   await setJobArchived(c.env.DB, db, job.id, archived, session.sub, new Date().toISOString());

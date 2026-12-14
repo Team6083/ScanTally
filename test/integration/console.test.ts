@@ -86,12 +86,22 @@ describe('console API', () => {
   it('admin-only routes reject a member session', async () => {
     const { job } = await seedJob();
     const session = await member();
-    const res = await SELF.fetch(`https://example.com/api/console/jobs/${job.id}/archive`, {
+    const res = await SELF.fetch(`https://example.com/api/console/jobs/${job.id}/refreeze`, {
       method: 'POST',
       headers: headers(session),
     });
     expect(res.status).toBe(403);
     expect((await res.json<{ error: { code: string } }>()).error.code).toBe('missing_role');
+  });
+
+  it('archiving needs ownership, which a non-owner editor does not have', async () => {
+    const { job } = await seedJob();
+    const session = await member();
+    const res = await SELF.fetch(`https://example.com/api/console/jobs/${job.id}/archive`, {
+      method: 'POST',
+      headers: headers(session),
+    });
+    expect(res.status).toBe(403);
   });
 
   it('closing a job freezes job_result_lines, and corrections only work afterward', async () => {

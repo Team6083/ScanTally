@@ -2,7 +2,8 @@ import { Hono, type Context } from 'hono';
 import type { AppBindings } from '../../app-context';
 import { badRequest, forbidden, missingRole, notFound, AppError, parseJsonText, readJson } from '../../errors';
 import { reauthenticateAndRecheck, requireRole, requireRoleFresh, sessionHasRole } from '../../roleGuard';
-import { requireJob } from './helpers';
+import { requireJobAccess } from '../../jobAccess';
+import { accessAtLeast, type AccessLevel } from '../../../domain/jobAccess';
 import {
   applyJobMappingCsvImport,
   createJobMapping,
@@ -34,14 +35,17 @@ import type { JobBarcodeMappingsTable, JobsTable } from '../../../db/schema';
 import type { Db } from '../../../db/client';
 
 /**
- * Writes follow the job's lifecycle: members may edit while the job is open or paused; once it is
- * closed, editing is a correction, which needs an admin, a reason, and a fresh IdP check. Reads are
- * open to every member regardless of status.
+ * Writes follow the job's lifecycle: editors of the job may edit while it is open or paused; once
+ * it is closed, editing is a correction, which needs an admin, a reason, and a fresh IdP check.
+ * Reads need viewer access to the job, regardless of status.
  */
-function assertCanWrite(c: Context<AppBindings>, job: JobsTable): void {
+function assertCanWrite(c: Context<AppBindings>, job: JobsTable, access: AccessLevel): void {
   assertSkuResolutionOn(job);
-  const role = job.status === 'closed' ? 'admin' : 'member';
-  if (!sessionHasRole(c, role)) throw missingRole(`Requires the ${role} role`);
+  if (job.status === 'closed') {
+    if (!sessionHasRole(c, 'admin')) throw missingRole('Requires the admin role');
+  } else if (!accessAtLeast(access, 'editor')) {
+    throw forbidden('Requires editor access to this job');
+  }
 }
 
 async function confirmWrite(
@@ -92,14 +96,14 @@ async function dto(db: Db, job: JobsTable, rows: JobBarcodeMappingsTable[]) {
 export const jobMappingsRoutes = new Hono<AppBindings>()
   .get('/', requireRole('member'), async (c) => {
     const db = c.get('db');
-    const job = await requireJob(db, c.req.param('id'));
+    const job = (await requireJobAccess(c, c.req.param('id'), 'viewer')).job;
     const rows = await listJobMappings(db, job.id, c.req.query('search') || undefined);
     return c.json({ mappings: await dto(db, job, rows) });
   })
   .post('/', requireRole('member'), async (c) => {
     const db = c.get('db');
-    const job = await requireJob(db, c.req.param('id'));
-    assertCanWrite(c, job);
+    const { job, access } = await requireJobAccess(c, c.req.param('id'), 'viewer');
+    assertCanWrite(c, job, access);
     const body = jobMappingCreateBody.parse(await readJson(c));
     const barcodeNorm = await checkMappingBarcode(db, body.barcode);
     // Compare on the column this job resolves by: in a UPC/EAN job the UPC-A and EAN-13 spellings
@@ -149,8 +153,8 @@ export const jobMappingsRoutes = new Hono<AppBindings>()
   })
   .post('/import', requireRole('member'), async (c) => {
     const db = c.get('db');
-    const job = await requireJob(db, c.req.param('id'));
-    assertCanWrite(c, job);
+    const { job, access } = await requireJobAccess(c, c.req.param('id'), 'viewer');
+    assertCanWrite(c, job, access);
     const dryRun = c.req.query('dryRun') !== 'false';
     const text = await c.req.text();
     const parsed = parseMappingCsv(text);
@@ -195,7 +199,7 @@ export const jobMappingsRoutes = new Hono<AppBindings>()
   })
   .get('/export.csv', requireRole('member'), async (c) => {
     const db = c.get('db');
-    const job = await requireJob(db, c.req.param('id'));
+    const job = (await requireJobAccess(c, c.req.param('id'), 'viewer')).job;
     const rows = await listJobMappings(db, job.id);
     const csv = withBom(toCsv([['barcode', 'sku', 'note'], ...rows.map((m) => [m.barcode_norm, m.sku, m.note ?? ''])]));
     c.header('Content-Type', 'text/csv; charset=utf-8');
@@ -204,7 +208,7 @@ export const jobMappingsRoutes = new Hono<AppBindings>()
   })
   .post('/promote', requireRoleFresh('admin'), async (c) => {
     const db = c.get('db');
-    const job = await requireJob(db, c.req.param('id'));
+    const job = (await requireJobAccess(c, c.req.param('id'), 'owner')).job;
     assertSkuResolutionOn(job);
     const body = promoteBody.parse(await readJson(c));
 
@@ -254,8 +258,8 @@ export const jobMappingsRoutes = new Hono<AppBindings>()
   })
   .patch('/:mappingId', requireRole('member'), async (c) => {
     const db = c.get('db');
-    const job = await requireJob(db, c.req.param('id'));
-    assertCanWrite(c, job);
+    const { job, access } = await requireJobAccess(c, c.req.param('id'), 'viewer');
+    assertCanWrite(c, job, access);
     const existing = await getJobMapping(db, job.id, c.req.param('mappingId'));
     if (!existing) throw notFound('Mapping not found');
     const { reason: bodyReason, ...changes } = jobMappingUpdateBody.parse(await readJson(c));
@@ -268,8 +272,8 @@ export const jobMappingsRoutes = new Hono<AppBindings>()
   })
   .delete('/:mappingId', requireRole('member'), async (c) => {
     const db = c.get('db');
-    const job = await requireJob(db, c.req.param('id'));
-    assertCanWrite(c, job);
+    const { job, access } = await requireJobAccess(c, c.req.param('id'), 'viewer');
+    assertCanWrite(c, job, access);
     const existing = await getJobMapping(db, job.id, c.req.param('mappingId'));
     if (!existing) throw notFound('Mapping not found');
     // DELETE bodies are optional; the reason may also come as ?reason=.
