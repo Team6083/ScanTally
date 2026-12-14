@@ -14,6 +14,7 @@ import {
   updateMapping,
 } from '../../../db/barcodeMappings';
 import { getLocationPrefix } from '../../../db/settings';
+import { convertedBarcodeHints } from '../../../db/conversionPreview';
 import { diffMappingCsv, parseMappingCsv, toCsv, withBom } from '../../../domain/csv';
 import { normalizeBarcode } from '../../../domain/normalization';
 import { mappingCreateBody, mappingUpdateBody } from '../../../shared/schemas/console';
@@ -65,7 +66,8 @@ export const mappingsRoutes = new Hono<AppBindings>()
       createdBySub: session.sub,
       now: new Date().toISOString(),
     });
-    return c.json({ id }, 201);
+    const hints = await convertedBarcodeHints(db, false, [normalized.norm]);
+    return c.json({ id, convertedBarcode: hints.get(normalized.norm) ?? null }, 201);
   })
   .patch('/:id', requireRoleFresh('admin'), async (c) => {
     const db = c.get('db');
@@ -75,7 +77,8 @@ export const mappingsRoutes = new Hono<AppBindings>()
     const session = c.get('session');
     if (!session) throw forbidden();
     await updateMapping(c.env.DB, db, existing.id, body, session.sub, new Date().toISOString());
-    return c.json({ ok: true });
+    const hints = await convertedBarcodeHints(db, false, [existing.barcode_norm]);
+    return c.json({ ok: true, convertedBarcode: hints.get(existing.barcode_norm) ?? null });
   })
   .delete('/:id', requireRoleFresh('admin'), async (c) => {
     const db = c.get('db');
@@ -97,7 +100,10 @@ export const mappingsRoutes = new Hono<AppBindings>()
     const existingRows = existing.map((m) => ({ barcodeNorm: m.barcode_norm, sku: m.sku, note: m.note }));
     const diff = diffMappingCsv(parsed.rows, existingRows, locationPrefix);
 
-    if (dryRun) return c.json({ diff });
+    if (dryRun) {
+      const hints = await convertedBarcodeHints(db, false, diff.flatMap((r) => ('barcodeNorm' in r ? [r.barcodeNorm] : [])));
+      return c.json({ diff: diff.map((r) => ('barcodeNorm' in r ? { ...r, convertedBarcode: hints.get(r.barcodeNorm) ?? null } : r)) });
+    }
 
     const existingIdByNorm = new Map(existing.map((m) => [m.barcode_norm, m.id]));
     const session = c.get('session');

@@ -240,8 +240,8 @@ describe('location switching', () => {
     expect(summaryRows[0]).toBe('line_type,sku,name,quantity,barcodes,location,converted_codes,multipliers');
     expect(summaryRows[1]?.endsWith(',LOC-Z,666,1')).toBe(true);
     const eventRows = events.replace(/^\uFEFF/, '').trim().split(/\r?\n/);
-    expect(eventRows[0]?.endsWith(',late_decision,location')).toBe(true);
-    expect(eventRows[1]?.endsWith(',LOC-Z')).toBe(true);
+    expect(eventRows[0]?.endsWith(',late_decision,location,converted_code,rule_id,multiplier,effective_quantity,warnings')).toBe(true);
+    expect(eventRows[1]?.includes(',LOC-Z,666,,1,')).toBe(true);
   });
 });
 

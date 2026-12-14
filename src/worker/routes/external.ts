@@ -10,6 +10,8 @@ import { listTombstonesSince } from '../../db/jobTombstones';
 import { listMappingsUpdatedSince } from '../../db/barcodeMappings';
 import { listJobMappings } from '../../db/jobBarcodeMappings';
 import { listSkuRefs } from '../../db/skuRefs';
+import { listGlobalRuleRows } from '../../db/conversionRules';
+import { loadEventConversion } from '../../db/conversionPreview';
 import { listChangesAfter } from '../../db/changeLogQueries';
 import type { JobsTable } from '../../db/schema';
 
@@ -86,8 +88,29 @@ const eventSchema = z
     late: z.boolean(),
     lateDecision: z.enum(['accepted', 'rejected']).nullable(),
     location: z.string().nullable().describe('Location code the event was recorded at; null unless the job has locationSwitching'),
+    convertedCode: z
+      .string()
+      .describe('The barcode after conversion (what resolution ran on). Closed jobs: the frozen value when this barcode is in the frozen result, otherwise computed with the current rules. Open and paused jobs: current rules'),
+    ruleId: z.string().nullable().describe('Conversion rule that matched; null when none did'),
+    multiplier: z.number().int().describe('Quantity multiplier taken from the barcode (1 without a rule)'),
+    effectiveQuantity: z.number().nullable().describe('quantity x multiplier; null for void events'),
+    warnings: z.array(z.enum(['invalid_multiplier'])),
   })
   .openapi('ScanEvent');
+
+const conversionRuleSchema = z
+  .object({
+    id: z.string(),
+    name: z.string(),
+    pattern: z.string().describe('JavaScript regular expression matched against the whole scanned barcode (use ^ and $ to anchor)'),
+    caseInsensitive: z.boolean(),
+    codeTemplate: z.string().describe('Converted code; supports $1..$99, $<name> and $$'),
+    qtyTemplate: z.string().nullable().describe('Template for the quantity multiplier (integer 1-9999); null or empty result means 1'),
+    enabled: z.boolean(),
+    position: z.number().describe('Rules are tried in ascending position order and the first enabled match wins'),
+    updatedAt: z.string(),
+  })
+  .openapi('ConversionRule');
 
 const mappingSchema = z
   .object({
@@ -232,6 +255,18 @@ const getEventsRoute = createRoute({
   },
 });
 
+const getConversionRulesRoute = createRoute({
+  method: 'get',
+  path: '/conversion-rules',
+  responses: {
+    200: {
+      content: { 'application/json': { schema: z.object({ rules: z.array(conversionRuleSchema) }) } },
+      description: 'Global conversion rules in the order they are applied (disabled rules included)',
+    },
+    ...authResponses,
+  },
+});
+
 const getDeletionsRoute = createRoute({
   method: 'get',
   path: '/deletions',
@@ -340,8 +375,10 @@ export const externalRoutes = externalApp
     if (!job) throw notFound('Job not found');
     const limit = Math.min(Number(q.limit ?? '1000') || 1000, 1000);
     const { events, nextCursor } = await listEventsPaged(db, job.id, { cursor: q.cursor, limit });
+    const conversionOf = await loadEventConversion(db, job);
     return c.json({
       events: events.map((e) => ({
+        ...conversionOf(e),
         id: e.id,
         kind: e.kind,
         barcodeRaw: e.barcode_raw,
@@ -361,6 +398,22 @@ export const externalRoutes = externalApp
         location: e.location,
       })),
       nextCursor,
+    }, 200);
+  })
+  .openapi(getConversionRulesRoute, async (c) => {
+    const rows = await listGlobalRuleRows(c.get('db'));
+    return c.json({
+      rules: rows.map((r) => ({
+        id: r.id,
+        name: r.name,
+        pattern: r.pattern,
+        caseInsensitive: r.case_insensitive === 1,
+        codeTemplate: r.code_template,
+        qtyTemplate: r.qty_template,
+        enabled: r.enabled === 1,
+        position: r.position,
+        updatedAt: r.updated_at,
+      })),
     }, 200);
   })
   .openapi(getDeletionsRoute, async (c) => {
