@@ -1,4 +1,5 @@
 import { Hono, type Context } from 'hono';
+import { ulid } from 'ulid';
 import type { AppBindings } from '../../app-context';
 import { AppError, badRequest, forbidden, notFound, readJson } from '../../errors';
 import { requireRole, requireRoleFresh } from '../../roleGuard';
@@ -164,7 +165,7 @@ export const conversionRulesRoutes = new Hono<AppBindings>()
 
     const actor = actorOf(c);
     const now = new Date().toISOString();
-    const id = crypto.randomUUID();
+    const id = ulid();
     await runBatch(c.env.DB, [
       insertConversionRuleQuery(db, { id, position: await nextRulePosition(db), name: body.name, pattern: body.pattern, caseInsensitive: body.caseInsensitive, codeTemplate: body.codeTemplate, qtyTemplate, enabled: body.enabled, actor, now }),
       ...logged(db, [{ id, change: 'created' }], actor, now),
@@ -264,7 +265,7 @@ export const conversionRulesRoutes = new Hono<AppBindings>()
 
     const actor = actorOf(c);
     const now = new Date().toISOString();
-    const created = parsed.map((r, i) => ({ id: crypto.randomUUID(), position: i + 1, ...r }));
+    const created = parsed.map((r, i) => ({ id: ulid(), position: i + 1, ...r }));
     // Ids are not part of the file, so a replace deletes every old rule and creates new ones.
     await runBatch(c.env.DB, [
       deleteAllGlobalRulesQuery(db),
