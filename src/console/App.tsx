@@ -10,6 +10,7 @@ import DevicesTab from './routes/job/DevicesTab';
 import StatusTab from './routes/job/StatusTab';
 import CorrectionsTab from './routes/job/CorrectionsTab';
 import MappingsPage from './routes/MappingsPage';
+import ConversionRulesPage from './routes/conversionRules/ConversionRulesPage';
 import SkusPage from './routes/SkusPage';
 import JobMappingsRoute from './routes/job/JobMappingsRoute';
 import SettingsPage from './routes/SettingsPage';
@@ -35,6 +36,7 @@ export default function App() {
               <Route path="corrections" element={<CorrectionsTab />} />
             </Route>
             <Route path="mappings" element={<MappingsPage />} />
+            <Route path="conversion-rules" element={<ConversionRulesPage />} />
             <Route path="skus" element={<SkusPage />} />
             <Route path="settings" element={<SettingsPage />} />
           </Route>

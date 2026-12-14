@@ -72,3 +72,71 @@ export const promoteBody = z.object({
 export const settingsBody = z.object({
   locationPrefix: z.string().max(40),
 });
+
+// --- Conversion rules ----------------------------------------------------------------------------
+
+// The pattern length cap lives in the domain (validateRule) so it comes back as a structured error.
+const ruleFields = {
+  name: z.string().trim().min(1).max(120),
+  pattern: z.string().min(1).max(2000),
+  caseInsensitive: z.boolean(),
+  codeTemplate: z.string().max(200),
+  qtyTemplate: z.string().max(200).nullable(),
+  outputCase: z.enum(['none', 'upper', 'lower']),
+  enabled: z.boolean(),
+};
+
+/** Barcodes the client tested the draft with; the route normalizes each and rejects an empty list as `untested`. */
+const testedSamples = z.array(z.string().max(500)).max(200).optional();
+
+export const conversionRuleCreateBody = z.object({
+  ...ruleFields,
+  caseInsensitive: ruleFields.caseInsensitive.default(false),
+  qtyTemplate: ruleFields.qtyTemplate.default(null),
+  outputCase: ruleFields.outputCase.default('none'),
+  enabled: ruleFields.enabled.default(true),
+  testedSamples,
+});
+
+export const conversionRulePatchBody = z.object(ruleFields).partial().extend({ testedSamples });
+
+export const conversionRuleReorderBody = z.object({ ids: z.array(z.string().min(1)).max(500) });
+
+/** A rule as the editor holds it; `id` is the client's label for it (the stored id for existing rules). */
+export const draftConversionRule = z.object({
+  id: z.string().min(1).max(100).optional(),
+  name: z.string().max(120).default(''),
+  pattern: ruleFields.pattern,
+  caseInsensitive: ruleFields.caseInsensitive.default(false),
+  codeTemplate: ruleFields.codeTemplate,
+  qtyTemplate: ruleFields.qtyTemplate.default(null),
+  outputCase: ruleFields.outputCase.default('none'),
+  enabled: ruleFields.enabled.default(true),
+});
+
+export const conversionRuleTestBody = z.object({
+  rules: z.array(draftConversionRule).max(200).optional(),
+  samples: z.array(z.string().max(500)).min(1).max(200),
+});
+
+export const conversionRuleImpactBody = z.object({ rules: z.array(draftConversionRule).max(200) });
+
+export const conversionRuleConvertBody = z.object({
+  barcodes: z.array(z.string().max(500)).min(1).max(500),
+  jobId: z.string().min(1).optional(),
+});
+
+export const conversionRuleExportItem = z.object({
+  name: ruleFields.name,
+  pattern: ruleFields.pattern,
+  caseInsensitive: ruleFields.caseInsensitive.default(false),
+  codeTemplate: ruleFields.codeTemplate,
+  qtyTemplate: ruleFields.qtyTemplate.default(null),
+  outputCase: ruleFields.outputCase.default('none'),
+  enabled: ruleFields.enabled.default(true),
+});
+
+export const conversionRuleImportBody = z.object({
+  version: z.literal(1),
+  rules: z.array(conversionRuleExportItem).max(200),
+});

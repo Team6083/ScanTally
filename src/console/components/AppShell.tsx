@@ -2,7 +2,7 @@ import { useTranslation } from 'react-i18next';
 import { Outlet, Link as RouterLink, useLocation } from 'react-router-dom';
 
 import { Menu } from '@chakra-ui/react';
-import { LuPackageSearch, LuSettings, LuTags, LuWarehouse } from 'react-icons/lu';
+import { LuPackageSearch, LuRegex, LuSettings, LuTags, LuWarehouse } from 'react-icons/lu';
 import { AccountMenu, LanguageMenu, SignOutMenuItem, AppShell as UiAppShell } from '@team6083/ui';
 
 import { logout } from '../api/auth';
@@ -12,6 +12,7 @@ import { AVAILABLE_LOCALES, changeLocale, localeLabel } from '../i18n';
 const LINKS = [
   { to: '/jobs', labelKey: 'console.shell.nav.jobs', icon: LuWarehouse, adminOnly: false },
   { to: '/mappings', labelKey: 'console.shell.nav.mappings', icon: LuTags, adminOnly: false },
+  { to: '/conversion-rules', labelKey: 'console.shell.nav.conversionRules', icon: LuRegex, adminOnly: false },
   { to: '/skus', labelKey: 'console.shell.nav.skus', icon: LuPackageSearch, adminOnly: false },
   { to: '/settings', labelKey: 'console.shell.nav.settings', icon: LuSettings, adminOnly: true },
 ] as const;

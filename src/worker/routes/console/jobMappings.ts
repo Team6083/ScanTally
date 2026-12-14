@@ -18,6 +18,7 @@ import {
 } from '../../../db/jobBarcodeMappings';
 import { getMappingByNorm, mappingsMatchingKeys } from '../../../db/barcodeMappings';
 import { getLocationPrefix } from '../../../db/settings';
+import { convertedBarcodeHints } from '../../../db/conversionPreview';
 import { assertSkuResolutionOn, checkMappingBarcode, SCANNER_ACTOR_PREFIX } from '../../mappingBarcode';
 import { listDevices } from '../../../db/jobDevices';
 import { diffMappingCsv, parseMappingCsv, toCsv, withBom, type MappingCsvDiffRow } from '../../../domain/csv';
@@ -143,7 +144,8 @@ export const jobMappingsRoutes = new Hono<AppBindings>()
       }
       throw err;
     }
-    return c.json({ id }, 201);
+    const hints = await convertedBarcodeHints(db, job.normalize_upc_ean === 1, [barcodeNorm]);
+    return c.json({ id, convertedBarcode: hints.get(barcodeNorm) ?? null }, 201);
   })
   .post('/import', requireRole('member'), async (c) => {
     const db = c.get('db');
@@ -162,7 +164,10 @@ export const jobMappingsRoutes = new Hono<AppBindings>()
       locationPrefix,
       mode,
     );
-    if (dryRun) return c.json({ diff });
+    if (dryRun) {
+      const hints = await convertedBarcodeHints(db, job.normalize_upc_ean === 1, diff.flatMap((r) => ('barcodeNorm' in r ? [r.barcodeNorm] : [])));
+      return c.json({ diff: diff.map((r) => ('barcodeNorm' in r ? { ...r, convertedBarcode: hints.get(r.barcodeNorm) ?? null } : r)) });
+    }
 
     const reason = await confirmWrite(c, job, c.req.query('reason')?.trim() || undefined);
     const session = c.get('session');
@@ -258,7 +263,8 @@ export const jobMappingsRoutes = new Hono<AppBindings>()
     const session = c.get('session');
     if (!session) throw forbidden();
     await updateJobMapping(c.env.DB, db, job.id, existing.id, changes, session.sub, reason, new Date().toISOString());
-    return c.json({ ok: true });
+    const hints = await convertedBarcodeHints(db, job.normalize_upc_ean === 1, [existing.barcode_norm]);
+    return c.json({ ok: true, convertedBarcode: hints.get(existing.barcode_norm) ?? null });
   })
   .delete('/:mappingId', requireRole('member'), async (c) => {
     const db = c.get('db');

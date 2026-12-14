@@ -6,8 +6,9 @@ import { FilterBar } from '@team6083/ui';
 import { LuDownload, LuPencil, LuPlus, LuTrash2, LuUpload } from 'react-icons/lu';
 
 import { exportMappingsCsv, importMappingsPreview } from '../api/mappings';
-import type { MappingCsvDiffRow, MappingDto } from '../api/types';
+import type { MappingDto, MappingPreviewRow } from '../api/types';
 import ConfirmDialog from '../components/ConfirmDialog';
+import ConversionHint from '../components/ConversionHint';
 import GenericTable, { type Column } from '../components/GenericTable';
 import PageHeader from '../components/PageHeader';
 import ResponsiveButton from '../components/ResponsiveButton';
@@ -19,6 +20,7 @@ import {
   useMappingsList,
   useUpdateMapping,
 } from '../hooks/useMappings';
+import { useConvertedBarcode } from '../hooks/useConversionRules';
 import { useSkusList } from '../hooks/useSkus';
 import i18next from '../i18n';
 
@@ -120,14 +122,27 @@ export default function MappingsPage() {
 
 function MappingEditDialog({ target, onClose }: { target: MappingDto | 'new'; onClose: () => void }) {
   const { t } = useTranslation();
-  const isNew = target === 'new';
-  const [barcode, setBarcode] = useState(isNew ? '' : target.barcodeNorm);
-  const [sku, setSku] = useState(isNew ? '' : target.sku);
-  const [note, setNote] = useState(isNew ? '' : (target.note ?? ''));
+  const existing = target === 'new' ? null : target;
+  // "Use X" on a hint turns an edit into creating the mapping for the converted code.
+  const [isNew, setIsNew] = useState(existing === null);
+  const [barcode, setBarcode] = useState(existing?.barcodeNorm ?? '');
+  const [sku, setSku] = useState(existing?.sku ?? '');
+  const [note, setNote] = useState(existing?.note ?? '');
+  /** The converted code a rule rewrote the barcode to, reported by the save that just succeeded. */
+  const [savedHint, setSavedHint] = useState<string | null>(null);
   const createMapping = useCreateMapping();
   const updateMapping = useUpdateMapping();
   const pending = createMapping.isPending || updateMapping.isPending;
   const error = createMapping.error ?? updateMapping.error;
+  const liveHint = useConvertedBarcode(barcode);
+  const applyConverted = (code: string) => {
+    setBarcode(code);
+    setIsNew(true);
+    setSavedHint(null);
+    createMapping.reset();
+    updateMapping.reset();
+  };
+  const saved = (res: { convertedBarcode: string | null }) => (res.convertedBarcode === null ? onClose() : setSavedHint(res.convertedBarcode));
 
   return (
     <Dialog.Root open onOpenChange={(d) => !d.open && onClose()}>
@@ -140,7 +155,7 @@ function MappingEditDialog({ target, onClose }: { target: MappingDto | 'new'; on
             </Dialog.Header>
             <Dialog.Body>
               <Stack gap={3}>
-                <Field.Root required disabled={!isNew}>
+                <Field.Root required disabled={!isNew || savedHint !== null}>
                   <Field.Label>
                     {t('console.fields.barcode')} <Field.RequiredIndicator />
                   </Field.Label>
@@ -156,6 +171,11 @@ function MappingEditDialog({ target, onClose }: { target: MappingDto | 'new'; on
                   <Field.Label>{t('console.fields.note')}</Field.Label>
                   <Input value={note} onChange={(e) => setNote(e.target.value)} />
                 </Field.Root>
+                {savedHint !== null ? (
+                  <ConversionHint saved code={savedHint} onUse={() => applyConverted(savedHint)} />
+                ) : (
+                  liveHint !== null && <ConversionHint code={liveHint} onUse={() => applyConverted(liveHint)} />
+                )}
                 {error && (
                   <Field.Root invalid>
                     <Field.ErrorText>{(error as Error).message}</Field.ErrorText>
@@ -166,27 +186,23 @@ function MappingEditDialog({ target, onClose }: { target: MappingDto | 'new'; on
             <Dialog.Footer>
               <ButtonGroup size="sm">
                 <Button variant="outline" onClick={onClose}>
-                  {t('common.cancel')}
+                  {savedHint !== null ? t('common.close') : t('common.cancel')}
                 </Button>
-                <Button
-                  loading={pending}
-                  disabled={barcode.trim().length === 0 || sku.trim().length === 0}
-                  onClick={() => {
-                    if (isNew) {
-                      createMapping.mutate(
-                        { barcode: barcode.trim(), sku: sku.trim(), note: note.trim() || undefined },
-                        { onSuccess: onClose },
-                      );
-                    } else {
-                      updateMapping.mutate(
-                        { id: target.id, body: { sku: sku.trim(), note: note.trim() || null } },
-                        { onSuccess: onClose },
-                      );
-                    }
-                  }}
-                >
-                  {t('common.save')}
-                </Button>
+                {savedHint === null && (
+                  <Button
+                    loading={pending}
+                    disabled={barcode.trim().length === 0 || sku.trim().length === 0}
+                    onClick={() => {
+                      if (isNew) {
+                        createMapping.mutate({ barcode: barcode.trim(), sku: sku.trim(), note: note.trim() || undefined }, { onSuccess: saved });
+                      } else if (existing) {
+                        updateMapping.mutate({ id: existing.id, body: { sku: sku.trim(), note: note.trim() || null } }, { onSuccess: saved });
+                      }
+                    }}
+                  >
+                    {t('common.save')}
+                  </Button>
+                )}
               </ButtonGroup>
             </Dialog.Footer>
             <Dialog.CloseTrigger asChild>
@@ -203,7 +219,7 @@ function MappingsImportDialog({ open, onOpenChange }: { open: boolean; onOpenCha
   const { t } = useTranslation();
   const fileRef = useRef<HTMLInputElement>(null);
   const [csvText, setCsvText] = useState<string | null>(null);
-  const [diff, setDiff] = useState<MappingCsvDiffRow[] | null>(null);
+  const [diff, setDiff] = useState<MappingPreviewRow[] | null>(null);
   const [previewing, setPreviewing] = useState(false);
   const [previewError, setPreviewError] = useState<string | null>(null);
   const commitImport = useCommitMappingsImport();
@@ -296,7 +312,7 @@ function MappingsImportDialog({ open, onOpenChange }: { open: boolean; onOpenCha
   );
 }
 
-function MappingDiffTable({ diff }: { diff: MappingCsvDiffRow[] }) {
+function MappingDiffTable({ diff }: { diff: MappingPreviewRow[] }) {
   const { t } = useTranslation();
   const counts = {
     add: diff.filter((r) => r.status === 'add').length,
@@ -342,6 +358,7 @@ function MappingDiffTable({ diff }: { diff: MappingCsvDiffRow[] }) {
                 <Table.Cell fontSize="xs" color="fg.muted">
                   {row.status === 'change' && t('console.csv.wasSku', { sku: row.previousSku })}
                   {row.status === 'rejected' && row.reason}
+                  {row.convertedBarcode && <Text as="span" display="block">{t('console.convertHint.previewMarker', { code: row.convertedBarcode })}</Text>}
                 </Table.Cell>
               </Table.Row>
             ))}

@@ -111,18 +111,11 @@ components:
           type: string
         quantity:
           type: number
+          description: "Effective total: each scan quantity times its conversion multiplier"
         barcodes:
           type: array
           items:
-            type: object
-            properties:
-              barcode:
-                type: string
-              source:
-                $ref: "#/components/schemas/ResolutionSource"
-            required:
-              - barcode
-              - source
+            $ref: "#/components/schemas/SummaryBarcode"
         unknownReason:
           type:
             - string
@@ -130,7 +123,10 @@ components:
           enum:
             - unmapped
             - ambiguous
+            - conversion_empty
             - null
+          description: "conversion_empty: a conversion rule rewrote the barcode to an
+            empty code"
       required:
         - lineKey
         - lineType
@@ -140,6 +136,49 @@ components:
         - quantity
         - barcodes
         - unknownReason
+    SummaryBarcode:
+      type: object
+      properties:
+        barcode:
+          type: string
+          description: The key as scanned, before any conversion rule
+        source:
+          $ref: "#/components/schemas/ResolutionSource"
+        ruleId:
+          type:
+            - string
+            - "null"
+          description: Conversion rule that matched this barcode; null when none did
+        convertedCode:
+          type: string
+          description: "What resolution ran on: the barcode after conversion"
+        multiplier:
+          type: integer
+          description: Quantity multiplier taken from the barcode by the conversion rule
+            (1 without one)
+        effectiveQuantity:
+          type:
+            - number
+            - "null"
+          description: This barcode's contribution to the line (quantity x multiplier).
+            Null for a line frozen before conversion rules that has several
+            barcodes
+        warnings:
+          type: array
+          items:
+            type: string
+            enum:
+              - invalid_multiplier
+          description: "invalid_multiplier: the rule produced a multiplier outside 1-9999,
+            so 1 was used"
+      required:
+        - barcode
+        - source
+        - ruleId
+        - convertedCode
+        - multiplier
+        - effectiveQuantity
+        - warnings
     ResolutionSource:
       type:
         - string
@@ -255,6 +294,31 @@ components:
             - "null"
           description: Location code the event was recorded at; null unless the job has
             locationSwitching
+        convertedCode:
+          type: string
+          description: "The barcode after conversion (what resolution ran on). Closed
+            jobs: the frozen value when this barcode is in the frozen result,
+            otherwise computed with the current rules. Open and paused jobs:
+            current rules"
+        ruleId:
+          type:
+            - string
+            - "null"
+          description: Conversion rule that matched; null when none did
+        multiplier:
+          type: integer
+          description: Quantity multiplier taken from the barcode (1 without a rule)
+        effectiveQuantity:
+          type:
+            - number
+            - "null"
+          description: quantity x multiplier; null for void events
+        warnings:
+          type: array
+          items:
+            type: string
+            enum:
+              - invalid_multiplier
       required:
         - id
         - kind
@@ -273,6 +337,60 @@ components:
         - late
         - lateDecision
         - location
+        - convertedCode
+        - ruleId
+        - multiplier
+        - effectiveQuantity
+        - warnings
+    ConversionRule:
+      type: object
+      properties:
+        id:
+          type: string
+        name:
+          type: string
+        pattern:
+          type: string
+          description: JavaScript regular expression matched against the whole scanned
+            barcode (use ^ and $ to anchor)
+        caseInsensitive:
+          type: boolean
+        codeTemplate:
+          type: string
+          description: Converted code; supports $1..$99, $<name> and $$
+        qtyTemplate:
+          type:
+            - string
+            - "null"
+          description: Template for the quantity multiplier (integer 1-9999); null or
+            empty result means 1
+        outputCase:
+          type: string
+          enum:
+            - none
+            - upper
+            - lower
+          description: "Case forced on the converted code when the rule matches: none
+            keeps the case the scan gave the template"
+        enabled:
+          type: boolean
+        position:
+          type: number
+          description: Rules are tried in ascending position order and the first enabled
+            match wins
+        updatedAt:
+          type: string
+      required:
+        - id
+        - name
+        - pattern
+        - caseInsensitive
+        - codeTemplate
+        - qtyTemplate
+        - outputCase
+        - enabled
+        - position
+        - updatedAt
     Deletion:
       type: object
       properties:
@@ -314,6 +432,7 @@ components:
             - mapping
             - job_mapping
             - sku_ref
+            - conversion_rule
         entityId:
           type: string
         jobId:
@@ -588,6 +707,35 @@ paths:
                 $ref: "#/components/schemas/Error"
         "404":
           description: Job not found
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+  /conversion-rules:
+    get:
+      responses:
+        "200":
+          description: Global conversion rules in the order they are applied (disabled
+            rules included)
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  rules:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/ConversionRule"
+                required:
+                  - rules
+        "401":
+          description: Missing or invalid bearer token
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "403":
+          description: Missing the required API role
           content:
             application/json:
               schema:

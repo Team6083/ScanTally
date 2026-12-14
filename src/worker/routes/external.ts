@@ -10,6 +10,8 @@ import { listTombstonesSince } from '../../db/jobTombstones';
 import { listMappingsUpdatedSince } from '../../db/barcodeMappings';
 import { listJobMappings } from '../../db/jobBarcodeMappings';
 import { listSkuRefs } from '../../db/skuRefs';
+import { listGlobalRuleRows } from '../../db/conversionRules';
+import { loadEventConversion } from '../../db/conversionPreview';
 import { listChangesAfter } from '../../db/changeLogQueries';
 import type { JobsTable } from '../../db/schema';
 
@@ -39,6 +41,21 @@ const jobSchema = z
 
 const resolutionSourceSchema = z.enum(['job_mapping', 'global_mapping', 'sku_ref']).openapi('ResolutionSource');
 
+const summaryBarcodeSchema = z
+  .object({
+    barcode: z.string().describe('The key as scanned, before any conversion rule'),
+    source: resolutionSourceSchema.nullable(),
+    ruleId: z.string().nullable().describe('Conversion rule that matched this barcode; null when none did'),
+    convertedCode: z.string().describe('What resolution ran on: the barcode after conversion'),
+    multiplier: z.number().int().describe('Quantity multiplier taken from the barcode by the conversion rule (1 without one)'),
+    effectiveQuantity: z
+      .number()
+      .nullable()
+      .describe('This barcode\'s contribution to the line (quantity x multiplier). Null for a line frozen before conversion rules that has several barcodes'),
+    warnings: z.array(z.enum(['invalid_multiplier'])).describe('invalid_multiplier: the rule produced a multiplier outside 1-9999, so 1 was used'),
+  })
+  .openapi('SummaryBarcode');
+
 const summaryLineSchema = z
   .object({
     lineKey: z.string(),
@@ -46,9 +63,9 @@ const summaryLineSchema = z
     location: z.string().nullable().describe('Location code of a location x line row; null unless the job has locationSwitching'),
     sku: z.string().nullable(),
     displayName: z.string(),
-    quantity: z.number(),
-    barcodes: z.array(z.object({ barcode: z.string(), source: resolutionSourceSchema.nullable() })),
-    unknownReason: z.enum(['unmapped', 'ambiguous']).nullable(),
+    quantity: z.number().describe('Effective total: each scan quantity times its conversion multiplier'),
+    barcodes: z.array(summaryBarcodeSchema),
+    unknownReason: z.enum(['unmapped', 'ambiguous', 'conversion_empty']).nullable().describe('conversion_empty: a conversion rule rewrote the barcode to an empty code'),
   })
   .openapi('SummaryLine');
 
@@ -71,8 +88,30 @@ const eventSchema = z
     late: z.boolean(),
     lateDecision: z.enum(['accepted', 'rejected']).nullable(),
     location: z.string().nullable().describe('Location code the event was recorded at; null unless the job has locationSwitching'),
+    convertedCode: z
+      .string()
+      .describe('The barcode after conversion (what resolution ran on). Closed jobs: the frozen value when this barcode is in the frozen result, otherwise computed with the current rules. Open and paused jobs: current rules'),
+    ruleId: z.string().nullable().describe('Conversion rule that matched; null when none did'),
+    multiplier: z.number().int().describe('Quantity multiplier taken from the barcode (1 without a rule)'),
+    effectiveQuantity: z.number().nullable().describe('quantity x multiplier; null for void events'),
+    warnings: z.array(z.enum(['invalid_multiplier'])),
   })
   .openapi('ScanEvent');
+
+const conversionRuleSchema = z
+  .object({
+    id: z.string(),
+    name: z.string(),
+    pattern: z.string().describe('JavaScript regular expression matched against the whole scanned barcode (use ^ and $ to anchor)'),
+    caseInsensitive: z.boolean(),
+    codeTemplate: z.string().describe('Converted code; supports $1..$99, $<name> and $$'),
+    qtyTemplate: z.string().nullable().describe('Template for the quantity multiplier (integer 1-9999); null or empty result means 1'),
+    outputCase: z.enum(['none', 'upper', 'lower']).describe('Case forced on the converted code when the rule matches: none keeps the case the scan gave the template'),
+    enabled: z.boolean(),
+    position: z.number().describe('Rules are tried in ascending position order and the first enabled match wins'),
+    updatedAt: z.string(),
+  })
+  .openapi('ConversionRule');
 
 const mappingSchema = z
   .object({
@@ -95,7 +134,7 @@ const skuSchema = z.object({ sku: z.string(), name: z.string(), importedAt: z.st
 const changeSchema = z
   .object({
     seq: z.number(),
-    entityType: z.enum(['job', 'mapping', 'job_mapping', 'sku_ref']),
+    entityType: z.enum(['job', 'mapping', 'job_mapping', 'sku_ref', 'conversion_rule']),
     entityId: z.string(),
     jobId: z.string().nullable(),
     change: z.enum([
@@ -217,6 +256,18 @@ const getEventsRoute = createRoute({
   },
 });
 
+const getConversionRulesRoute = createRoute({
+  method: 'get',
+  path: '/conversion-rules',
+  responses: {
+    200: {
+      content: { 'application/json': { schema: z.object({ rules: z.array(conversionRuleSchema) }) } },
+      description: 'Global conversion rules in the order they are applied (disabled rules included)',
+    },
+    ...authResponses,
+  },
+});
+
 const getDeletionsRoute = createRoute({
   method: 'get',
   path: '/deletions',
@@ -325,8 +376,10 @@ export const externalRoutes = externalApp
     if (!job) throw notFound('Job not found');
     const limit = Math.min(Number(q.limit ?? '1000') || 1000, 1000);
     const { events, nextCursor } = await listEventsPaged(db, job.id, { cursor: q.cursor, limit });
+    const conversionOf = await loadEventConversion(db, job);
     return c.json({
       events: events.map((e) => ({
+        ...conversionOf(e),
         id: e.id,
         kind: e.kind,
         barcodeRaw: e.barcode_raw,
@@ -346,6 +399,23 @@ export const externalRoutes = externalApp
         location: e.location,
       })),
       nextCursor,
+    }, 200);
+  })
+  .openapi(getConversionRulesRoute, async (c) => {
+    const rows = await listGlobalRuleRows(c.get('db'));
+    return c.json({
+      rules: rows.map((r) => ({
+        id: r.id,
+        name: r.name,
+        pattern: r.pattern,
+        caseInsensitive: r.case_insensitive === 1,
+        codeTemplate: r.code_template,
+        qtyTemplate: r.qty_template,
+        outputCase: r.output_case,
+        enabled: r.enabled === 1,
+        position: r.position,
+        updatedAt: r.updated_at,
+      })),
     }, 200);
   })
   .openapi(getDeletionsRoute, async (c) => {

@@ -24,6 +24,7 @@ ScanTally is an open-source, Cloudflare-hosted web app for barcode-based stockta
   | Generic capture (receipts, serials) | off | off | on | off |
 
 - **Global mappings** are the default and are managed by admins. **Job mappings** apply only to one job: members manage them while the job is open, admins can correct them after it closes (with a reason), and admins can promote them to the global table.
+- **Conversion rules** (admins edit, members view and test) rewrite a scanned barcode with a regular expression before it is resolved, and can multiply the quantity (e.g. a box barcode counting as 6). The first enabled matching rule wins; rules are reordered by dragging, tried against sample barcodes before saving, and previewed for their impact on open jobs. Mappings match the converted code.
 - A job is `open`, `paused` or `closed`. Closing a job **freezes** the resolved per-SKU results, so later mapping changes don't alter a finished count; admins can re-freeze explicitly (re-freezing uses the job's mappings and the current global mappings). Jobs can also be archived or deleted (deletions leave a tombstone so external systems can notice).
 - Events that arrive after a job was paused or closed are flagged as late and only count once a user accepts them.
 

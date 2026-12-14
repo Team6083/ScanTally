@@ -5,12 +5,15 @@ import { Badge, Box, Button, Clipboard, Field, HStack, IconButton, Input, Native
 import { DataTable, EmptyState, FilterBar, type DataColumn } from '@team6083/ui';
 import { LuCheck, LuCopy, LuHistory } from 'react-icons/lu';
 
-import type { ScanEventRow } from '../../api/types';
+import type { EventsPageResponse } from '../../api/types';
 
 import type { EventFilters } from '../../api/jobs';
 import { QueryState } from '../../components/QueryState';
 import { useJobEventsInfinite } from '../../hooks/useJobs';
+import { RuleBadge, WarningBadges } from './BarcodeContributions';
 import { useJobContext } from './useJobContext';
+
+type EventRow = EventsPageResponse['events'][number];
 
 export default function EventsTab() {
   const { t } = useTranslation();
@@ -24,7 +27,7 @@ export default function EventsTab() {
     [events],
   );
 
-  const baseColumns: DataColumn<ScanEventRow>[] = [
+  const baseColumns: DataColumn<EventRow>[] = [
     {
       key: 'id',
       header: t('console.events.columns.id'),
@@ -57,9 +60,18 @@ export default function EventsTab() {
       priority: 'primary',
       cell: (e) => <Text textDecoration={voidedIds.has(e.id) ? 'line-through' : undefined}>{e.barcode_raw}</Text>,
     },
+    {
+      key: 'convertedCode',
+      header: t('console.events.columns.convertedCode'),
+      cell: (e) => (e.convertedCode === e.barcode_norm || e.convertedCode === e.barcode_ean ? '—' : e.convertedCode === '' ? t('console.summary.noConvertedCode') : e.convertedCode),
+    },
+    { key: 'rule', header: t('console.events.columns.rule'), cell: (e) => (e.kind === 'void' ? '—' : <RuleBadge ruleId={e.ruleId} />) },
     { key: 'qty', header: t('console.events.columns.qty'), numeric: true, cell: (e) => e.quantity ?? '—' },
+    { key: 'multiplier', header: t('console.events.columns.multiplier'), numeric: true, cell: (e) => (e.kind === 'void' ? '—' : `×${e.multiplier}`) },
+    { key: 'effectiveQty', header: t('console.events.columns.effectiveQty'), numeric: true, cell: (e) => e.effectiveQuantity ?? '—' },
+    { key: 'warnings', header: t('console.events.columns.warnings'), cell: (e) => <WarningBadges warnings={e.warnings} /> },
     ...(job.locationSwitching
-      ? [{ key: 'location', header: t('console.events.columns.location'), cell: (e: ScanEventRow) => e.location ?? '—' }]
+      ? [{ key: 'location', header: t('console.events.columns.location'), cell: (e: EventRow) => e.location ?? '—' }]
       : []),
     {
       key: 'device',
@@ -83,7 +95,7 @@ export default function EventsTab() {
   // DataTable has no row-level props, so dim a voided row by dimming each of its cells.
   const columns = baseColumns.map((col) => ({
     ...col,
-    cell: (e: ScanEventRow) => {
+    cell: (e: EventRow) => {
       const content = col.cell(e);
       const empty = content === null || content === undefined || content === false || content === '';
       return voidedIds.has(e.id) && !empty ? <Box opacity={0.6}>{content}</Box> : content;

@@ -10,11 +10,18 @@ export interface LocalRecentEntry {
   status: 'queued' | 'inserted' | 'duplicate' | 'rejected' | 'failed';
   resolution: Resolution | null;
   skuTotal: number | null;
+  /** What the server counted for this scan (quantity x conversion multiplier); null until it answered. */
+  effectiveQuantity?: number | null;
   voided: boolean;
   /** Location the scan was recorded at (location jobs). */
   location?: string | null;
   /** The server said an earlier live scan of this barcode exists (duplicate warning). */
   alreadyScanned?: boolean;
+}
+
+/** The quantity to show as "+N": what the server counted (after the conversion multiplier), else what was entered. */
+export function countedQuantity(entry: Pick<LocalRecentEntry, 'quantity' | 'effectiveQuantity'>): number {
+  return entry.effectiveQuantity ?? entry.quantity ?? 1;
 }
 
 /**
@@ -70,6 +77,7 @@ export function applyEventResult(recent: Map<string, LocalRecentEntry>, event: Q
     entry.status = result.result;
     entry.resolution = result.resolution ?? null;
     entry.skuTotal = result.skuTotal ?? null;
+    entry.effectiveQuantity = result.effectiveQuantity ?? null;
     entry.alreadyScanned = result.alreadyScanned === true;
   }
   if (event.kind === 'void' && event.voidsEventId) {

@@ -14,7 +14,12 @@ export interface SessionResponse extends JobSwitches {
 export interface Resolution {
   sku: string | null;
   name: string | null;
-  unknownReason: 'unmapped' | 'ambiguous' | null;
+  unknownReason: 'unmapped' | 'ambiguous' | 'conversion_empty' | null;
+  /** What the barcode became under the conversion rules (equal to the scan without one). */
+  convertedCode?: string;
+  ruleId?: string | null;
+  multiplier?: number;
+  warnings?: string[];
 }
 
 export interface EventResult {
@@ -23,6 +28,8 @@ export interface EventResult {
   reason?: string;
   late?: boolean;
   resolution?: Resolution | null;
+  /** Quantity this scan added to its line: the entered quantity times the conversion multiplier. */
+  effectiveQuantity?: number | null;
   skuTotal?: number | null;
   /** Server verdict of the duplicate warning: an earlier live scan of this barcode exists in the job. */
   alreadyScanned?: boolean;
@@ -43,6 +50,7 @@ export interface RecentEvent {
   lateDecision: 'accepted' | 'rejected' | null;
   clientScannedAt: string;
   resolution: Resolution | null;
+  effectiveQuantity?: number | null;
   skuTotal: number | null;
 }
 

@@ -58,7 +58,7 @@ export interface ScanEventsTable {
 }
 
 export type ResultLineType = 'sku' | 'unknown' | 'barcode';
-export type UnknownReason = 'unmapped' | 'ambiguous';
+export type UnknownReason = 'unmapped' | 'ambiguous' | 'conversion_empty';
 
 export interface JobResultLinesTable {
   job_id: string;
@@ -97,6 +97,24 @@ export interface JobBarcodeMappingsTable {
   promoted_at: string | null;
 }
 
+export interface ConversionRulesTable {
+  id: string;
+  /** Reserved for per-job rules; always null for now. */
+  job_id: string | null;
+  position: number;
+  name: string;
+  pattern: string;
+  case_insensitive: number;
+  code_template: string;
+  qty_template: string | null;
+  output_case: 'none' | 'upper' | 'lower';
+  enabled: number;
+  created_by_sub: string;
+  updated_by_sub: string;
+  created_at: string;
+  updated_at: string;
+}
+
 export interface SkuRefsTable {
   sku: string;
   name: string;
@@ -108,7 +126,7 @@ export interface SettingsTable {
   value: string;
 }
 
-export type ChangeEntityType = 'job' | 'mapping' | 'job_mapping' | 'sku_ref';
+export type ChangeEntityType = 'job' | 'mapping' | 'job_mapping' | 'sku_ref' | 'conversion_rule';
 export type ChangeKind =
   | 'created'
   | 'updated'
@@ -162,6 +180,7 @@ export interface Database {
   job_result_lines: JobResultLinesTable;
   barcode_mappings: BarcodeMappingsTable;
   job_barcode_mappings: JobBarcodeMappingsTable;
+  conversion_rules: ConversionRulesTable;
   sku_refs: SkuRefsTable;
   settings: SettingsTable;
   change_log: ChangeLogTable;

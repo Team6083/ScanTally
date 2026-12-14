@@ -28,6 +28,7 @@ import { closeAndFreeze, refreeze } from '../../../db/freeze';
 import { listJobChangesAfter } from '../../../db/changeLogQueries';
 import { getLocationPrefix } from '../../../db/settings';
 import { decryptToken } from '../../../auth/scannerToken';
+import { loadEventConversion } from '../../../db/conversionPreview';
 import { checkStatusTransition, lateDecisionRequiredRole } from '../../../domain/lifecycle';
 import { normalizeBarcode } from '../../../domain/normalization';
 import { toCsv, withBom } from '../../../domain/csv';
@@ -164,9 +165,10 @@ export const jobsRoutes = new Hono<AppBindings>()
     return c.json({ changes: scoped, nextCursor: last ? last.seq : cursor });
   })
   .get('/:id/events', requireRole('member'), async (c) => {
-    const job = await requireJob(c.get('db'), c.req.param('id'));
+    const db = c.get('db');
+    const job = await requireJob(db, c.req.param('id'));
     const limit = Math.min(Number(c.req.query('limit') ?? '200') || 200, 1000);
-    const { events, nextCursor } = await listEventsPaged(c.get('db'), job.id, {
+    const { events, nextCursor } = await listEventsPaged(db, job.id, {
       deviceId: c.req.query('device') || undefined,
       scannerName: c.req.query('scannerName') || undefined,
       barcode: c.req.query('barcode') || undefined,
@@ -175,7 +177,8 @@ export const jobsRoutes = new Hono<AppBindings>()
       cursor: c.req.query('cursor') || undefined,
       limit,
     });
-    return c.json({ events, nextCursor });
+    const conversionOf = await loadEventConversion(db, job);
+    return c.json({ events: events.map((e) => ({ ...e, ...conversionOf(e) })), nextCursor });
   })
   .get('/:id/devices', requireRole('member'), async (c) => {
     const db = c.get('db');
@@ -328,7 +331,7 @@ export const jobsRoutes = new Hono<AppBindings>()
         ? (await getFrozenLines(db, job.id)).map(frozenLineToSummary)
         : await computeLiveSummary(db, job);
     const rows = [
-      ['line_type', 'sku', 'name', 'quantity', 'barcodes', 'location'],
+      ['line_type', 'sku', 'name', 'quantity', 'barcodes', 'location', 'converted_codes', 'multipliers'],
       ...lines.map((l) => [
         l.lineType,
         l.sku ?? '',
@@ -336,6 +339,9 @@ export const jobsRoutes = new Hono<AppBindings>()
         String(l.quantity),
         l.barcodes.map((b) => b.barcode).join('|'),
         l.location ?? '',
+        // Aligned with `barcodes`, one entry per raw barcode.
+        l.barcodes.map((b) => b.convertedCode).join('|'),
+        l.barcodes.map((b) => String(b.multiplier)).join('|'),
       ]),
     ];
     return csvResponse(c, `job-${job.id}-summary.csv`, withBom(toCsv(rows)));
@@ -344,6 +350,7 @@ export const jobsRoutes = new Hono<AppBindings>()
     const db = c.get('db');
     const job = await requireJob(db, c.req.param('id'));
     const events = await listAllEvents(db, job.id);
+    const conversionOf = await loadEventConversion(db, job);
     const header = [
       'id',
       'kind',
@@ -362,10 +369,17 @@ export const jobsRoutes = new Hono<AppBindings>()
       'late',
       'late_decision',
       'location',
+      'converted_code',
+      'rule_id',
+      'multiplier',
+      'effective_quantity',
+      'warnings',
     ];
     const rows = [
       header,
-      ...events.map((e) => [
+      ...events.map((e) => {
+        const conv = conversionOf(e);
+        return [
         e.id,
         e.kind,
         e.barcode_raw,
@@ -383,7 +397,13 @@ export const jobsRoutes = new Hono<AppBindings>()
         String(e.late),
         e.late_decision ?? '',
         e.location ?? '',
-      ]),
+        conv.convertedCode,
+        conv.ruleId ?? '',
+        String(conv.multiplier),
+        conv.effectiveQuantity === null ? '' : String(conv.effectiveQuantity),
+        conv.warnings.join(';'),
+        ];
+      }),
     ];
     return csvResponse(c, `job-${job.id}-events.csv`, withBom(toCsv(rows)));
   });

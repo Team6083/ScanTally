@@ -5,14 +5,15 @@
  * late = 0 or late_decision = 'accepted'.
  */
 
-import type { BarcodeResolution, ResolutionSource } from './resolution';
+import type { ConversionResult, ConversionWarning } from './conversion';
+import type { BarcodeResolution, ResolutionSource, UnknownReasonCode } from './resolution';
 
 export type EventKind = 'scan' | 'void' | 'correction';
 
 export interface AggregationEvent {
   id: string;
   kind: EventKind;
-  /** resolutionKey() value for this event's barcode. */
+  /** resolutionKey() value for this event's barcode, before conversion. */
   key: string;
   /** null for void events. */
   quantity: number | null;
@@ -24,10 +25,22 @@ export interface AggregationEvent {
   lateDecision: 'accepted' | 'rejected' | null;
 }
 
-/** A barcode key contributing to a line, with the layer that resolved it (null for unknown lines). */
+/** A raw barcode key contributing to a line, with how it was converted and the layer that resolved it (null for unknown lines). */
 export interface SummaryBarcode {
+  /** The key as scanned (resolutionKey()), before conversion. */
   barcode: string;
   source: ResolutionSource | null;
+  /** The conversion rule that matched; null when none did. */
+  ruleId: string | null;
+  /** What resolution ran on: the input after conversion (equal to `barcode` without a rule). */
+  convertedCode: string;
+  multiplier: number;
+  /**
+   * This barcode's contribution to the line: sum of quantity x multiplier. Null only for rows
+   * frozen before conversion rules whose line has several barcodes (the split was never stored).
+   */
+  effectiveQuantity: number | null;
+  warnings: ConversionWarning[];
 }
 
 export type SummaryLineType = 'sku' | 'unknown' | 'barcode';
@@ -40,15 +53,16 @@ export interface SummaryLine {
   sku: string | null;
   quantity: number;
   barcodes: SummaryBarcode[];
-  unknownReason: 'unmapped' | 'ambiguous' | null;
+  unknownReason: UnknownReasonCode | null;
 }
 
 export function eventCounts(e: Pick<AggregationEvent, 'late' | 'lateDecision'>): boolean {
   return !e.late || e.lateDecision === 'accepted';
 }
 
-export function lineKeyFor(resolution: BarcodeResolution, key: string): string {
-  return resolution.kind === 'resolved' ? `sku:${resolution.sku}` : `unknown:${key}`;
+/** `convertedCode` is the key that was resolved; unknown lines group by it. */
+export function lineKeyFor(resolution: BarcodeResolution, convertedCode: string): string {
+  return resolution.kind === 'resolved' ? `sku:${resolution.sku}` : `unknown:${convertedCode}`;
 }
 
 export interface SummaryOptions {
@@ -56,7 +70,11 @@ export interface SummaryOptions {
   skuResolution?: boolean;
   /** true: lines are grouped by (location, base line key). Default false. */
   locationSwitching?: boolean;
+  /** Rewrites a raw key before resolution and gives the quantity multiplier. Default: keys pass through unchanged. */
+  convert?: (key: string) => ConversionResult;
 }
+
+const passThrough = (key: string): ConversionResult => ({ convertedCode: key, ruleId: null, multiplier: 1, warnings: [], empty: false });
 
 /** Line key of a location x line row. Without locations the base key is used unchanged. */
 export function locatedLineKey(location: string, baseKey: string): string {
@@ -69,8 +87,8 @@ interface MutableLine {
   lineType: SummaryLineType;
   sku: string | null;
   quantity: number;
-  barcodes: Map<string, ResolutionSource | null>;
-  unknownReason: 'unmapped' | 'ambiguous' | null;
+  barcodes: Map<string, SummaryBarcode>;
+  unknownReason: UnknownReasonCode | null;
 }
 
 export function buildSummary(
@@ -80,6 +98,7 @@ export function buildSummary(
 ): SummaryLine[] {
   const skuResolution = options.skuResolution ?? true;
   const locationSwitching = options.locationSwitching ?? false;
+  const convert = options.convert ?? passThrough;
   const counted = events.filter(eventCounts);
   const voidedIds = new Set(
     counted
@@ -94,8 +113,14 @@ export function buildSummary(
     if (voidedIds.has(e.id)) continue;
     if (e.quantity === null) continue;
 
-    const resolution: BarcodeResolution | null = skuResolution ? resolve(e.key) : null;
-    const baseKey = resolution ? lineKeyFor(resolution, e.key) : `barcode:${e.key}`;
+    const conversion = convert(e.key);
+    // An empty converted code is unknown even where barcodes are the items: there is nothing to count by.
+    const resolution: BarcodeResolution | null = conversion.empty
+      ? { kind: 'unknown', reason: 'conversion_empty' }
+      : skuResolution
+        ? resolve(conversion.convertedCode)
+        : null;
+    const baseKey = resolution ? lineKeyFor(resolution, conversion.convertedCode) : `barcode:${conversion.convertedCode}`;
     const location = locationSwitching ? (e.location ?? '') : null;
     const lineKey = location === null ? baseKey : locatedLineKey(location, baseKey);
 
@@ -113,8 +138,23 @@ export function buildSummary(
       lines.set(lineKey, line);
     }
 
-    line.quantity += e.quantity;
-    line.barcodes.set(e.key, resolution?.kind === 'resolved' ? resolution.source : null);
+    // Corrections scale like scans: the multiplier belongs to the barcode, not the event kind.
+    const effective = e.quantity * conversion.multiplier;
+    line.quantity += effective;
+    const entry = line.barcodes.get(e.key);
+    if (entry) {
+      entry.effectiveQuantity = (entry.effectiveQuantity ?? 0) + effective;
+    } else {
+      line.barcodes.set(e.key, {
+        barcode: e.key,
+        source: resolution?.kind === 'resolved' ? resolution.source : null,
+        ruleId: conversion.ruleId,
+        convertedCode: conversion.convertedCode,
+        multiplier: conversion.multiplier,
+        effectiveQuantity: effective,
+        warnings: conversion.warnings,
+      });
+    }
   }
 
   const cmp = (a: string, b: string) => a.localeCompare(b);
@@ -125,9 +165,7 @@ export function buildSummary(
       location: l.location,
       sku: l.sku,
       quantity: l.quantity,
-      barcodes: [...l.barcodes.entries()]
-        .map(([barcode, source]) => ({ barcode, source }))
-        .sort((a, b) => (a.barcode < b.barcode ? -1 : a.barcode > b.barcode ? 1 : 0)),
+      barcodes: [...l.barcodes.values()].sort((a, b) => (a.barcode < b.barcode ? -1 : a.barcode > b.barcode ? 1 : 0)),
       unknownReason: l.unknownReason,
       baseKey: l.baseKey,
     }))
