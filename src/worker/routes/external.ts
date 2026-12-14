@@ -39,6 +39,21 @@ const jobSchema = z
 
 const resolutionSourceSchema = z.enum(['job_mapping', 'global_mapping', 'sku_ref']).openapi('ResolutionSource');
 
+const summaryBarcodeSchema = z
+  .object({
+    barcode: z.string().describe('The key as scanned, before any conversion rule'),
+    source: resolutionSourceSchema.nullable(),
+    ruleId: z.string().nullable().describe('Conversion rule that matched this barcode; null when none did'),
+    convertedCode: z.string().describe('What resolution ran on: the barcode after conversion'),
+    multiplier: z.number().int().describe('Quantity multiplier taken from the barcode by the conversion rule (1 without one)'),
+    effectiveQuantity: z
+      .number()
+      .nullable()
+      .describe('This barcode\'s contribution to the line (quantity x multiplier). Null for a line frozen before conversion rules that has several barcodes'),
+    warnings: z.array(z.enum(['invalid_multiplier'])).describe('invalid_multiplier: the rule produced a multiplier outside 1-9999, so 1 was used'),
+  })
+  .openapi('SummaryBarcode');
+
 const summaryLineSchema = z
   .object({
     lineKey: z.string(),
@@ -46,9 +61,9 @@ const summaryLineSchema = z
     location: z.string().nullable().describe('Location code of a location x line row; null unless the job has locationSwitching'),
     sku: z.string().nullable(),
     displayName: z.string(),
-    quantity: z.number(),
-    barcodes: z.array(z.object({ barcode: z.string(), source: resolutionSourceSchema.nullable() })),
-    unknownReason: z.enum(['unmapped', 'ambiguous']).nullable(),
+    quantity: z.number().describe('Effective total: each scan quantity times its conversion multiplier'),
+    barcodes: z.array(summaryBarcodeSchema),
+    unknownReason: z.enum(['unmapped', 'ambiguous', 'conversion_empty']).nullable().describe('conversion_empty: a conversion rule rewrote the barcode to an empty code'),
   })
   .openapi('SummaryLine');
 
@@ -95,7 +110,7 @@ const skuSchema = z.object({ sku: z.string(), name: z.string(), importedAt: z.st
 const changeSchema = z
   .object({
     seq: z.number(),
-    entityType: z.enum(['job', 'mapping', 'job_mapping', 'sku_ref']),
+    entityType: z.enum(['job', 'mapping', 'job_mapping', 'sku_ref', 'conversion_rule']),
     entityId: z.string(),
     jobId: z.string().nullable(),
     change: z.enum([

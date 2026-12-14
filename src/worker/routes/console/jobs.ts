@@ -328,7 +328,7 @@ export const jobsRoutes = new Hono<AppBindings>()
         ? (await getFrozenLines(db, job.id)).map(frozenLineToSummary)
         : await computeLiveSummary(db, job);
     const rows = [
-      ['line_type', 'sku', 'name', 'quantity', 'barcodes', 'location'],
+      ['line_type', 'sku', 'name', 'quantity', 'barcodes', 'location', 'converted_codes', 'multipliers'],
       ...lines.map((l) => [
         l.lineType,
         l.sku ?? '',
@@ -336,6 +336,9 @@ export const jobsRoutes = new Hono<AppBindings>()
         String(l.quantity),
         l.barcodes.map((b) => b.barcode).join('|'),
         l.location ?? '',
+        // Aligned with `barcodes`, one entry per raw barcode.
+        l.barcodes.map((b) => b.convertedCode).join('|'),
+        l.barcodes.map((b) => String(b.multiplier)).join('|'),
       ]),
     ];
     return csvResponse(c, `job-${job.id}-summary.csv`, withBom(toCsv(rows)));

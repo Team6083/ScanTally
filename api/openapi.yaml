@@ -111,18 +111,11 @@ components:
           type: string
         quantity:
           type: number
+          description: "Effective total: each scan quantity times its conversion multiplier"
         barcodes:
           type: array
           items:
-            type: object
-            properties:
-              barcode:
-                type: string
-              source:
-                $ref: "#/components/schemas/ResolutionSource"
-            required:
-              - barcode
-              - source
+            $ref: "#/components/schemas/SummaryBarcode"
         unknownReason:
           type:
             - string
@@ -130,7 +123,10 @@ components:
           enum:
             - unmapped
             - ambiguous
+            - conversion_empty
             - null
+          description: "conversion_empty: a conversion rule rewrote the barcode to an
+            empty code"
       required:
         - lineKey
         - lineType
@@ -140,6 +136,49 @@ components:
         - quantity
         - barcodes
         - unknownReason
+    SummaryBarcode:
+      type: object
+      properties:
+        barcode:
+          type: string
+          description: The key as scanned, before any conversion rule
+        source:
+          $ref: "#/components/schemas/ResolutionSource"
+        ruleId:
+          type:
+            - string
+            - "null"
+          description: Conversion rule that matched this barcode; null when none did
+        convertedCode:
+          type: string
+          description: "What resolution ran on: the barcode after conversion"
+        multiplier:
+          type: integer
+          description: Quantity multiplier taken from the barcode by the conversion rule
+            (1 without one)
+        effectiveQuantity:
+          type:
+            - number
+            - "null"
+          description: This barcode's contribution to the line (quantity x multiplier).
+            Null for a line frozen before conversion rules that has several
+            barcodes
+        warnings:
+          type: array
+          items:
+            type: string
+            enum:
+              - invalid_multiplier
+          description: "invalid_multiplier: the rule produced a multiplier outside 1-9999,
+            so 1 was used"
+      required:
+        - barcode
+        - source
+        - ruleId
+        - convertedCode
+        - multiplier
+        - effectiveQuantity
+        - warnings
     ResolutionSource:
       type:
         - string
@@ -314,6 +353,7 @@ components:
             - mapping
             - job_mapping
             - sku_ref
+            - conversion_rule
         entityId:
           type: string
         jobId:

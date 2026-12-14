@@ -63,8 +63,8 @@ describe('job mappings: layered resolution', () => {
     expect(await scan(b.token, '7001')).toMatchObject({ sku: 'SKU-GLOBAL', source: 'global_mapping' });
 
     const session = await member();
-    expect((await summary(session, a.job.id)).lines[0]?.barcodes).toEqual([{ barcode: '7001', source: 'job_mapping' }]);
-    expect((await summary(session, b.job.id)).lines[0]?.barcodes).toEqual([{ barcode: '7001', source: 'global_mapping' }]);
+    expect((await summary(session, a.job.id)).lines[0]?.barcodes).toMatchObject([{ barcode: '7001', source: 'job_mapping' }]);
+    expect((await summary(session, b.job.id)).lines[0]?.barcodes).toMatchObject([{ barcode: '7001', source: 'global_mapping' }]);
   });
 
   it('resolves a sku_ref hit with the sku_ref source and unknowns with no source', async () => {
@@ -139,7 +139,9 @@ describe('job mappings: layered resolution', () => {
     await call(m, 'POST', `/api/console/jobs/${job.id}/close`);
 
     const stored = await testDb().selectFrom('job_result_lines').selectAll().where('job_id', '=', job.id).executeTakeFirstOrThrow();
-    expect(JSON.parse(stored.barcodes)).toEqual([{ barcode: '7004', source: 'global_mapping' }]);
+    expect(JSON.parse(stored.barcodes)).toEqual([
+      { barcode: '7004', source: 'global_mapping', ruleId: null, convertedCode: '7004', multiplier: 1, effectiveQuantity: 1, warnings: [] },
+    ]);
 
     const globalId = (await testDb().selectFrom('barcode_mappings').select('id').where('barcode_norm', '=', '7004').executeTakeFirstOrThrow()).id;
     await call(await admin(), 'PATCH', `/api/console/mappings/${globalId}`, { sku: 'SKU-CHANGED' });

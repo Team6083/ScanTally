@@ -5,6 +5,8 @@
  * layer that has an answer wins and later layers are never consulted, so a job mapping can
  * override a global one (even pointing it at another SKU). Ambiguity is judged within each layer.
  *
+ * The key resolved here is the converted code (see conversion.ts), not the raw scan.
+ *
  * Callers fetch the candidate rows per layer and whether the key exactly matches a sku_refs row,
  * then pass that data in here; this module only implements the decision rules.
  */
@@ -18,9 +20,12 @@ export interface MappingMatch {
   note: string | null;
 }
 
+/** conversion_empty is decided by the conversion step, never by resolveBarcode(). */
+export type UnknownReasonCode = 'unmapped' | 'ambiguous' | 'conversion_empty';
+
 export type BarcodeResolution =
   | { kind: 'resolved'; sku: string; mappingNote: string | null; source: ResolutionSource }
-  | { kind: 'unknown'; reason: 'unmapped' | 'ambiguous' };
+  | { kind: 'unknown'; reason: UnknownReasonCode };
 
 /** The column to match mappings/grouping against, per the job's normalize_upc_ean switch. */
 export function resolutionMode(normalizeUpcEan: boolean): ResolutionMode {

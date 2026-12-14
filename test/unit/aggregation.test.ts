@@ -1,6 +1,18 @@
 import { describe, expect, it } from 'vitest';
 import { buildSummary, eventCounts, type AggregationEvent } from '../../src/domain/aggregation';
+import { createConverter, type ConversionRule } from '../../src/domain/conversion';
 import type { BarcodeResolution } from '../../src/domain/resolution';
+
+/** A barcode entry with no conversion applied. */
+const plain = (barcode: string, source: 'job_mapping' | 'global_mapping' | 'sku_ref' | null, effectiveQuantity: number) => ({
+  barcode,
+  source,
+  ruleId: null,
+  convertedCode: barcode,
+  multiplier: 1,
+  effectiveQuantity,
+  warnings: [],
+});
 
 function resolverFromMap(map: Record<string, BarcodeResolution>) {
   return (key: string): BarcodeResolution => map[key] ?? { kind: 'unknown', reason: 'unmapped' };
@@ -51,8 +63,8 @@ describe('buildSummary', () => {
         sku: 'SKU-1',
         quantity: 4,
         barcodes: [
-          { barcode: 'other-key', source: 'job_mapping' },
-          { barcode: 'sku-key', source: 'global_mapping' },
+          plain('other-key', 'job_mapping', 1),
+          plain('sku-key', 'global_mapping', 3),
         ],
         unknownReason: null,
       },
@@ -68,7 +80,7 @@ describe('buildSummary', () => {
         location: null,
         sku: null,
         quantity: 1,
-        barcodes: [{ barcode: 'mystery', source: null }],
+        barcodes: [plain('mystery', null, 1)],
         unknownReason: 'unmapped',
       },
     ]);
@@ -130,8 +142,8 @@ describe('buildSummary with SKU resolution off', () => {
       { skuResolution: false },
     );
     expect(lines).toEqual([
-      { lineKey: 'barcode:A', lineType: 'barcode', location: null, sku: null, quantity: 1, barcodes: [{ barcode: 'A', source: null }], unknownReason: null },
-      { lineKey: 'barcode:B', lineType: 'barcode', location: null, sku: null, quantity: 3, barcodes: [{ barcode: 'B', source: null }], unknownReason: null },
+      { lineKey: 'barcode:A', lineType: 'barcode', location: null, sku: null, quantity: 1, barcodes: [plain('A', null, 1)], unknownReason: null },
+      { lineKey: 'barcode:B', lineType: 'barcode', location: null, sku: null, quantity: 3, barcodes: [plain('B', null, 3)], unknownReason: null },
     ]);
   });
 });
@@ -174,5 +186,88 @@ describe('buildSummary with location switching', () => {
   it('keeps the old keys and a null location when switching is off', () => {
     const lines = buildSummary([scan({ id: '1', key: 'a', location: 'LOC-A' })], resolve);
     expect(lines[0]).toMatchObject({ lineKey: 'sku:SKU-1', location: null });
+  });
+});
+
+describe('buildSummary with conversion rules', () => {
+  const rule = (over: Partial<ConversionRule> & Pick<ConversionRule, 'id' | 'pattern'>): ConversionRule => ({
+    position: 1,
+    caseInsensitive: false,
+    codeTemplate: '$1',
+    qtyTemplate: null,
+    enabled: true,
+    ...over,
+  });
+  const am = rule({ id: 'am', pattern: '^am-?(\\d+)(?:#QTY(\\d+))?$', caseInsensitive: true, codeTemplate: 'AM$1', qtyTemplate: '$2' });
+  const convert = createConverter([am], { locationPrefix: 'LOC-', eanMode: false });
+  const resolve = resolverFromMap({ AM1234: { kind: 'resolved', sku: 'SKU-AM', mappingNote: null, source: 'global_mapping' } });
+  const seenByResolver: string[] = [];
+  const spyResolve = (key: string) => {
+    seenByResolver.push(key);
+    return resolve(key);
+  };
+
+  it('groups every spelling into one SKU line and resolves on the converted code', () => {
+    seenByResolver.length = 0;
+    const lines = buildSummary(
+      [scan({ id: '1', key: 'am-1234' }), scan({ id: '2', key: 'AM1234' }), scan({ id: '3', key: 'AM-1234#QTY5' }), scan({ id: '4', key: 'AM-1234#QTY5', quantity: 3 })],
+      spyResolve,
+      { convert },
+    );
+    expect(new Set(seenByResolver)).toEqual(new Set(['AM1234']));
+    expect(lines).toHaveLength(1);
+    expect(lines[0]).toMatchObject({ lineKey: 'sku:SKU-AM', quantity: 1 + 1 + 5 + 15 });
+    expect(lines[0]?.barcodes).toEqual([
+      { barcode: 'AM-1234#QTY5', source: 'global_mapping', ruleId: 'am', convertedCode: 'AM1234', multiplier: 5, effectiveQuantity: 20, warnings: [] },
+      { barcode: 'AM1234', source: 'global_mapping', ruleId: 'am', convertedCode: 'AM1234', multiplier: 1, effectiveQuantity: 1, warnings: [] },
+      { barcode: 'am-1234', source: 'global_mapping', ruleId: 'am', convertedCode: 'AM1234', multiplier: 1, effectiveQuantity: 1, warnings: [] },
+    ]);
+  });
+
+  it('scales corrections by the multiplier too', () => {
+    const lines = buildSummary([scan({ id: '1', key: 'AM-1234#QTY5' }), scan({ id: '2', key: 'AM-1234#QTY5', kind: 'correction', quantity: -1 })], resolve, { convert });
+    expect(lines[0]?.quantity).toBe(0);
+  });
+
+  it('carries the invalid_multiplier warning on the barcode', () => {
+    const lines = buildSummary([scan({ id: '1', key: 'AM-1234#QTY0' })], resolve, { convert });
+    expect(lines[0]?.quantity).toBe(1);
+    expect(lines[0]?.barcodes[0]).toMatchObject({ multiplier: 1, warnings: ['invalid_multiplier'] });
+  });
+
+  it('groups unknown barcodes by converted code', () => {
+    const lines = buildSummary([scan({ id: '1', key: 'am-9' }), scan({ id: '2', key: 'AM9' })], resolve, { convert });
+    expect(lines).toHaveLength(1);
+    expect(lines[0]).toMatchObject({ lineKey: 'unknown:AM9', lineType: 'unknown', unknownReason: 'unmapped', quantity: 2 });
+  });
+
+  it('makes an empty converted code an unknown conversion_empty line without consulting the resolver', () => {
+    const emptyOut = createConverter([rule({ id: 'e', pattern: '^x(\\d+)?$', codeTemplate: '$1' })], { locationPrefix: '', eanMode: false });
+    const never = () => {
+      throw new Error('resolver must not be consulted');
+    };
+    const lines = buildSummary([scan({ id: '1', key: 'x' })], never, { convert: emptyOut });
+    expect(lines[0]).toMatchObject({ lineKey: 'unknown:', lineType: 'unknown', unknownReason: 'conversion_empty' });
+  });
+
+  it('groups barcode lines by converted code when SKU resolution is off', () => {
+    const neverResolve = () => {
+      throw new Error('resolver must not be consulted');
+    };
+    const lines = buildSummary([scan({ id: '1', key: 'am-1234' }), scan({ id: '2', key: 'AM-1234#QTY5', quantity: 2 })], neverResolve, { skuResolution: false, convert });
+    expect(lines).toHaveLength(1);
+    expect(lines[0]).toMatchObject({ lineKey: 'barcode:AM1234', lineType: 'barcode', quantity: 11 });
+  });
+
+  it('keeps location lines apart while converting', () => {
+    const lines = buildSummary(
+      [scan({ id: '1', key: 'am-1234', location: 'LOC-A' }), scan({ id: '2', key: 'AM1234', location: 'LOC-B' })],
+      resolve,
+      { convert, locationSwitching: true },
+    );
+    expect(lines.map((l) => [l.lineKey, l.quantity])).toEqual([
+      ['loc:LOC-A|sku:SKU-AM', 1],
+      ['loc:LOC-B|sku:SKU-AM', 1],
+    ]);
   });
 });

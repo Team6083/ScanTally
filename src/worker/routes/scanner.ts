@@ -6,7 +6,7 @@ import { hashToken } from '../../auth/scannerToken';
 import { getJobByTokenHash } from '../../db/jobs';
 import { getDevice, touchDeviceLastSeen, upsertDeviceOnJoin } from '../../db/jobDevices';
 import { insertScanEvents, lastEventsForDevice, lastNonVoidedScanForDevice, listAllEvents } from '../../db/scanEvents';
-import { computeLiveSummary, type ResolvedSummaryLine } from '../../db/summary';
+import { computeLiveSummary, loadJobConverter, type ResolvedSummaryLine } from '../../db/summary';
 import { getLocationPrefix } from '../../db/settings';
 import { findAlreadyScanned } from '../../domain/duplicates';
 import { createJobMapping, DuplicateJobMappingError, jobMappingsMatchingKeys } from '../../db/jobBarcodeMappings';
@@ -258,14 +258,17 @@ export const scannerRoutes = new Hono<AppBindings>()
     const mode = resolutionMode(job.normalize_upc_ean === 1);
     // One read of the job's events serves both the summary and the duplicate check.
     const allEvents = toInsert.length > 0 ? await listAllEvents(db, job.id) : [];
-    const summary = toInsert.length > 0 ? await computeLiveSummary(db, job, allEvents) : [];
+    // One snapshot of the conversion rules serves the summary and the duplicate check.
+    const convert = await loadJobConverter(db, job);
+    const summary = toInsert.length > 0 ? await computeLiveSummary(db, job, { events: allEvents, convert }) : [];
     const alreadyScanned =
       job.duplicate_warning === 1
         ? findAlreadyScanned(
             allEvents.map((e) => ({
               id: e.id,
               kind: e.kind,
-              key: resolutionKey(mode, e.barcode_norm, e.barcode_ean),
+              // The same barcode written two ways is still one item once converted.
+              key: convert(resolutionKey(mode, e.barcode_norm, e.barcode_ean)).convertedCode,
               late: e.late === 1,
               lateDecision: e.late_decision,
               voidsEventId: e.voids_event_id,
@@ -293,6 +296,7 @@ export const scannerRoutes = new Hono<AppBindings>()
         result: wasInserted ? ('inserted' as const) : ('duplicate' as const),
         late,
         resolution: resolvedLine ? resolutionOf(resolvedLine, key) : null,
+        effectiveQuantity: resolvedLine ? effectiveQuantityOf(resolvedLine, key, entry.row.quantity) : null,
         skuTotal: resolvedLine ? resolvedLine.quantity : null,
         alreadyScanned: alreadyScanned.has(input.id),
       };
@@ -333,6 +337,7 @@ export const scannerRoutes = new Hono<AppBindings>()
         lateDecision: e.late_decision,
         clientScannedAt: e.client_scanned_at,
         resolution: line ? resolutionOf(line, key) : null,
+        effectiveQuantity: line ? effectiveQuantityOf(line, key, e.quantity) : null,
         skuTotal: line ? line.quantity : null,
       };
     });
@@ -389,17 +394,24 @@ export const scannerRoutes = new Hono<AppBindings>()
       .executeTakeFirst();
     if (!scannedHere) throw new AppError(403, 'not_scanned_by_device', 'A scanner can only map barcodes it has scanned in this job');
 
+    // Mappings are keyed by the converted code, so a barcode a rule rewrites is mapped under what it
+    // becomes (the device is not asked). `key` stays the raw scan for the "scanned here" check above.
+    const conversion = (await loadJobConverter(db, job))(key);
+    if (conversion.empty) throw badRequest('conversion_empty', 'A conversion rule rewrites this barcode to nothing');
+    const mappingNorm = conversion.ruleId === null ? barcodeNorm : await checkMappingBarcode(db, conversion.convertedCode);
+    const mappingKey = conversion.ruleId === null ? key : resolutionKey(mode, mappingNorm, toEan13(mappingNorm));
+
     // The scanner may only name the SKU of a barcode the job doesn't know yet: never override a job
     // mapping, a global mapping or a SKU-reference match (members do that from the console).
     const [jobMatches, globalMatches, skuSet] = await Promise.all([
-      jobMappingsMatchingKeys(db, job.id, mode, [key]),
-      mappingsMatchingKeys(db, mode, [key]),
-      existingSkuSet(db, [key]),
+      jobMappingsMatchingKeys(db, job.id, mode, [mappingKey]),
+      mappingsMatchingKeys(db, mode, [mappingKey]),
+      existingSkuSet(db, [mappingKey]),
     ]);
     if (jobMatches.length > 0) {
       throw new AppError(409, 'duplicate_mapping', 'This job already has a mapping for this barcode', { sku: jobMatches[0]!.sku });
     }
-    const current = resolveBarcode({ key, skuRefExists: skuSet.has(key), jobMappingMatches: [], globalMappingMatches: globalMatches });
+    const current = resolveBarcode({ key: mappingKey, skuRefExists: skuSet.has(mappingKey), jobMappingMatches: [], globalMappingMatches: globalMatches });
     if (current.kind === 'resolved') {
       throw new AppError(409, 'already_known', 'This barcode already resolves to a SKU', { sku: current.sku });
     }
@@ -409,7 +421,7 @@ export const scannerRoutes = new Hono<AppBindings>()
     try {
       id = await createJobMapping(c.env.DB, db, {
         jobId: job.id,
-        barcodeNorm,
+        barcodeNorm: mappingNorm,
         sku: body.sku,
         note: null,
         createdBySub: `${SCANNER_ACTOR_PREFIX}${body.deviceId}`,
@@ -510,12 +522,22 @@ function findLine(summary: ResolvedSummaryLine[], job: Pick<JobsTable, 'location
 
 /** Barcode lines carry no SKU or name; the scanner presents them from the job's switch. */
 function resolutionOf(line: ResolvedSummaryLine, key: string) {
-  if (line.lineType === 'barcode') return { sku: null, name: null, unknownReason: null, source: null };
-  return { sku: line.sku, name: line.displayName, unknownReason: line.unknownReason, source: lineSource(line, key) };
+  // Lines group raw keys by what they converted to, and `key` is the raw one, so this always finds it.
+  const b = line.barcodes.find((x) => x.barcode === key);
+  const conversion = {
+    convertedCode: b?.convertedCode ?? key,
+    ruleId: b?.ruleId ?? null,
+    multiplier: b?.multiplier ?? 1,
+    warnings: b?.warnings ?? [],
+  };
+  if (line.lineType === 'barcode') return { sku: null, name: null, unknownReason: null, source: null, ...conversion };
+  return { sku: line.sku, name: line.displayName, unknownReason: line.unknownReason, source: b?.source ?? null, ...conversion };
 }
 
-function lineSource(line: { barcodes: Array<{ barcode: string; source: string | null }> }, key: string): string | null {
-  return line.barcodes.find((b) => b.barcode === key)?.source ?? null;
+/** What this scan added to its line: the entered quantity times the conversion multiplier. */
+function effectiveQuantityOf(line: ResolvedSummaryLine, key: string, quantity: number | null): number | null {
+  if (quantity === null) return null;
+  return quantity * (line.barcodes.find((b) => b.barcode === key)?.multiplier ?? 1);
 }
 
 async function getEventOwnedByDevice(db: Db, jobId: string, eventId: string, deviceId: string) {

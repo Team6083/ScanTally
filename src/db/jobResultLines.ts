@@ -31,6 +31,25 @@ export async function getFrozenLines(db: Db, jobId: string): Promise<JobResultLi
   return db.selectFrom('job_result_lines').selectAll().where('job_id', '=', jobId).orderBy('line_key', 'asc').execute();
 }
 
+type StoredBarcode = Pick<SummaryBarcode, 'barcode' | 'source'> & Partial<SummaryBarcode>;
+
+/**
+ * Rows frozen before conversion rules hold only { barcode, source }: no rule applied, the code is the
+ * barcode and the multiplier 1. Their per-barcode effective quantity is the line quantity when the
+ * line has a single barcode, and null otherwise because the split was never stored.
+ */
+function barcodesFromStored(stored: StoredBarcode[], lineQuantity: number): SummaryBarcode[] {
+  return stored.map((b) => ({
+    barcode: b.barcode,
+    source: b.source,
+    ruleId: b.ruleId ?? null,
+    convertedCode: b.convertedCode ?? b.barcode,
+    multiplier: b.multiplier ?? 1,
+    effectiveQuantity: b.effectiveQuantity !== undefined ? b.effectiveQuantity : stored.length === 1 ? lineQuantity : null,
+    warnings: b.warnings ?? [],
+  }));
+}
+
 export function frozenLineToSummary(row: JobResultLinesTable): ResolvedSummaryLine {
   return {
     lineKey: row.line_key,
@@ -39,7 +58,7 @@ export function frozenLineToSummary(row: JobResultLinesTable): ResolvedSummaryLi
     sku: row.sku,
     displayName: row.display_name ?? '',
     quantity: row.quantity,
-    barcodes: JSON.parse(row.barcodes) as SummaryBarcode[],
+    barcodes: barcodesFromStored(JSON.parse(row.barcodes) as StoredBarcode[], row.quantity),
     unknownReason: row.unknown_reason,
   };
 }
