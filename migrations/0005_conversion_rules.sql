@@ -38,14 +38,8 @@ CREATE TABLE change_log_new (
 INSERT INTO change_log_new (seq, entity_type, entity_id, job_id, change, actor, reason, at)
 SELECT seq, entity_type, entity_id, job_id, change, actor, reason, at FROM change_log;
 
--- AUTOINCREMENT must keep counting from the old high-water mark, even if the newest rows were deleted.
-UPDATE sqlite_sequence
-SET seq = (SELECT seq FROM sqlite_sequence WHERE name = 'change_log')
-WHERE name = 'change_log_new' AND EXISTS (SELECT 1 FROM sqlite_sequence WHERE name = 'change_log');
-
-INSERT INTO sqlite_sequence (name, seq)
-SELECT 'change_log_new', seq FROM sqlite_sequence
-WHERE name = 'change_log' AND NOT EXISTS (SELECT 1 FROM sqlite_sequence WHERE name = 'change_log_new');
+-- Copying the rows with their seq moves AUTOINCREMENT to the old high-water mark: change_log rows are
+-- never deleted, so the newest row is that mark. sqlite_sequence is left alone on purpose (D1 may refuse writes to it).
 
 DROP TABLE change_log;
 
