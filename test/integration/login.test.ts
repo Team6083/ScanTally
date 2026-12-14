@@ -52,6 +52,19 @@ async function me(cookie: string) {
   return res.json<Record<string, unknown>>();
 }
 
+describe('login user directory', () => {
+  it('upserts the user on every login so they can be found by name', async () => {
+    await login('dir-sub', { name: 'First Name', picture: PHOTO });
+    const first = await testDb().selectFrom('users').selectAll().where('sub', '=', 'dir-sub').executeTakeFirst();
+    expect(first).toMatchObject({ name: 'First Name', photo_url: PHOTO });
+
+    await login('dir-sub', { name: 'Second Name', picture: null });
+    const rows = await testDb().selectFrom('users').selectAll().where('sub', '=', 'dir-sub').execute();
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({ name: 'Second Name', photo_url: null });
+  });
+});
+
 describe('login profile photo', () => {
   it('stores the picture claim from the ID token and serves it on /me', async () => {
     const { cookie, row } = await login('pic-sub', { name: 'Pic', picture: PHOTO });

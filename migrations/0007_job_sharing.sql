@@ -12,7 +12,7 @@ CREATE INDEX idx_users_name ON users (name COLLATE NOCASE);
 
 -- Backfill the directory so existing owners have display names. Job creators first, then the
 -- newest live session of each user wins over the name recorded on the job.
-INSERT INTO users (sub, name, photo_url, last_login_at)
+INSERT OR IGNORE INTO users (sub, name, photo_url, last_login_at)
 SELECT created_by_sub, created_by_name, NULL, MAX(created_at)
 FROM jobs
 GROUP BY created_by_sub;
