@@ -1,4 +1,4 @@
-import { apiDelete, apiGet, apiPatch, apiPost, downloadFile } from './client';
+import { apiDelete, apiGet, apiPatch, apiPost, apiPut, downloadFile } from './client';
 import type {
   ChangesResponse,
   CorrectionBody,
@@ -7,7 +7,12 @@ import type {
   JobDeviceRow,
   JobDto,
   JobListItem,
+  GeneralAccess,
+  JobScope,
+  JobSharesResponse,
   JobStatus,
+  ShareLevel,
+  UserProfile,
   JobSummaryResponse,
   PatchJobBody,
 } from './types';
@@ -16,6 +21,7 @@ export interface JobFilters {
   status?: JobStatus;
   archived?: boolean;
   search?: string;
+  scope?: JobScope;
 }
 
 export function listJobs(filters: JobFilters): Promise<{ jobs: JobListItem[] }> {
@@ -23,6 +29,7 @@ export function listJobs(filters: JobFilters): Promise<{ jobs: JobListItem[] }> 
   if (filters.status) params.set('status', filters.status);
   if (filters.archived !== undefined) params.set('archived', String(filters.archived));
   if (filters.search) params.set('search', filters.search);
+  if (filters.scope && filters.scope !== 'all') params.set('scope', filters.scope);
   const qs = params.toString();
   return apiGet(`/api/console/jobs${qs ? `?${qs}` : ''}`);
 }
@@ -100,3 +107,20 @@ export const exportJobSummaryCsv = (jobId: string, jobName: string): Promise<voi
 
 export const exportJobEventsCsv = (jobId: string, jobName: string): Promise<void> =>
   downloadFile(`/api/console/jobs/${jobId}/export/events.csv`, `${jobName}-events.csv`);
+
+export const getJobShares = (jobId: string): Promise<JobSharesResponse> => apiGet(`/api/console/jobs/${jobId}/shares`);
+
+export const putJobShare = (jobId: string, sub: string, level: ShareLevel): Promise<{ ok: true }> =>
+  apiPut(`/api/console/jobs/${jobId}/shares/${encodeURIComponent(sub)}`, { level });
+
+export const deleteJobShare = (jobId: string, sub: string): Promise<{ ok: true }> =>
+  apiDelete(`/api/console/jobs/${jobId}/shares/${encodeURIComponent(sub)}`);
+
+export const putGeneralAccess = (jobId: string, level: GeneralAccess): Promise<{ ok: true }> =>
+  apiPut(`/api/console/jobs/${jobId}/general-access`, { level });
+
+export const transferJob = (jobId: string, sub: string): Promise<{ ok: true }> =>
+  apiPost(`/api/console/jobs/${jobId}/transfer`, { sub });
+
+export const searchUsers = (q: string): Promise<{ users: UserProfile[] }> =>
+  apiGet(`/api/console/users?q=${encodeURIComponent(q)}`);

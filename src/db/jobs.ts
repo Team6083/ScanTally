@@ -4,6 +4,7 @@ import { runBatch } from './batch';
 import { changeLogInsert } from './changeLog';
 import type { JobsTable } from './schema';
 import { encryptToken, generateScannerToken, hashToken } from '../auth/scannerToken';
+import { sharedWithPredicate } from './jobShares';
 import { decodeCursor, encodeCursor } from '../shared/cursor';
 
 export async function getJob(db: Db, id: string): Promise<JobsTable | undefined> {
@@ -18,10 +19,25 @@ export interface JobListFilters {
   status?: 'open' | 'paused' | 'closed';
   archived?: boolean;
   search?: string;
+  /** mine: I own it. shared: reachable through a share or general access, not mine. all: both (every job for admins). */
+  scope?: 'all' | 'mine' | 'shared';
 }
 
-export async function listJobs(db: Db, filters: JobListFilters): Promise<JobsTable[]> {
+export interface JobViewer {
+  sub: string;
+  isAdmin: boolean;
+}
+
+export async function listJobs(db: Db, filters: JobListFilters, viewer: JobViewer): Promise<JobsTable[]> {
   let query = db.selectFrom('jobs').selectAll();
+  const scope = filters.scope ?? 'all';
+  if (scope === 'mine') {
+    query = query.where('owner_sub', '=', viewer.sub);
+  } else if (scope === 'shared') {
+    query = query.where('owner_sub', '!=', viewer.sub).where(sharedWithPredicate(viewer.sub));
+  } else if (!viewer.isAdmin) {
+    query = query.where((eb) => eb.or([eb('owner_sub', '=', viewer.sub), sharedWithPredicate(viewer.sub)]));
+  }
   if (filters.status) query = query.where('status', '=', filters.status);
   query = query.where('archived', '=', filters.archived ? 1 : 0);
   if (filters.search) query = query.where('name', 'like', `%${filters.search}%`);
@@ -99,6 +115,8 @@ export async function createJob(d1: D1Database, db: Db, params: NewJobParams): P
     archived: 0,
     created_by_sub: params.createdBySub,
     created_by_name: params.createdByName,
+    owner_sub: params.createdBySub,
+    general_access: 'off',
     created_at: params.now,
     updated_at: params.now,
     closed_at: null,
@@ -216,6 +234,7 @@ export async function deleteJobCascade(d1: D1Database, db: Db, job: JobsTable, a
     db.deleteFrom('job_devices').where('job_id', '=', job.id).compile(),
     db.deleteFrom('job_result_lines').where('job_id', '=', job.id).compile(),
     db.deleteFrom('job_barcode_mappings').where('job_id', '=', job.id).compile(),
+    db.deleteFrom('job_shares').where('job_id', '=', job.id).compile(),
     db.deleteFrom('jobs').where('id', '=', job.id).compile(),
     db
       .insertInto('job_tombstones')

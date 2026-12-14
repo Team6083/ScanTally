@@ -6,7 +6,8 @@ import { Badge, Button, ButtonGroup, Card, CloseButton, Collapsible, Dialog, Fie
 import { FilterBar } from '@team6083/ui';
 import { LuChevronDown, LuPlus } from 'react-icons/lu';
 
-import type { JobListItem, JobStatus } from '../api/types';
+import type { JobListItem, JobScope, JobStatus } from '../api/types';
+import UserChip from '../components/UserChip';
 import GenericTable, { type Column } from '../components/GenericTable';
 import PageHeader from '../components/PageHeader';
 import ResponsiveButton from '../components/ResponsiveButton';
@@ -21,7 +22,7 @@ function useColumns(): Column<JobListItem>[] {
   return [
     { dataKey: 'name', header: t('console.fields.name'), sortable: true, render: (j) => j.name },
     { dataKey: 'status', header: t('console.fields.status'), sortable: true, render: (j) => <StatusBadge status={j.status} /> },
-    { dataKey: 'createdByName', header: t('console.jobs.columns.createdBy'), render: (j) => j.createdByName },
+    { dataKey: 'owner', header: t('console.jobs.columns.owner'), render: (j) => <UserChip name={j.owner.name} photoUrl={j.owner.photoUrl} /> },
     { dataKey: 'createdAt', header: t('console.jobs.columns.created'), sortable: true, render: (j) => new Date(j.createdAt).toLocaleString() },
     { dataKey: 'updatedAt', header: t('console.jobs.columns.updated'), sortable: true, render: (j) => new Date(j.updatedAt).toLocaleString() },
     { dataKey: 'totalUnits', header: t('console.jobs.columns.totalUnits'), sortable: true, render: (j) => j.totalUnits },
@@ -34,11 +35,12 @@ export default function JobsListPage() {
   const columns = useColumns();
   const [status, setStatus] = useState<JobStatus | ''>('');
   const [archived, setArchived] = useState(false);
+  const [scope, setScope] = useState<JobScope>('all');
   const [search, setSearch] = useState('');
   const [createOpen, setCreateOpen] = useState(false);
   const navigate = useNavigate();
 
-  const { data, isLoading, error } = useJobsList({ status: status || undefined, archived, search: search || undefined });
+  const { data, isLoading, error } = useJobsList({ status: status || undefined, archived, search: search || undefined, scope });
 
   return (
     <>
@@ -52,12 +54,25 @@ export default function JobsListPage() {
       <FilterBar
         mb={4}
         search={{ value: search, onChange: setSearch, placeholder: t('console.jobs.searchPlaceholder') }}
-        activeCount={(status ? 1 : 0) + (archived ? 1 : 0)}
+        activeCount={(status ? 1 : 0) + (archived ? 1 : 0) + (scope !== 'all' ? 1 : 0)}
         onClear={() => {
           setStatus('');
           setArchived(false);
+          setScope('all');
         }}
       >
+        <Field.Root>
+          <Field.Label>{t('console.jobs.scope.label')}</Field.Label>
+          <NativeSelect.Root size="sm">
+            <NativeSelect.Field value={scope} onChange={(e) => setScope(e.target.value as JobScope)}>
+              <option value="all">{t('console.jobs.scope.all')}</option>
+              <option value="mine">{t('console.jobs.scope.mine')}</option>
+              <option value="shared">{t('console.jobs.scope.shared')}</option>
+            </NativeSelect.Field>
+            <NativeSelect.Indicator />
+          </NativeSelect.Root>
+        </Field.Root>
+
         <Field.Root>
           <Field.Label>{t('console.fields.status')}</Field.Label>
           <NativeSelect.Root size="sm">

@@ -10,6 +10,18 @@ ScanTally is an open-source, Cloudflare-hosted web app for barcode-based stockta
 
 - Every scan is stored as an immutable event (barcode, quantity, device, scanner name, timestamp). Totals are computed from events; mistakes are fixed by adding `void` or `correction` events, never by editing.
 - Several devices can work on the same job at once. Each device is identified by a random ID kept in the browser, and admins can revoke a device.
+- **Jobs have an owner and can be shared**, like files in a cloud drive. Access is the higher of the job's **general access** (`off`, all members can view, all members can edit) and a per-user share (**viewer** or **editor**). New jobs are private (`off`); jobs that existed before sharing was introduced became "all members can edit" so nobody lost access. People are picked by name from a directory filled at login, so someone who has never signed in cannot be added yet. Sharing never grants more than the member role: without the role, all access is gone. Opening a job without access returns 404. The external API and the scanner join link are unaffected.
+
+  | | Viewer | Editor | Owner | Admin |
+  |---|---|---|---|---|
+  | Summary, events, CSV exports | yes | yes | yes | yes (all jobs) |
+  | Scanner QR / join link, device management | no | yes | yes | yes |
+  | Rename, pause/resume/close, regenerate link, job mappings (open or paused job) | no | yes | yes | yes |
+  | Manage shares and general access, transfer ownership (the old owner becomes an editor) | no | no | yes | yes |
+  | Archive, unarchive, delete (delete re-checks the session with the IdP) | no | no | yes | yes |
+  | Corrections, re-freeze, late-scan decisions and mappings on closed jobs, promote mappings | no | no | no | yes |
+
+  Admins act as owner on every job. The job list shows every job you can access with its owner and an All / Mine / Shared with me filter.
 - Barcodes are normalized on the way in (control and zero-width characters stripped, whitespace trimmed, optional UPC-A → EAN-13 form per job). SKUs are resolved at read time in layers: the job's own mappings, then the global mappings, then the imported SKU reference list. The first layer with an answer wins, so a job can override a global mapping for itself only. Every barcode in a summary shows which layer resolved it. Unknown or ambiguous barcodes are reported separately.
 - A job's behaviour is a set of **feature switches**, chosen when it is created (the create dialog offers presets and an "Adjust switches" section) and fixed afterwards; only UPC/EAN normalization stays editable until the job is closed. Existing jobs are "Receiving count".
   - **SKU resolution**: on resolves barcodes to SKUs as above; off makes the barcode the item (one result line per barcode with a count, no mappings, no unknown lines).

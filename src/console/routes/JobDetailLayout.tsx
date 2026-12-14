@@ -1,9 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Outlet, useLocation, useNavigate, useParams, Link as RouterLink } from 'react-router-dom';
+import { Navigate, Outlet, useLocation, useNavigate, useParams, Link as RouterLink } from 'react-router-dom';
 
 import { Badge, HStack, IconButton, Menu, Portal, Stack, Tabs } from '@chakra-ui/react';
-import { LuArrowLeft, LuChevronDown, LuDownload } from 'react-icons/lu';
+import { LuArrowLeft, LuChevronDown, LuDownload, LuUsers } from 'react-icons/lu';
 
 import { exportJobEventsCsv, exportJobSummaryCsv } from '../api/jobs';
 import { QueryState } from '../components/QueryState';
@@ -14,13 +14,14 @@ import { useSession } from '../hooks/useSession';
 import PageHeader from '../components/PageHeader';
 import ResponsiveButton from '../components/ResponsiveButton';
 import { Tooltip } from '@team6083/ui';
+import ShareDialog from './job/ShareDialog';
 
 const TABS = [
-  { value: 'qr', labelKey: 'console.job.tabs.qr' },
+  { value: 'qr', labelKey: 'console.job.tabs.qr', editorOnly: true },
   { value: 'summary', labelKey: 'console.job.tabs.summary' },
   { value: 'mappings', labelKey: 'console.job.tabs.mappings' },
   { value: 'events', labelKey: 'console.job.tabs.events' },
-  { value: 'devices', labelKey: 'console.job.tabs.devices' },
+  { value: 'devices', labelKey: 'console.job.tabs.devices', editorOnly: true },
   { value: 'status', labelKey: 'console.job.tabs.status' },
   { value: 'corrections', labelKey: 'console.job.tabs.corrections', closedOnly: true },
 ] as const;
@@ -47,8 +48,15 @@ export default function JobDetailLayout() {
 
   const activeTab = location.pathname.split('/').pop() ?? 'qr';
   const job = data?.job;
+  // Viewers see results only: the scanner QR and device management are for editors and up.
+  const canEdit = job?.myAccess === 'editor' || job?.myAccess === 'owner';
+  const canShare = job?.myAccess === 'owner';
+  const [shareOpen, setShareOpen] = useState(false);
   const tabs = TABS.filter(
-    (tab) => (!('closedOnly' in tab) || job?.status === 'closed') && (tab.value !== 'mappings' || job?.skuResolution !== false),
+    (tab) =>
+      (!('closedOnly' in tab) || job?.status === 'closed') &&
+      (!('editorOnly' in tab) || canEdit) &&
+      (tab.value !== 'mappings' || job?.skuResolution !== false),
   );
 
   // The tab list element, held in state (not a ref) so the effects below re-run whenever the list
@@ -117,6 +125,9 @@ export default function JobDetailLayout() {
             </>)}
 
             actions={(<>
+              {canShare && (
+                <ResponsiveButton size="sm" variant="outline" icon={<LuUsers />} label={t('console.job.share')} onClick={() => setShareOpen(true)} />
+              )}
               <Menu.Root>
                 <Menu.Trigger asChild>
                   <ResponsiveButton size="sm" variant="outline" icon={<LuDownload />} label={t('console.job.export')} trailing={<LuChevronDown />} />
@@ -167,9 +178,13 @@ export default function JobDetailLayout() {
             </Tabs.List>
           </Tabs.Root>
 
+          {!tabs.some((tab) => tab.value === activeTab) && <Navigate to={`/jobs/${jobId}/summary`} replace />}
+
           <Stack gap={6}>
             <Outlet context={{ job, session }} />
           </Stack>
+
+          {canShare && <ShareDialog job={job} mySub={session?.sub} open={shareOpen} onOpenChange={setShareOpen} />}
         </>
       )}
     </QueryState>

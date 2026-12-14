@@ -3,6 +3,7 @@ import type { AppBindings } from '../../app-context';
 import { requireConsoleSession } from '../../consoleAuth';
 import { csrfCheck } from '../../csrf';
 import { jobsRoutes } from './jobs';
+import { usersRoutes } from './users';
 import { mappingsRoutes } from './mappings';
 import { skusRoutes } from './skus';
 import { settingsRoutes } from './settings';
@@ -19,4 +20,5 @@ export const consoleRoutes = new Hono<AppBindings>()
   .route('/skus', skusRoutes)
   .route('/settings', settingsRoutes)
   .route('/me', meRoutes)
+  .route('/users', usersRoutes)
   .route('/part-lookup', partLookupRoutes);

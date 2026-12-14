@@ -20,7 +20,7 @@ import {
 } from '../../../db/conversionRules';
 import { computeImpact, convertedBarcodeHints, resolveGlobally } from '../../../db/conversionPreview';
 import { getLocationPrefix } from '../../../db/settings';
-import { requireJob } from './helpers';
+import { requireJobAccess } from '../../jobAccess';
 import { createConverter, findShadowedRules, validateRule, type ConversionRule, type ConversionWarning, type RuleError } from '../../../domain/conversion';
 import { normalizeBarcode } from '../../../domain/normalization';
 import type { BarcodeResolution } from '../../../domain/resolution';
@@ -237,7 +237,7 @@ export const conversionRulesRoutes = new Hono<AppBindings>()
   .post('/convert', requireRole('member'), async (c) => {
     const db = c.get('db');
     const body = conversionRuleConvertBody.parse(await readJson(c));
-    const job = body.jobId ? await requireJob(db, body.jobId) : null;
+    const job = body.jobId ? (await requireJobAccess(c, body.jobId, 'viewer')).job : null;
     const norms = body.barcodes.flatMap((b) => {
       const n = normalizeBarcode(b);
       return n.ok ? [n.norm] : [];

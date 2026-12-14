@@ -28,8 +28,8 @@ export default function JobMappingsTab() {
   const { job, session } = useJobContext();
   const isAdmin = session?.isAdmin ?? false;
   const closed = job.status === 'closed';
-  // Open/paused jobs: any member may edit. Closed: editing is a correction, admin only, with a reason.
-  const canWrite = closed ? isAdmin : true;
+  // Open/paused jobs: editors may edit. Closed: editing is a correction, admin only, with a reason.
+  const canWrite = closed ? isAdmin : job.myAccess !== 'viewer';
   const { data, isLoading, error } = useJobMappingsList(job.id);
   const [editTarget, setEditTarget] = useState<JobMappingDto | 'new' | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<JobMappingDto | null>(null);

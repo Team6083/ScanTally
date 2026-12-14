@@ -1,6 +1,6 @@
 import { keepPreviousData, useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import * as api from '../api/jobs';
-import type { CorrectionBody, CreateJobBody, PatchJobBody } from '../api/types';
+import type { CorrectionBody, CreateJobBody, GeneralAccess, PatchJobBody, ShareLevel } from '../api/types';
 
 export const useJobsList = (filters: api.JobFilters) =>
   useQuery({ queryKey: ['jobs', filters], queryFn: () => api.listJobs(filters) });
@@ -105,4 +105,33 @@ export function useDeleteJob(jobId: string) {
     mutationFn: (confirmName: string) => api.deleteJob(jobId, confirmName),
     onSuccess: () => void qc.invalidateQueries({ queryKey: ['jobs'] }),
   });
+}
+
+export const useJobShares = (jobId: string, enabled = true) =>
+  useQuery({ queryKey: ['job', jobId, 'shares'], queryFn: () => api.getJobShares(jobId), enabled });
+
+export const useUserSearch = (q: string) =>
+  useQuery({ queryKey: ['users', q], queryFn: () => api.searchUsers(q), enabled: q.trim().length > 0 });
+
+export function useSetShare(jobId: string) {
+  const invalidate = useInvalidateJob(jobId);
+  return useMutation({
+    mutationFn: ({ sub, level }: { sub: string; level: ShareLevel }) => api.putJobShare(jobId, sub, level),
+    onSuccess: invalidate,
+  });
+}
+
+export function useRemoveShare(jobId: string) {
+  const invalidate = useInvalidateJob(jobId);
+  return useMutation({ mutationFn: (sub: string) => api.deleteJobShare(jobId, sub), onSuccess: invalidate });
+}
+
+export function useSetGeneralAccess(jobId: string) {
+  const invalidate = useInvalidateJob(jobId);
+  return useMutation({ mutationFn: (level: GeneralAccess) => api.putGeneralAccess(jobId, level), onSuccess: invalidate });
+}
+
+export function useTransferJob(jobId: string) {
+  const invalidate = useInvalidateJob(jobId);
+  return useMutation({ mutationFn: (sub: string) => api.transferJob(jobId, sub), onSuccess: invalidate });
 }

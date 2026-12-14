@@ -17,6 +17,7 @@ import { bytesToBase64Url } from '../../auth/base64';
 import { decryptJwe, encryptJwe } from '../../auth/sessionJwe';
 import { createSessionCookie, readSessionCookie } from '../../auth/sessionCookie';
 import { decryptToken, encryptToken } from '../../auth/scannerToken';
+import { upsertUser } from '../../db/users';
 import { deleteSession, getSession, insertSession } from '../../db/sessions';
 import { CSRF_COOKIE, SESSION_COOKIE, clearSessionCookies } from '../consoleAuth';
 import { assertLogoutCsrf } from '../csrf';
@@ -119,6 +120,7 @@ export const authRoutes = new Hono<AppBindings>()
       refresh_expires_at: tokens.refreshExpiresAt,
       refresh_lock_until: null,
     });
+    await upsertUser(c.get('db'), { sub: identity.sub, name: identity.name, photoUrl: identity.photoUrl ?? null, now });
 
     setCookie(c, SESSION_COOKIE, cookieValue, {
       httpOnly: true,

@@ -22,7 +22,9 @@ import { useJobContext } from './useJobContext';
 
 export default function StatusTab() {
   const { t } = useTranslation();
-  const { job, session } = useJobContext();
+  const { job } = useJobContext();
+  const canEdit = job.myAccess !== 'viewer';
+  const isOwner = job.myAccess === 'owner';
   const navigate = useNavigate();
   const pause = usePauseJob(job.id);
   const resume = useResumeJob(job.id);
@@ -39,7 +41,9 @@ export default function StatusTab() {
     <Stack gap={2}>
       <TitleBar title={t('console.statusTab.statusHeading')} level={3} />
 
-      <ButtonGroup size="sm">
+      {!canEdit && <Text fontSize="sm" color="fg.muted">{t('console.statusTab.viewerOnly')}</Text>}
+
+      {canEdit && <ButtonGroup size="sm">
         {job.status === 'open' && (
           <Button loading={pause.isPending} onClick={() => pause.mutate()}>
             {t('console.statusTab.pause')}
@@ -55,7 +59,7 @@ export default function StatusTab() {
             {t('console.statusTab.closeJob')}
           </Button>
         )}
-      </ButtonGroup>
+      </ButtonGroup>}
 
       <ConfirmDialog
         open={closeConfirmOpen}
@@ -107,7 +111,7 @@ export default function StatusTab() {
       <Stack gap={1}>
         <Switch.Root
           checked={job.normalizeUpcEan}
-          disabled={job.status === 'closed' || patch.isPending}
+          disabled={!canEdit || job.status === 'closed' || patch.isPending}
           onCheckedChange={(d) => patch.mutate({ normalizeUpcEan: d.checked })}
         >
           <Switch.HiddenInput />
@@ -123,7 +127,7 @@ export default function StatusTab() {
       </Stack>
     </Stack>
 
-    {session?.isAdmin && (
+    {isOwner && (
       <Stack gap={2}>
         <TitleBar title={t('console.statusTab.archiveHeading')} level={3} />
 
@@ -135,7 +139,7 @@ export default function StatusTab() {
       </Stack>
     )}
 
-    {session?.isAdmin && (<>
+    {isOwner && (<>
       <Card.Root size="sm" borderWidth="1px" borderColor="border.error">
         <Card.Header>
           <Card.Title color="fg.error">{t('console.statusTab.dangerZone')}</Card.Title>
