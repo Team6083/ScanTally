@@ -6,6 +6,8 @@
 import type { z } from 'zod';
 import type { ScanEventsTable, JobDevicesTable, ChangeLogTable, SkuRefsTable } from '../../db/schema';
 import type { ResolvedSummaryLine } from '../../db/summary';
+import type { EventConversion, ImpactReport } from '../../db/conversionPreview';
+import type { RuleError } from '../../domain/conversion';
 import type {
   MappingCsvDiffRow,
   SkuCsvDiffRow,
@@ -17,6 +19,14 @@ import type {
   mappingCreateBody,
   mappingUpdateBody,
   settingsBody,
+  conversionRuleCreateBody,
+  conversionRulePatchBody,
+  conversionRuleReorderBody,
+  conversionRuleTestBody,
+  conversionRuleImpactBody,
+  conversionRuleConvertBody,
+  conversionRuleImportBody,
+  draftConversionRule,
 } from '../../shared/schemas/console';
 
 export type JobStatus = 'open' | 'paused' | 'closed';
@@ -144,7 +154,7 @@ export interface ChangesResponse {
 }
 
 export interface EventsPageResponse {
-  events: ScanEventRow[];
+  events: (ScanEventRow & EventConversion)[];
   nextCursor: string | null;
 }
 
@@ -163,4 +173,64 @@ export type SettingsBody = z.infer<typeof settingsBody>;
 
 export interface ApiErrorBody {
   error: { code: string; message: string; details?: Record<string, unknown> };
+}
+
+// --- Conversion rules ---------------------------------------------------------------------------
+
+export interface ConversionRuleDto {
+  id: string;
+  position: number;
+  name: string;
+  pattern: string;
+  caseInsensitive: boolean;
+  codeTemplate: string;
+  qtyTemplate: string | null;
+  enabled: boolean;
+  createdBySub: string;
+  updatedBySub: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export type ConversionRuleCreateBody = z.input<typeof conversionRuleCreateBody>;
+export type ConversionRulePatchBody = z.input<typeof conversionRulePatchBody>;
+export type ConversionRuleReorderBody = z.input<typeof conversionRuleReorderBody>;
+export type DraftConversionRule = z.input<typeof draftConversionRule>;
+export type ConversionRuleTestBody = z.input<typeof conversionRuleTestBody>;
+export type ConversionRuleImpactBody = z.input<typeof conversionRuleImpactBody>;
+export type ConversionRuleConvertBody = z.input<typeof conversionRuleConvertBody>;
+export type ConversionRuleImportBody = z.input<typeof conversionRuleImportBody>;
+
+/** 400 `invalid_rule` carries `details.errors` in this shape (index is set for a rule within a list). */
+export interface InvalidRuleDetails {
+  errors: { index?: number; id?: string; errors: RuleError[] }[];
+}
+
+export interface ConversionOutcome {
+  convertedCode: string;
+  ruleId: string | null;
+  multiplier: number;
+  warnings: 'invalid_multiplier'[];
+  sku: string | null;
+  unknownReason: 'unmapped' | 'ambiguous' | 'conversion_empty' | null;
+  source: 'job_mapping' | 'global_mapping' | 'sku_ref' | null;
+}
+
+export interface ConversionTestResult {
+  input: string;
+  /** null with `error` set when the sample is not a valid barcode. */
+  normalized: string | null;
+  error: 'empty' | 'too_long' | null;
+  result: ConversionOutcome | null;
+  /** The result for a job that treats UPC-A and EAN-13 as one; null when it equals `result`. */
+  eanResult: ConversionOutcome | null;
+  shadowed: { ruleId: string; shadowedBy: string }[];
+}
+
+export type ConversionImpactResponse = ImpactReport;
+
+export interface ConversionImportPreview {
+  valid: boolean;
+  rules: (ConversionRuleCreateBody & { index: number; errors: RuleError[] })[];
+  counts: { current: number; incoming: number; invalid: number };
 }

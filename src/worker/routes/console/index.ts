@@ -8,12 +8,14 @@ import { skusRoutes } from './skus';
 import { settingsRoutes } from './settings';
 import { meRoutes } from './me';
 import { partLookupRoutes } from './partLookup';
+import { conversionRulesRoutes } from './conversionRules';
 
 export const consoleRoutes = new Hono<AppBindings>()
   .use('*', requireConsoleSession)
   .use('*', csrfCheck)
   .route('/jobs', jobsRoutes)
   .route('/mappings', mappingsRoutes)
+  .route('/conversion-rules', conversionRulesRoutes)
   .route('/skus', skusRoutes)
   .route('/settings', settingsRoutes)
   .route('/me', meRoutes)

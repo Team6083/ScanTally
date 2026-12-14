@@ -70,3 +70,53 @@ export function insertConversionRuleQuery(db: Db, r: NewConversionRule): Compile
 export function touchOpenJobsBatchQueries(db: Db, now: string): CompiledQuery[] {
   return [db.updateTable('jobs').set({ updated_at: now }).where('status', '!=', 'closed').compile()];
 }
+
+export async function listGlobalRuleRows(db: Db): Promise<ConversionRulesTable[]> {
+  return db.selectFrom('conversion_rules').selectAll().where('job_id', 'is', null).orderBy('position', 'asc').orderBy('id', 'asc').execute();
+}
+
+export async function getGlobalRuleRow(db: Db, id: string): Promise<ConversionRulesTable | undefined> {
+  return db.selectFrom('conversion_rules').selectAll().where('id', '=', id).where('job_id', 'is', null).executeTakeFirst();
+}
+
+export interface RuleChanges {
+  name?: string;
+  pattern?: string;
+  caseInsensitive?: boolean;
+  codeTemplate?: string;
+  qtyTemplate?: string | null;
+  enabled?: boolean;
+}
+
+export function updateConversionRuleQuery(db: Db, id: string, c: RuleChanges, actor: string, now: string): CompiledQuery {
+  const set: Partial<ConversionRulesTable> = { updated_by_sub: actor, updated_at: now };
+  if (c.name !== undefined) set.name = c.name;
+  if (c.pattern !== undefined) set.pattern = c.pattern;
+  if (c.caseInsensitive !== undefined) set.case_insensitive = c.caseInsensitive ? 1 : 0;
+  if (c.codeTemplate !== undefined) set.code_template = c.codeTemplate;
+  if (c.qtyTemplate !== undefined) set.qty_template = c.qtyTemplate;
+  if (c.enabled !== undefined) set.enabled = c.enabled ? 1 : 0;
+  return db.updateTable('conversion_rules').set(set).where('id', '=', id).where('job_id', 'is', null).compile();
+}
+
+export function setRulePositionQuery(db: Db, id: string, position: number, actor: string, now: string): CompiledQuery {
+  return db
+    .updateTable('conversion_rules')
+    .set({ position, updated_by_sub: actor, updated_at: now })
+    .where('id', '=', id)
+    .where('job_id', 'is', null)
+    .compile();
+}
+
+export function deleteConversionRuleQuery(db: Db, id: string): CompiledQuery {
+  return db.deleteFrom('conversion_rules').where('id', '=', id).where('job_id', 'is', null).compile();
+}
+
+export function deleteAllGlobalRulesQuery(db: Db): CompiledQuery {
+  return db.deleteFrom('conversion_rules').where('job_id', 'is', null).compile();
+}
+
+export async function nextRulePosition(db: Db): Promise<number> {
+  const row = await db.selectFrom('conversion_rules').select((eb) => eb.fn.max('position').as('max')).where('job_id', 'is', null).executeTakeFirst();
+  return (row?.max ?? 0) + 1;
+}

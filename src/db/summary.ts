@@ -22,7 +22,7 @@ export interface ResolvedSummaryLine extends SummaryLine {
   displayName: string;
 }
 
-function groupByKey(
+export function groupByKey(
   rows: Array<{ barcode_norm: string; barcode_ean: string; sku: string; note: string | null }>,
   mode: 'norm' | 'ean',
 ): Map<string, MappingMatch[]> {
