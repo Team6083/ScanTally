@@ -7,7 +7,8 @@ import { LuArrowUpToLine, LuDownload, LuLink, LuPencil, LuPlus, LuTrash2, LuUplo
 
 import { ApiError } from '../../api/client';
 import { exportJobMappingsCsv, importJobMappings } from '../../api/jobMappings';
-import type { ConflictResolution, JobMappingDto, MappingCsvDiffRow, PromoteConflict } from '../../api/types';
+import type { ConflictResolution, JobMappingDto, MappingPreviewRow, PromoteConflict } from '../../api/types';
+import ConversionHint from '../../components/ConversionHint';
 import { QueryState } from '../../components/QueryState';
 import ResponsiveButton from '../../components/ResponsiveButton';
 import {
@@ -18,6 +19,7 @@ import {
   usePromoteJobMappings,
   useUpdateJobMapping,
 } from '../../hooks/useJobMappings';
+import { useConvertedBarcode } from '../../hooks/useConversionRules';
 import i18next from '../../i18n';
 import { useJobContext } from './useJobContext';
 
@@ -176,14 +178,27 @@ function JobMappingEditDialog({
   onClose: () => void;
 }) {
   const { t } = useTranslation();
-  const isNew = target === 'new';
-  const [barcode, setBarcode] = useState(isNew ? '' : target.barcodeNorm);
-  const [sku, setSku] = useState(isNew ? '' : target.sku);
-  const [note, setNote] = useState(isNew ? '' : (target.note ?? ''));
+  const existing = target === 'new' ? null : target;
+  // "Use X" on a hint turns an edit into creating the mapping for the converted code.
+  const [isNew, setIsNew] = useState(existing === null);
+  const [barcode, setBarcode] = useState(existing?.barcodeNorm ?? '');
+  const [sku, setSku] = useState(existing?.sku ?? '');
+  const [note, setNote] = useState(existing?.note ?? '');
   const [reason, setReason] = useState('');
+  /** The converted code a rule rewrote the barcode to, reported by the save that just succeeded. */
+  const [savedHint, setSavedHint] = useState<string | null>(null);
   const create = useCreateJobMapping(jobId);
   const update = useUpdateJobMapping(jobId);
   const reasonOk = !closed || reason.trim().length > 0;
+  const liveHint = useConvertedBarcode(barcode, jobId);
+  const applyConverted = (code: string) => {
+    setBarcode(code);
+    setIsNew(true);
+    setSavedHint(null);
+    create.reset();
+    update.reset();
+  };
+  const saved = (res: { convertedBarcode: string | null }) => (res.convertedBarcode === null ? onClose() : setSavedHint(res.convertedBarcode));
 
   return (
     <Dialog.Root open onOpenChange={(d) => !d.open && onClose()}>
@@ -196,7 +211,7 @@ function JobMappingEditDialog({
             </Dialog.Header>
             <Dialog.Body>
               <Stack gap={3}>
-                <Field.Root required disabled={!isNew}>
+                <Field.Root required disabled={!isNew || savedHint !== null}>
                   <Field.Label>
                     {t('console.fields.barcode')} <Field.RequiredIndicator />
                   </Field.Label>
@@ -213,34 +228,41 @@ function JobMappingEditDialog({
                   <Input value={note} onChange={(e) => setNote(e.target.value)} />
                 </Field.Root>
                 {closed && <ReasonField value={reason} onChange={setReason} />}
+                {savedHint !== null ? (
+                  <ConversionHint saved code={savedHint} onUse={() => applyConverted(savedHint)} />
+                ) : (
+                  liveHint !== null && <ConversionHint code={liveHint} onUse={() => applyConverted(liveHint)} />
+                )}
                 <ErrorText error={create.error ?? update.error} />
               </Stack>
             </Dialog.Body>
             <Dialog.Footer>
               <ButtonGroup size="sm">
                 <Button variant="outline" onClick={onClose}>
-                  {t('common.cancel')}
+                  {savedHint !== null ? t('common.close') : t('common.cancel')}
                 </Button>
-                <Button
-                  loading={create.isPending || update.isPending}
-                  disabled={barcode.trim().length === 0 || sku.trim().length === 0 || !reasonOk}
-                  onClick={() => {
-                    const reasonValue = closed ? reason.trim() : undefined;
-                    if (isNew) {
-                      create.mutate(
-                        { barcode: barcode.trim(), sku: sku.trim(), note: note.trim() || undefined, reason: reasonValue },
-                        { onSuccess: onClose },
-                      );
-                    } else {
-                      update.mutate(
-                        { id: target.id, body: { sku: sku.trim(), note: note.trim() || null, reason: reasonValue } },
-                        { onSuccess: onClose },
-                      );
-                    }
-                  }}
-                >
-                  {t('common.save')}
-                </Button>
+                {savedHint === null && (
+                  <Button
+                    loading={create.isPending || update.isPending}
+                    disabled={barcode.trim().length === 0 || sku.trim().length === 0 || !reasonOk}
+                    onClick={() => {
+                      const reasonValue = closed ? reason.trim() : undefined;
+                      if (isNew) {
+                        create.mutate(
+                          { barcode: barcode.trim(), sku: sku.trim(), note: note.trim() || undefined, reason: reasonValue },
+                          { onSuccess: saved },
+                        );
+                      } else if (existing) {
+                        update.mutate(
+                          { id: existing.id, body: { sku: sku.trim(), note: note.trim() || null, reason: reasonValue } },
+                          { onSuccess: saved },
+                        );
+                      }
+                    }}
+                  >
+                    {t('common.save')}
+                  </Button>
+                )}
               </ButtonGroup>
             </Dialog.Footer>
             <Dialog.CloseTrigger asChild>
@@ -323,7 +345,7 @@ function JobMappingsImportDialog({
   const { t } = useTranslation();
   const fileRef = useRef<HTMLInputElement>(null);
   const [csvText, setCsvText] = useState<string | null>(null);
-  const [diff, setDiff] = useState<MappingCsvDiffRow[] | null>(null);
+  const [diff, setDiff] = useState<MappingPreviewRow[] | null>(null);
   const [previewing, setPreviewing] = useState(false);
   const [previewError, setPreviewError] = useState<string | null>(null);
   const [reason, setReason] = useState('');
@@ -418,11 +440,11 @@ function JobMappingsImportDialog({
   );
 }
 
-function JobDiffTable({ diff }: { diff: MappingCsvDiffRow[] }) {
+function JobDiffTable({ diff }: { diff: MappingPreviewRow[] }) {
   const { t } = useTranslation();
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(10);
-  const diffColumns: DataColumn<MappingCsvDiffRow>[] = [
+  const diffColumns: DataColumn<MappingPreviewRow>[] = [
     { key: 'row', header: t('console.fields.row'), numeric: true, cell: (r) => r.rowNumber },
     {
       key: 'status',
@@ -442,11 +464,12 @@ function JobDiffTable({ diff }: { diff: MappingCsvDiffRow[] }) {
         <Text fontSize="xs" color="fg.muted">
           {r.status === 'change' && t('console.csv.wasSku', { sku: r.previousSku })}
           {r.status === 'rejected' && r.reason}
+          {r.convertedBarcode && <Text as="span" display="block">{t('console.convertHint.previewMarker', { code: r.convertedBarcode })}</Text>}
         </Text>
       ),
     },
   ];
-  const count = (s: MappingCsvDiffRow['status']) => diff.filter((r) => r.status === s).length;
+  const count = (s: MappingPreviewRow['status']) => diff.filter((r) => r.status === s).length;
   return (
     <Stack gap={3}>
       <HStack>

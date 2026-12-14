@@ -5,11 +5,12 @@ import { Badge, Box, Button, ButtonGroup, CloseButton, Dialog, Field, Heading, H
 import { DataTable, EmptyState, TitleBar, type DataColumn } from '@team6083/ui';
 
 import type { ResolvedSummaryLine } from '../../../db/summary';
-import type { PartMatch, ResolutionSource, ScanEventRow } from '../../api/types';
+import type { PartMatch, ScanEventRow } from '../../api/types';
 import { QueryState } from '../../components/QueryState';
 import { useCreateJobMapping } from '../../hooks/useJobMappings';
 import { useApplyLateDecisions, useJobSummary } from '../../hooks/useJobs';
 import { usePartLookup } from '../../hooks/usePartLookup';
+import { BarcodeContributions } from './BarcodeContributions';
 import { useJobContext } from './useJobContext';
 import { LuScanBarcode, LuScanSearch } from 'react-icons/lu';
 
@@ -17,11 +18,11 @@ import { LuScanBarcode, LuScanSearch } from 'react-icons/lu';
 const SKU_MAX = 100;
 const NOTE_MAX = 500;
 
-const SOURCE_COLOR: Record<ResolutionSource, string> = {
-  job_mapping: 'purple',
-  global_mapping: 'blue',
-  sku_ref: 'gray',
-};
+/** The raw barcodes of a line (several can convert to the same code). */
+const rawBarcodes = (l: ResolvedSummaryLine) => l.barcodes.map((b) => b.barcode).join(', ');
+
+/** The code resolution ran on; the barcodes of one unknown line all share it. */
+const convertedCodeOf = (l: ResolvedSummaryLine) => l.barcodes[0]?.convertedCode ?? '';
 
 export default function SummaryTab() {
   const { t } = useTranslation();
@@ -34,7 +35,8 @@ export default function SummaryTab() {
 
   // SKU resolution off: the barcode is the item, so there is no SKU, name or unknown section.
   const barcodeColumns: DataColumn<ResolvedSummaryLine>[] = [
-    { key: 'barcode', header: t('console.fields.barcode'), priority: 'primary', cell: (l) => l.barcodes[0]?.barcode ?? '' },
+    { key: 'barcode', header: t('console.fields.barcode'), priority: 'primary', cell: (l) => rawBarcodes(l) },
+    { key: 'conversion', header: t('console.summary.conversion'), cell: (l) => <BarcodeContributions barcodes={l.barcodes} /> },
     ...locationColumns,
     { key: 'quantity', header: t('console.fields.quantity'), numeric: true, cell: (l) => l.quantity },
   ];
@@ -45,27 +47,18 @@ export default function SummaryTab() {
     { key: 'displayName', header: t('console.fields.name'), cell: (l) => l.displayName },
     { key: 'quantity', header: t('console.fields.quantity'), cell: (l) => l.quantity },
     {
-      key: 'barcodes', header: t('console.summary.barcodes'), cell: (l) => (<>
-        <HStack gap={2} wrap="wrap">
-          {l.barcodes.map((b) => (
-            <HStack key={b.barcode} gap={1}>
-              <Text fontSize="xs" color="fg.muted">
-                {b.barcode}
-              </Text>
-              {b.source && (
-                <Badge size="xs" colorPalette={SOURCE_COLOR[b.source]}>
-                  {t(`console.summary.source.${b.source}`)}
-                </Badge>
-              )}
-            </HStack>
-          ))}
-        </HStack>
-      </>)
+      key: 'barcodes', header: t('console.summary.barcodes'), cell: (l) => <BarcodeContributions barcodes={l.barcodes} withRaw />,
     },
   ];
 
   const unknownColumns: DataColumn<ResolvedSummaryLine>[] = [
-    { key: 'barcode', header: t('console.fields.barcode'), priority: 'primary', cell: (l) => l.barcodes[0]?.barcode ?? '' },
+    { key: 'barcode', header: t('console.fields.barcode'), priority: 'primary', cell: (l) => rawBarcodes(l) },
+    {
+      key: 'convertedCode',
+      header: t('console.summary.convertedCode'),
+      cell: (l) => convertedCodeOf(l) || <Text as="span" color="fg.muted">{t('console.summary.noConvertedCode')}</Text>,
+    },
+    { key: 'conversion', header: t('console.summary.conversion'), cell: (l) => <BarcodeContributions barcodes={l.barcodes} showCode={false} /> },
     ...locationColumns,
     {
       key: 'reason',
@@ -212,14 +205,16 @@ function UnknownAction({ line, jobId, closed, isAdmin }: { line: ResolvedSummary
   const { t } = useTranslation();
   const { session } = useJobContext();
   const [open, setOpen] = useState(false);
-  const barcode = line.barcodes[0]?.barcode ?? '';
+  // Mappings match converted codes, so the mapping is for the code the rules produced, not the raw scan.
+  const barcode = convertedCodeOf(line);
   const [sku, setSku] = useState('');
   const [note, setNote] = useState('');
   const [reason, setReason] = useState('');
   const [alsoGlobal, setAlsoGlobal] = useState(false);
   const createMapping = useCreateJobMapping(jobId);
   // Closed jobs are final: changing their mappings is an admin correction and needs a reason.
-  const canMap = !closed || isAdmin;
+  // A rule that left no code at all (conversion_empty) has nothing to map.
+  const canMap = (!closed || isAdmin) && barcode !== '';
 
   return (
     <>
