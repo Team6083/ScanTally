@@ -30,6 +30,26 @@ import type {
 } from '../../shared/schemas/console';
 
 export type JobStatus = 'open' | 'paused' | 'closed';
+export type AccessLevel = 'viewer' | 'editor' | 'owner';
+export type GeneralAccess = 'off' | 'view' | 'edit';
+export type ShareLevel = 'viewer' | 'editor';
+export type JobScope = 'all' | 'mine' | 'shared';
+
+export interface UserProfile {
+  sub: string;
+  name: string;
+  photoUrl: string | null;
+}
+
+export interface JobShareRow extends UserProfile {
+  level: ShareLevel;
+  createdAt: string;
+}
+
+export interface JobSharesResponse {
+  generalAccess: GeneralAccess;
+  shares: JobShareRow[];
+}
 
 export interface JobDto {
   id: string;
@@ -44,6 +64,10 @@ export interface JobDto {
   archived: boolean;
   createdBySub: string;
   createdByName: string;
+  owner: UserProfile;
+  generalAccess: GeneralAccess;
+  /** The signed-in user's level on this job (admins are always owner). */
+  myAccess: AccessLevel;
   createdAt: string;
   updatedAt: string;
   closedAt: string | null;

@@ -69,7 +69,7 @@ export default function SummaryTab() {
     {
       key: 'actions',
       header: '',
-      cell: (l) => <UnknownAction line={l} jobId={job.id} closed={job.status === 'closed'} isAdmin={session?.isAdmin ?? false} />,
+      cell: (l) => <UnknownAction line={l} jobId={job.id} closed={job.status === 'closed'} isAdmin={session?.isAdmin ?? false} canEdit={job.myAccess !== 'viewer'} />,
     },
   ];
 
@@ -128,7 +128,7 @@ export default function SummaryTab() {
           </Box>
           </>)}
 
-          <LateEventsPanel jobId={job.id} events={data.lateEvents} />
+          <LateEventsPanel jobId={job.id} events={data.lateEvents} canDecide={job.myAccess !== 'viewer' && (job.status !== 'closed' || (session?.isAdmin ?? false))} />
         </>
       )}
     </QueryState>
@@ -201,7 +201,7 @@ function PartLookupPanel({ barcode, onUse }: { barcode: string; onUse: (match: P
   );
 }
 
-function UnknownAction({ line, jobId, closed, isAdmin }: { line: ResolvedSummaryLine; jobId: string; closed: boolean; isAdmin: boolean }) {
+function UnknownAction({ line, jobId, closed, isAdmin, canEdit }: { line: ResolvedSummaryLine; jobId: string; closed: boolean; isAdmin: boolean; canEdit: boolean }) {
   const { t } = useTranslation();
   const { session } = useJobContext();
   const [open, setOpen] = useState(false);
@@ -214,7 +214,7 @@ function UnknownAction({ line, jobId, closed, isAdmin }: { line: ResolvedSummary
   const createMapping = useCreateJobMapping(jobId);
   // Closed jobs are final: changing their mappings is an admin correction and needs a reason.
   // A rule that left no code at all (conversion_empty) has nothing to map.
-  const canMap = (!closed || isAdmin) && barcode !== '';
+  const canMap = canEdit && (!closed || isAdmin) && barcode !== '';
 
   return (
     <>
@@ -319,7 +319,7 @@ function UnknownAction({ line, jobId, closed, isAdmin }: { line: ResolvedSummary
   );
 }
 
-function LateEventsPanel({ jobId, events }: { jobId: string; events: ScanEventRow[] }) {
+function LateEventsPanel({ jobId, events, canDecide }: { jobId: string; events: ScanEventRow[]; canDecide: boolean }) {
   const { t } = useTranslation();
   const applyDecisions = useApplyLateDecisions(jobId);
 
@@ -330,10 +330,10 @@ function LateEventsPanel({ jobId, events }: { jobId: string; events: ScanEventRo
     { key: 'kind', header: t('console.fields.kind'), cell: (e) => t(`console.events.kind.${e.kind}`) },
     { key: 'scanner', header: t('console.fields.scanner'), cell: (e) => e.scanner_name ?? '—' },
     { key: 'received', header: t('console.summary.late.received'), cell: (e) => new Date(e.server_received_at).toLocaleString() },
-    {
+    ...(canDecide ? [{
       key: 'actions',
       header: '',
-      cell: (e) => (
+      cell: (e: ScanEventRow) => (
         <ButtonGroup size="xs">
           <Button colorPalette="green" variant="ghost" onClick={() => applyDecisions.mutate({ eventIds: [e.id], decision: 'accepted' })}>
             {t('console.summary.late.accept')}
@@ -343,14 +343,14 @@ function LateEventsPanel({ jobId, events }: { jobId: string; events: ScanEventRo
           </Button>
         </ButtonGroup>
       ),
-    },
+    }] : []),
   ];
 
   return (
     <Box>
       <HStack justify="space-between" mb={3}>
         <Heading size="sm">{t('console.summary.late.title', { count: events.length })}</Heading>
-        <ButtonGroup size="xs">
+        {canDecide && <ButtonGroup size="xs">
           <Button
             colorPalette="green"
             loading={applyDecisions.isPending}
@@ -366,7 +366,7 @@ function LateEventsPanel({ jobId, events }: { jobId: string; events: ScanEventRo
           >
             {t('console.summary.late.rejectAll')}
           </Button>
-        </ButtonGroup>
+        </ButtonGroup>}
       </HStack>
       <DataTable
         rows={events}
