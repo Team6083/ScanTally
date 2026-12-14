@@ -121,6 +121,11 @@ export default function RulesTable({ rules, isAdmin, busy, onReorder, onToggle, 
                 {rule.caseInsensitive && (
                   <Badge title={t('console.conversionRules.caseInsensitiveHint')}>{t('console.conversionRules.caseInsensitiveFlag')}</Badge>
                 )}
+                {rule.outputCase !== 'none' && (
+                  <Badge ml={1} title={t(`console.conversionRules.outputCaseHint.${rule.outputCase}`)}>
+                    {t(`console.conversionRules.outputCaseBadge.${rule.outputCase}`)}
+                  </Badge>
+                )}
               </Table.Cell>
               <Table.Cell>
                 <Code wordBreak="break-all">{rule.codeTemplate}</Code>

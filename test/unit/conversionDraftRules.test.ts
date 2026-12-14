@@ -27,6 +27,7 @@ const rule = (id: string, over: Partial<ConversionRuleDto> = {}): ConversionRule
   caseInsensitive: false,
   codeTemplate: '$1',
   qtyTemplate: null,
+  outputCase: 'none',
   enabled: true,
   createdBySub: 's',
   updatedBySub: 's',
@@ -85,6 +86,15 @@ describe('tested since the last change', () => {
     expect(needsTest(original, { ...draft, caseInsensitive: true })).toBe(true);
     expect(needsTest(original, { ...draft, codeTemplate: '$0' })).toBe(true);
     expect(needsTest(original, { ...draft, qtyTemplate: '$1' })).toBe(true);
+    expect(needsTest(original, { ...draft, outputCase: 'upper' })).toBe(true);
+    expect(needsTest(original, { ...draft, outputCase: 'none' })).toBe(false);
+  });
+
+  it('puts outputCase in the matching key and the patch', () => {
+    expect(matchingKey({ ...draft, outputCase: 'upper' })).not.toBe(matchingKey(draft));
+    expect(matchingKey({ ...draft, outputCase: undefined })).toBe(matchingKey(draft));
+    expect(patchFor(original, { ...draft, outputCase: 'lower' })).toEqual({ outputCase: 'lower' });
+    expect(patchFor(original, draft)).toEqual({});
   });
 
   it('treats an empty quantity template as none', () => {

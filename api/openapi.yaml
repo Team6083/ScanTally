@@ -364,6 +364,14 @@ components:
             - "null"
           description: Template for the quantity multiplier (integer 1-9999); null or
             empty result means 1
+        outputCase:
+          type: string
+          enum:
+            - none
+            - upper
+            - lower
+          description: "Case forced on the converted code when the rule matches: none
+            keeps the case the scan gave the template"
         enabled:
           type: boolean
         position:
@@ -379,6 +387,7 @@ components:
         - caseInsensitive
         - codeTemplate
         - qtyTemplate
+        - outputCase
         - enabled
         - position
         - updatedAt

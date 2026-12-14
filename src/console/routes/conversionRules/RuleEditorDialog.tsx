@@ -1,9 +1,9 @@
 import { useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Button, ButtonGroup, CloseButton, Dialog, Field, Input, Portal, Separator, Stack, Switch, Text } from '@chakra-ui/react';
+import { Button, ButtonGroup, CloseButton, Dialog, Field, Input, NativeSelect, Portal, Separator, Stack, Switch, Text } from '@chakra-ui/react';
 
 import { ApiError } from '../../api/client';
-import type { RuleError } from '../../../domain/conversion';
+import type { OutputCase, RuleError } from '../../../domain/conversion';
 import type { ConversionRuleDto, DraftConversionRule } from '../../api/types';
 import { useCreateConversionRule, usePatchConversionRule } from '../../hooks/useConversionRules';
 import ImpactConfirmDialog from './ImpactConfirmDialog';
@@ -46,6 +46,7 @@ export default function RuleEditorDialog({ rules, target, onClose }: Props) {
   const [pattern, setPattern] = useState(target?.pattern ?? '');
   const [caseInsensitive, setCaseInsensitive] = useState(target?.caseInsensitive ?? false);
   const [codeTemplate, setCodeTemplate] = useState(target?.codeTemplate ?? '');
+  const [outputCase, setOutputCase] = useState<OutputCase>(target?.outputCase ?? 'none');
   const [qtyTemplate, setQtyTemplate] = useState(target?.qtyTemplate ?? '');
   const [enabled, setEnabled] = useState(target?.enabled ?? true);
   const [tested, setTested] = useState<{ key: string; samples: string[] } | null>(null);
@@ -55,8 +56,8 @@ export default function RuleEditorDialog({ rules, target, onClose }: Props) {
   const patch = usePatchConversionRule();
 
   const draft = useMemo<DraftConversionRule>(
-    () => ({ id: target?.id, name: name.trim(), pattern, caseInsensitive, codeTemplate, qtyTemplate: normalizeQty(qtyTemplate), enabled }),
-    [target, name, pattern, caseInsensitive, codeTemplate, qtyTemplate, enabled],
+    () => ({ id: target?.id, name: name.trim(), pattern, caseInsensitive, codeTemplate, qtyTemplate: normalizeQty(qtyTemplate), outputCase, enabled }),
+    [target, name, pattern, caseInsensitive, codeTemplate, qtyTemplate, outputCase, enabled],
   );
   const ruleSet = useMemo(() => ruleSetWithDraft(rules, draft), [rules, draft]);
   const names = useMemo(() => new Map(ruleSet.map((r) => [r.id ?? '', r.name || t('console.conversionRules.editor.untitled')])), [ruleSet, t]);
@@ -82,7 +83,7 @@ export default function RuleEditorDialog({ rules, target, onClose }: Props) {
     const samples = tested?.samples;
     if (target === null) {
       create.mutate(
-        { name: name.trim(), pattern, caseInsensitive, codeTemplate, qtyTemplate: draft.qtyTemplate ?? null, enabled, testedSamples: samples },
+        { name: name.trim(), pattern, caseInsensitive, codeTemplate, qtyTemplate: draft.qtyTemplate ?? null, outputCase, enabled, testedSamples: samples },
         { onSuccess: onClose, onError },
       );
     } else {
@@ -149,6 +150,20 @@ export default function RuleEditorDialog({ rules, target, onClose }: Props) {
                     />
                     <Field.HelperText>{t('console.conversionRules.fields.codeTemplateHint')}</Field.HelperText>
                     <FieldErrors errors={fieldErrors.codeTemplate} />
+                  </Field.Root>
+                  <Field.Root>
+                    <Field.Label>{t('console.conversionRules.fields.outputCase')}</Field.Label>
+                    <NativeSelect.Root>
+                      <NativeSelect.Field value={outputCase} onChange={(e) => edit(setOutputCase)(e.target.value as OutputCase)}>
+                        {(['none', 'upper', 'lower'] as const).map((o) => (
+                          <option key={o} value={o}>
+                            {t(`console.conversionRules.fields.outputCaseOptions.${o}`)}
+                          </option>
+                        ))}
+                      </NativeSelect.Field>
+                      <NativeSelect.Indicator />
+                    </NativeSelect.Root>
+                    <Field.HelperText>{t('console.conversionRules.fields.outputCaseHint')}</Field.HelperText>
                   </Field.Root>
                   <Field.Root invalid={fieldInvalid('qtyTemplate')}>
                     <Field.Label>{t('console.conversionRules.fields.qtyTemplate')}</Field.Label>

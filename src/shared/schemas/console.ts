@@ -82,6 +82,7 @@ const ruleFields = {
   caseInsensitive: z.boolean(),
   codeTemplate: z.string().max(200),
   qtyTemplate: z.string().max(200).nullable(),
+  outputCase: z.enum(['none', 'upper', 'lower']),
   enabled: z.boolean(),
 };
 
@@ -92,6 +93,7 @@ export const conversionRuleCreateBody = z.object({
   ...ruleFields,
   caseInsensitive: ruleFields.caseInsensitive.default(false),
   qtyTemplate: ruleFields.qtyTemplate.default(null),
+  outputCase: ruleFields.outputCase.default('none'),
   enabled: ruleFields.enabled.default(true),
   testedSamples,
 });
@@ -108,6 +110,7 @@ export const draftConversionRule = z.object({
   caseInsensitive: ruleFields.caseInsensitive.default(false),
   codeTemplate: ruleFields.codeTemplate,
   qtyTemplate: ruleFields.qtyTemplate.default(null),
+  outputCase: ruleFields.outputCase.default('none'),
   enabled: ruleFields.enabled.default(true),
 });
 
@@ -129,6 +132,7 @@ export const conversionRuleExportItem = z.object({
   caseInsensitive: ruleFields.caseInsensitive.default(false),
   codeTemplate: ruleFields.codeTemplate,
   qtyTemplate: ruleFields.qtyTemplate.default(null),
+  outputCase: ruleFields.outputCase.default('none'),
   enabled: ruleFields.enabled.default(true),
 });
 

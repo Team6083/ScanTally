@@ -195,6 +195,7 @@ describe('buildSummary with conversion rules', () => {
     caseInsensitive: false,
     codeTemplate: '$1',
     qtyTemplate: null,
+    outputCase: 'none',
     enabled: true,
     ...over,
   });

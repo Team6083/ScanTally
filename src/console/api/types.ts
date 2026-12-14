@@ -185,6 +185,7 @@ export interface ConversionRuleDto {
   caseInsensitive: boolean;
   codeTemplate: string;
   qtyTemplate: string | null;
+  outputCase: 'none' | 'upper' | 'lower';
   enabled: boolean;
   createdBySub: string;
   updatedBySub: string;

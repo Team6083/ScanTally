@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { convert, createConverter, findShadowedRules, validateRule, type ConversionRule, type ConvertOptions } from '../../src/domain/conversion';
 
 function rule(partial: Partial<ConversionRule> & Pick<ConversionRule, 'pattern'>): ConversionRule {
-  return { id: 'r1', position: 1, caseInsensitive: false, codeTemplate: '$1', qtyTemplate: null, enabled: true, ...partial };
+  return { id: 'r1', position: 1, caseInsensitive: false, codeTemplate: '$1', qtyTemplate: null, outputCase: 'none', enabled: true, ...partial };
 }
 
 const opts: ConvertOptions = { locationPrefix: 'LOC-', eanMode: false };
@@ -164,6 +164,62 @@ describe('convert: UPC/EAN mode', () => {
   });
   it('widens a pass-through 12-digit input too (idempotent on an input already widened)', () => {
     expect(convert('0012345678905', [], { ...opts, eanMode: true }).convertedCode).toBe('0012345678905');
+  });
+});
+
+describe('convert: output case', () => {
+  const ci = { pattern: '^([a-z]+)-(\\d+)$', caseInsensitive: true, codeTemplate: '$1$2' } as const;
+  const run = (outputCase: ConversionRule['outputCase'], input: string, o: ConvertOptions = opts) => convert(input, [rule({ ...ci, outputCase })], o);
+
+  it.each(['ab-12', 'AB-12', 'Ab-12'])('upper: %s -> AB12', (input) => {
+    expect(run('upper', input).convertedCode).toBe('AB12');
+  });
+
+  it.each(['ab-12', 'AB-12', 'Ab-12'])('lower: %s -> ab12', (input) => {
+    expect(run('lower', input).convertedCode).toBe('ab12');
+  });
+
+  it('none keeps the scanned case', () => {
+    expect(run('none', 'Ab-12').convertedCode).toBe('Ab12');
+  });
+
+  it('leaves a barcode no rule matches untouched', () => {
+    expect(run('upper', 'xyz')).toMatchObject({ convertedCode: 'xyz', ruleId: null });
+  });
+
+  it('applies before EAN widening', () => {
+    const r = convert('x-123456789012', [rule({ pattern: '^x-(\\d+)$', outputCase: 'upper' })], { ...opts, eanMode: true });
+    expect(r.convertedCode).toBe('0123456789012');
+  });
+
+  it('does not change the multiplier', () => {
+    const r = convert('A-3', [rule({ pattern: '^(a)-(\\d)$', caseInsensitive: true, codeTemplate: '$1', qtyTemplate: '$2', outputCase: 'lower' })], opts);
+    expect(r).toMatchObject({ convertedCode: 'a', multiplier: 3, warnings: [] });
+  });
+});
+
+describe('convert: AndyMark labels', () => {
+  const andymark = rule({
+    pattern: '^am-?(\\d{4}[a-z]?(?:_[a-z0-9]+)?)(?:#qty(\\d+)#?)?$',
+    caseInsensitive: true,
+    codeTemplate: 'am-$1',
+    qtyTemplate: '$2',
+    outputCase: 'lower',
+  });
+
+  it.each([
+    ['AM-3071', 'am-3071', 1],
+    ['AM-3060B', 'am-3060b', 1],
+    ['AM-3082_WIRE', 'am-3082_wire', 1],
+    ['AM-4258A', 'am-4258a', 1],
+    ['AM-3748#QTY1#', 'am-3748', 1],
+    ['AM-3833_4', 'am-3833_4', 1],
+    ['AM-2343#QTY1#', 'am-2343', 1],
+    ['AM-2343A#QTY1#', 'am-2343a', 1],
+    ['AM-2343A#QTY1', 'am-2343a', 1],
+    ['AM-2343A#QTY5#', 'am-2343a', 5],
+  ])('%s -> %s x%d', (input, convertedCode, multiplier) => {
+    expect(convert(input, [andymark], opts)).toMatchObject({ convertedCode, multiplier, warnings: [], ruleId: 'r1' });
   });
 });
 

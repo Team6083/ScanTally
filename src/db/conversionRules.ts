@@ -1,7 +1,7 @@
 import type { CompiledQuery } from 'kysely';
 import type { Db } from './client';
 import type { ConversionRulesTable } from './schema';
-import type { ConversionRule } from '../domain/conversion';
+import type { ConversionRule, OutputCase } from '../domain/conversion';
 
 export function ruleFromRow(row: ConversionRulesTable): ConversionRule {
   return {
@@ -11,6 +11,7 @@ export function ruleFromRow(row: ConversionRulesTable): ConversionRule {
     caseInsensitive: row.case_insensitive === 1,
     codeTemplate: row.code_template,
     qtyTemplate: row.qty_template,
+    outputCase: row.output_case,
     enabled: row.enabled === 1,
   };
 }
@@ -35,6 +36,7 @@ export interface NewConversionRule {
   caseInsensitive?: boolean;
   codeTemplate: string;
   qtyTemplate?: string | null;
+  outputCase?: OutputCase;
   enabled?: boolean;
   actor: string;
   now: string;
@@ -53,6 +55,7 @@ export function insertConversionRuleQuery(db: Db, r: NewConversionRule): Compile
       case_insensitive: r.caseInsensitive ? 1 : 0,
       code_template: r.codeTemplate,
       qty_template: r.qtyTemplate ?? null,
+      output_case: r.outputCase ?? 'none',
       enabled: r.enabled === false ? 0 : 1,
       created_by_sub: r.actor,
       updated_by_sub: r.actor,
@@ -85,6 +88,7 @@ export interface RuleChanges {
   caseInsensitive?: boolean;
   codeTemplate?: string;
   qtyTemplate?: string | null;
+  outputCase?: OutputCase;
   enabled?: boolean;
 }
 
@@ -95,6 +99,7 @@ export function updateConversionRuleQuery(db: Db, id: string, c: RuleChanges, ac
   if (c.caseInsensitive !== undefined) set.case_insensitive = c.caseInsensitive ? 1 : 0;
   if (c.codeTemplate !== undefined) set.code_template = c.codeTemplate;
   if (c.qtyTemplate !== undefined) set.qty_template = c.qtyTemplate;
+  if (c.outputCase !== undefined) set.output_case = c.outputCase;
   if (c.enabled !== undefined) set.enabled = c.enabled ? 1 : 0;
   return db.updateTable('conversion_rules').set(set).where('id', '=', id).where('job_id', 'is', null).compile();
 }

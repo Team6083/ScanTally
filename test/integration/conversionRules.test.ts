@@ -120,6 +120,18 @@ describe('conversion rules in the live summary', () => {
     ]);
   });
 
+  it('groups differently-cased scans into one SKU line with an upper rule', async () => {
+    await addRule({ pattern: '^([a-z]+)-(\\d+)$', caseInsensitive: true, codeTemplate: '$1$2', outputCase: 'upper' });
+    await testDb().insertInto('sku_refs').values({ sku: 'AB12', name: 'Ref', imported_at: new Date().toISOString() }).execute();
+    const { job, token } = await seedJob();
+    await join(token);
+    for (const code of ['ab-12', 'AB-12', 'Ab-12']) await scan(token, code);
+    const { lines } = await summary(await member(), job.id);
+    expect(lines).toHaveLength(1);
+    expect(lines[0]).toMatchObject({ sku: 'AB12', quantity: 3 });
+    expect(lines[0]?.barcodes.map((b) => b.convertedCode)).toEqual(['AB12', 'AB12', 'AB12']);
+  });
+
   it('counts an invalid multiplier as 1 and flags it', async () => {
     await addRule(AM);
     const { job, token } = await seedJob();

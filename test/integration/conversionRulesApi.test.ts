@@ -22,7 +22,7 @@ async function create(session: TestSession, over: Record<string, unknown> = {}) 
   expect(res.status).toBe(201);
   return (await res.json<{ id: string }>()).id;
 }
-interface RuleDto { id: string; position: number; name: string; enabled: boolean; updatedBySub: string }
+interface RuleDto { outputCase: string; id: string; position: number; name: string; enabled: boolean; updatedBySub: string }
 const list = async () => (await (await call(await member(), 'GET', R)).json<{ rules: RuleDto[] }>()).rules;
 const changeLog = () => testDb().selectFrom('change_log').selectAll().where('entity_type', '=', 'conversion_rule').orderBy('seq').execute();
 
@@ -50,6 +50,20 @@ describe('conversion rules CRUD', () => {
     expect((await call(m, 'POST', `${R}/reorder`, { ids: [id] })).status).toBe(403);
     expect((await call(m, 'POST', `${R}/impact`, { rules: [] })).status).toBe(403);
     expect((await call(m, 'POST', `${R}/import?dryRun=false`, { version: 1, rules: [] })).status).toBe(403);
+  });
+
+  it('stores outputCase, lists it, and needs tested samples to change it', async () => {
+    const a = await admin();
+    const id = await create(a, { outputCase: 'upper' });
+    const plain = await create(a, { name: 'Plain' });
+    expect(await list()).toMatchObject([{ id, outputCase: 'upper' }, { id: plain, outputCase: 'none' }]);
+
+    const untested = await call(a, 'PATCH', `${R}/${id}`, { outputCase: 'lower' });
+    expect(untested.status).toBe(400);
+    expect((await untested.json<{ error: { code: string } }>()).error.code).toBe('untested');
+    expect((await call(a, 'PATCH', `${R}/${id}`, { outputCase: 'lower', testedSamples: ['am-1'] })).status).toBe(200);
+    expect((await list())[0]).toMatchObject({ outputCase: 'lower' });
+    expect((await call(a, 'PATCH', `${R}/${id}`, { outputCase: 'shout', testedSamples: ['am-1'] })).status).toBe(400);
   });
 
   it('forces an IdP re-verification on writes', async () => {
@@ -239,6 +253,26 @@ describe('export and import', () => {
     expect(log.filter((r) => r.change === 'created')).toHaveLength(4);
   });
 
+  it('round-trips outputCase and imports a version 1 file without it as none', async () => {
+    const a = await admin();
+    await create(a, { outputCase: 'lower' });
+    const exported = await (await call(await member(), 'GET', `${R}/export.json`)).json<{ version: number; rules: Array<{ outputCase: string }> }>();
+    expect(exported).toMatchObject({ version: 1, rules: [{ outputCase: 'lower' }] });
+
+    expect((await call(a, 'POST', `${R}/import?dryRun=false`, { version: 1, rules: [{ name: 'Old', pattern: '^1$', codeTemplate: 'a' }] })).status).toBe(200);
+    expect(await list()).toMatchObject([{ name: 'Old', outputCase: 'none' }]);
+    expect((await call(a, 'POST', `${R}/import?dryRun=false`, exported)).status).toBe(200);
+    expect(await list()).toMatchObject([{ outputCase: 'lower' }]);
+  });
+
+  it('applies a draft outputCase in /test', async () => {
+    const res = await call(await member(), 'POST', `${R}/test`, {
+      rules: [{ pattern: '^ab-(\\d+)$', codeTemplate: 'AB$1', outputCase: 'lower', caseInsensitive: true }],
+      samples: ['AB-7'],
+    });
+    expect((await res.json<{ results: Array<{ result: { convertedCode: string } }> }>()).results[0]?.result.convertedCode).toBe('ab7');
+  });
+
   it('does not force re-verification for a dry run, only for the replace', async () => {
     const a = await admin();
     await call(a, 'POST', `${R}/import?dryRun=true`, { version: 1, rules: [] });
@@ -291,8 +325,8 @@ describe('events carry conversion info', () => {
     await scanInto(token, 'AM-5#QTY4', 2);
     await scanInto(token, 'plain');
 
-    const rules = await (await SELF.fetch('https://example.com/api/v1/conversion-rules', { headers: await bearer() })).json<{ rules: Array<{ id: string; position: number; enabled: boolean; updatedAt: string }> }>();
-    expect(rules.rules).toMatchObject([{ id: ruleId, position: 1, enabled: true }]);
+    const rules = await (await SELF.fetch('https://example.com/api/v1/conversion-rules', { headers: await bearer() })).json<{ rules: Array<{ id: string; position: number; enabled: boolean; outputCase: string; updatedAt: string }> }>();
+    expect(rules.rules).toMatchObject([{ id: ruleId, position: 1, enabled: true, outputCase: 'none' }]);
 
     const events = async () =>
       (await (await SELF.fetch(`https://example.com/api/v1/jobs/${job.id}/events`, { headers: await bearer() })).json<{ events: Array<{ barcodeRaw: string; convertedCode: string; ruleId: string | null; multiplier: number; effectiveQuantity: number; warnings: string[] }> }>()).events;

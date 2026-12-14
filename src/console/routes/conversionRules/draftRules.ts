@@ -17,6 +17,7 @@ export const toDraftRule = (r: ConversionRuleDto): DraftConversionRule => ({
   caseInsensitive: r.caseInsensitive,
   codeTemplate: r.codeTemplate,
   qtyTemplate: r.qtyTemplate,
+  outputCase: r.outputCase,
   enabled: r.enabled,
 });
 
@@ -52,11 +53,11 @@ export function moveId(ids: string[], from: number, to: number): string[] {
   return next;
 }
 
-type Matching = Pick<DraftConversionRule, 'pattern' | 'caseInsensitive' | 'codeTemplate' | 'qtyTemplate'>;
+type Matching = Pick<DraftConversionRule, 'pattern' | 'caseInsensitive' | 'codeTemplate' | 'qtyTemplate' | 'outputCase'>;
 
 /** Identity of everything that decides what a rule matches and produces; a test is only good for the key it ran with. */
 export const matchingKey = (d: Matching): string =>
-  JSON.stringify([d.pattern, d.caseInsensitive === true, d.codeTemplate, normalizeQty(d.qtyTemplate)]);
+  JSON.stringify([d.pattern, d.caseInsensitive === true, d.codeTemplate, normalizeQty(d.qtyTemplate), d.outputCase ?? 'none']);
 
 /** Whether saving needs a test first: always for a new rule, otherwise only when a matching field changed. */
 export function needsTest(original: ConversionRuleDto | null, draft: DraftConversionRule): boolean {
@@ -76,6 +77,7 @@ export function patchFor(original: ConversionRuleDto, draft: DraftConversionRule
   if ((draft.caseInsensitive ?? false) !== original.caseInsensitive) patch.caseInsensitive = draft.caseInsensitive ?? false;
   if (draft.codeTemplate !== original.codeTemplate) patch.codeTemplate = draft.codeTemplate;
   if (normalizeQty(draft.qtyTemplate) !== original.qtyTemplate) patch.qtyTemplate = normalizeQty(draft.qtyTemplate);
+  if ((draft.outputCase ?? 'none') !== original.outputCase) patch.outputCase = draft.outputCase ?? 'none';
   if ((draft.enabled ?? true) !== original.enabled) patch.enabled = draft.enabled ?? true;
   return patch;
 }

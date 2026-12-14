@@ -29,6 +29,7 @@ const asDrafts = (preview: ConversionImportPreview): DraftConversionRule[] =>
     caseInsensitive: r.caseInsensitive,
     codeTemplate: r.codeTemplate,
     qtyTemplate: r.qtyTemplate === '' ? null : r.qtyTemplate,
+    outputCase: r.outputCase,
     enabled: r.enabled,
   }));
 

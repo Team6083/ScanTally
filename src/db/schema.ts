@@ -107,6 +107,7 @@ export interface ConversionRulesTable {
   case_insensitive: number;
   code_template: string;
   qty_template: string | null;
+  output_case: 'none' | 'upper' | 'lower';
   enabled: number;
   created_by_sub: string;
   updated_by_sub: string;

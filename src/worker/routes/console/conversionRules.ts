@@ -49,6 +49,7 @@ function ruleDto(r: ConversionRulesTable) {
     caseInsensitive: r.case_insensitive === 1,
     codeTemplate: r.code_template,
     qtyTemplate: r.qty_template,
+    outputCase: r.output_case,
     enabled: r.enabled === 1,
     createdBySub: r.created_by_sub,
     updatedBySub: r.updated_by_sub,
@@ -83,6 +84,7 @@ function draftsToRules(drafts: Draft[]): ConversionRule[] {
       caseInsensitive: d.caseInsensitive,
       codeTemplate: d.codeTemplate,
       qtyTemplate: d.qtyTemplate === '' ? null : d.qtyTemplate,
+      outputCase: d.outputCase,
       enabled: d.enabled,
     };
     const e = validateRule(rule);
@@ -133,7 +135,7 @@ function logged(db: Db, entries: Array<{ id: string; change: 'created' | 'update
   ];
 }
 
-const MATCHING_FIELDS = ['pattern', 'caseInsensitive', 'codeTemplate', 'qtyTemplate'] as const;
+const MATCHING_FIELDS = ['pattern', 'caseInsensitive', 'codeTemplate', 'qtyTemplate', 'outputCase'] as const;
 
 export const conversionRulesRoutes = new Hono<AppBindings>()
   .get('/', requireRole('member'), async (c) => {
@@ -151,6 +153,7 @@ export const conversionRulesRoutes = new Hono<AppBindings>()
         caseInsensitive: r.case_insensitive === 1,
         codeTemplate: r.code_template,
         qtyTemplate: r.qty_template,
+        outputCase: r.output_case,
         enabled: r.enabled === 1,
       })),
     });
@@ -167,7 +170,7 @@ export const conversionRulesRoutes = new Hono<AppBindings>()
     const now = new Date().toISOString();
     const id = ulid();
     await runBatch(c.env.DB, [
-      insertConversionRuleQuery(db, { id, position: await nextRulePosition(db), name: body.name, pattern: body.pattern, caseInsensitive: body.caseInsensitive, codeTemplate: body.codeTemplate, qtyTemplate, enabled: body.enabled, actor, now }),
+      insertConversionRuleQuery(db, { id, position: await nextRulePosition(db), name: body.name, pattern: body.pattern, caseInsensitive: body.caseInsensitive, codeTemplate: body.codeTemplate, qtyTemplate, outputCase: body.outputCase, enabled: body.enabled, actor, now }),
       ...logged(db, [{ id, change: 'created' }], actor, now),
     ]);
     return c.json({ id }, 201);
@@ -270,7 +273,7 @@ export const conversionRulesRoutes = new Hono<AppBindings>()
     await runBatch(c.env.DB, [
       deleteAllGlobalRulesQuery(db),
       ...created.map((r) =>
-        insertConversionRuleQuery(db, { id: r.id, position: r.position, name: r.name, pattern: r.pattern, caseInsensitive: r.caseInsensitive, codeTemplate: r.codeTemplate, qtyTemplate: r.qtyTemplate === '' ? null : r.qtyTemplate, enabled: r.enabled, actor, now }),
+        insertConversionRuleQuery(db, { id: r.id, position: r.position, name: r.name, pattern: r.pattern, caseInsensitive: r.caseInsensitive, codeTemplate: r.codeTemplate, qtyTemplate: r.qtyTemplate === '' ? null : r.qtyTemplate, outputCase: r.outputCase, enabled: r.enabled, actor, now }),
       ),
       ...logged(db, [...current.map((r) => ({ id: r.id, change: 'deleted' as const })), ...created.map((r) => ({ id: r.id, change: 'created' as const }))], actor, now),
     ]);

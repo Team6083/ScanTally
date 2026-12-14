@@ -13,6 +13,8 @@ export const MAX_PATTERN_LENGTH = 200;
 export const MIN_MULTIPLIER = 1;
 export const MAX_MULTIPLIER = 9999;
 
+export type OutputCase = 'none' | 'upper' | 'lower';
+
 export interface ConversionRule {
   id: string;
   position: number;
@@ -20,6 +22,8 @@ export interface ConversionRule {
   caseInsensitive: boolean;
   codeTemplate: string;
   qtyTemplate: string | null;
+  /** Forces the expanded code template to upper or lower case; 'none' keeps the scanned case. */
+  outputCase: OutputCase;
   enabled: boolean;
 }
 
@@ -194,6 +198,13 @@ function compileRules(rules: ConversionRule[]): CompiledRule[] {
     });
 }
 
+/** Plain toUpperCase/toLowerCase, not the locale variants: the result must not depend on the runtime's locale. */
+function applyOutputCase(code: string, outputCase: OutputCase): string {
+  if (outputCase === 'upper') return code.toUpperCase();
+  if (outputCase === 'lower') return code.toLowerCase();
+  return code;
+}
+
 /** Integer 1-9999 written in plain ASCII digits; anything else (sign, decimals, spaces) is invalid. */
 function parseMultiplier(text: string): number | null {
   if (!/^\d+$/.test(text)) return null;
@@ -217,8 +228,8 @@ export function createConverter(rules: ConversionRule[], opts: ConvertOptions): 
     const hit = opts.locationPrefix.length > 0 && input.startsWith(opts.locationPrefix) ? null : firstMatch(compiled, input);
     if (!hit) return { convertedCode: input, ruleId: null, multiplier: 1, warnings: [], empty: input === '' };
 
-    const expanded = expand(hit.c.codeParts, hit.match);
-    const convertedCode = opts.eanMode ? toEan13(expanded) : expanded;
+    const cased = applyOutputCase(expand(hit.c.codeParts, hit.match), hit.c.rule.outputCase);
+    const convertedCode = opts.eanMode ? toEan13(cased) : cased;
 
     let multiplier = 1;
     const warnings: ConversionWarning[] = [];
