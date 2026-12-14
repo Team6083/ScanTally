@@ -1,5 +1,8 @@
 import type { Generated } from 'kysely';
 
+export type GeneralAccess = 'off' | 'view' | 'edit';
+export type ShareLevel = 'viewer' | 'editor';
+
 export interface JobsTable {
   id: string;
   name: string;
@@ -16,6 +19,8 @@ export interface JobsTable {
   archived: number;
   created_by_sub: string;
   created_by_name: string;
+  owner_sub: string;
+  general_access: GeneralAccess;
   created_at: string;
   updated_at: string;
   closed_at: string | null;
@@ -173,6 +178,21 @@ export interface JobTombstonesTable {
   deleted_by_sub: string;
 }
 
+export interface UsersTable {
+  sub: string;
+  name: string;
+  photo_url: string | null;
+  last_login_at: string;
+}
+
+export interface JobSharesTable {
+  job_id: string;
+  user_sub: string;
+  level: ShareLevel;
+  created_at: string;
+  created_by_sub: string;
+}
+
 export interface Database {
   jobs: JobsTable;
   job_devices: JobDevicesTable;
@@ -186,4 +206,6 @@ export interface Database {
   change_log: ChangeLogTable;
   job_tombstones: JobTombstonesTable;
   sessions: SessionsTable;
+  users: UsersTable;
+  job_shares: JobSharesTable;
 }
