@@ -229,6 +229,23 @@ export interface ConversionTestResult {
 
 export type ConversionImpactResponse = ImpactReport;
 
+export interface ConversionConvertResponse {
+  results: { barcode: string; convertedBarcode: string | null }[];
+}
+
+/** Create/update responses and CSV dry runs tell when a conversion rule rewrites the stored barcode. */
+export interface ConvertedBarcodeHint {
+  convertedBarcode: string | null;
+}
+
+/** A CSV dry-run row; accepted rows carry the converted code when a rule rewrites the barcode. */
+export type MappingPreviewRow = MappingCsvDiffRow & { convertedBarcode?: string | null };
+
+export interface ConversionImportResult {
+  ok: true;
+  counts: { current: number; incoming: number; invalid: number };
+}
+
 export interface ConversionImportPreview {
   valid: boolean;
   rules: (ConversionRuleCreateBody & { index: number; errors: RuleError[] })[];
