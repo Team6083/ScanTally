@@ -52,6 +52,7 @@ export const scanner = {
     scanned: 'Scanned',
     scannedAt: 'Scanned at {location}',
     barcodeDetail: 'Count {total}',
+    barcodeQtyDetail: 'Qty +{qty} · Count {total}',
     alreadyScanned: 'Already scanned',
     alreadyScannedHint: 'Undo if this was a mistake',
     undone: 'Undone',
@@ -305,6 +306,7 @@ export const consoleNs = {
     unknownReason: {
       unmapped: 'unmapped',
       ambiguous: 'ambiguous',
+      conversion_empty: 'conversion rule left no code',
     },
     late: {
       title: 'Late events ({count})',

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { applyEventResult, findLastUndoableScan, isLastScanNotRecorded, markRequeued, resolveUndoTarget } from '../../../src/scanner/recent';
+import { applyEventResult, countedQuantity, findLastUndoableScan, isLastScanNotRecorded, markRequeued, resolveUndoTarget } from '../../../src/scanner/recent';
 import type { LocalRecentEntry } from '../../../src/scanner/recent';
 import type { QueuedEvent } from '../../../src/scanner/types';
 
@@ -160,5 +160,27 @@ describe('markRequeued', () => {
     const done = entry({ status: 'inserted' });
     markRequeued(mapOf(done), [done.id]);
     expect(done.status).toBe('inserted');
+  });
+});
+
+describe('effective quantity', () => {
+  const scanEvent: QueuedEvent = { id: 's1', token: 't', kind: 'scan', barcode: 'AM-1#QTY5', quantity: 3, clientScannedAt: 'c', enqueuedAt: 'e' };
+
+  it('keeps what the server counted on the entry', () => {
+    const e = entry({ id: 's1', status: 'queued', quantity: 3 });
+    applyEventResult(mapOf(e), scanEvent, { id: 's1', result: 'inserted', effectiveQuantity: 15 });
+    expect(e.effectiveQuantity).toBe(15);
+  });
+
+  it('clears it when the server gave none (rejected)', () => {
+    const e = entry({ id: 's1', quantity: 3, effectiveQuantity: 15 });
+    applyEventResult(mapOf(e), scanEvent, { id: 's1', result: 'rejected', reason: 'x' });
+    expect(e.effectiveQuantity).toBeNull();
+  });
+
+  it('countedQuantity falls back to the entered quantity, then 1', () => {
+    expect(countedQuantity({ quantity: 3, effectiveQuantity: 15 })).toBe(15);
+    expect(countedQuantity({ quantity: 3, effectiveQuantity: null })).toBe(3);
+    expect(countedQuantity({ quantity: null })).toBe(1);
   });
 });

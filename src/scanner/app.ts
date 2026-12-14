@@ -8,7 +8,7 @@ import { vibrateKnown, vibrateRejected, vibrateUnknown, vibrateWarning } from '.
 import { KnownScans, parseLocationCode, scanKey } from './switches';
 import type { JobSwitches } from './switches';
 import { applyStaticTranslations, initI18n, t } from './i18n';
-import { applyEventResult, findLastUndoableScan, markRequeued, resolveUndoTarget } from './recent';
+import { applyEventResult, countedQuantity, findLastUndoableScan, markRequeued, resolveUndoTarget } from './recent';
 import type { LocalRecentEntry } from './recent';
 import { SyncLoop } from './sync';
 import { StatePoller } from './poll';
@@ -741,6 +741,7 @@ class ScannerApp {
         status: 'inserted',
         resolution: e.resolution,
         skuTotal: e.skuTotal,
+        effectiveQuantity: e.effectiveQuantity ?? null,
         voided,
         location: e.location,
       });
@@ -839,7 +840,11 @@ class ScannerApp {
         'known',
         entry.location ? t('scanner.feedback.scannedAt', { location: entry.location }) : t('scanner.feedback.scanned'),
         entry.barcode ?? '',
-        entry.skuTotal != null ? t('scanner.feedback.barcodeDetail', { total: entry.skuTotal }) : '',
+        entry.skuTotal == null
+          ? ''
+          : countedQuantity(entry) !== (entry.quantity ?? 1)
+            ? t('scanner.feedback.barcodeQtyDetail', { qty: countedQuantity(entry), total: entry.skuTotal })
+            : t('scanner.feedback.barcodeDetail', { total: entry.skuTotal }),
       );
       playKnownSound();
       vibrateKnown();
@@ -865,7 +870,7 @@ class ScannerApp {
       'known',
       r.name || r.sku,
       r.sku,
-      t('scanner.feedback.knownDetail', { qty: entry.quantity ?? 1, total: entry.skuTotal ?? 0 }),
+      t('scanner.feedback.knownDetail', { qty: countedQuantity(entry), total: entry.skuTotal ?? 0 }),
     );
     playKnownSound();
     vibrateKnown();
