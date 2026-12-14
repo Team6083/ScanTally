@@ -126,10 +126,15 @@ describe('conversion rules in the live summary', () => {
     const { job, token } = await seedJob();
     await join(token);
     for (const code of ['ab-12', 'AB-12', 'Ab-12']) await scan(token, code);
-    const { lines } = await summary(await member(), job.id);
-    expect(lines).toHaveLength(1);
-    expect(lines[0]).toMatchObject({ sku: 'AB12', quantity: 3 });
-    expect(lines[0]?.barcodes.map((b) => b.convertedCode)).toEqual(['AB12', 'AB12', 'AB12']);
+    try {
+      const { lines } = await summary(await member(), job.id);
+      expect(lines).toHaveLength(1);
+      expect(lines[0]).toMatchObject({ sku: 'AB12', quantity: 3 });
+      expect(lines[0]?.barcodes.map((b) => b.convertedCode)).toEqual(['AB12', 'AB12', 'AB12']);
+    } finally {
+      // beforeEach does not reset sku_refs, so this row must not leak into later tests.
+      await testDb().deleteFrom('sku_refs').where('sku', '=', 'AB12').execute();
+    }
   });
 
   it('counts an invalid multiplier as 1 and flags it', async () => {
