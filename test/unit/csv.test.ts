@@ -134,6 +134,16 @@ describe('parseSkuCsv / diffSkuCsv', () => {
   });
 });
 
+describe('diffSkuCsv in merge mode', () => {
+  it('adds and renames but never removes', () => {
+    const { rows } = parseSkuCsv('sku,name\nSKU-1,New\nSKU-2,Renamed');
+    expect(diffSkuCsv(rows, [{ sku: 'SKU-2', name: 'Old' }, { sku: 'SKU-9', name: 'Kept' }], 'merge').map((r) => [r.status, r.sku])).toEqual([
+      ['add', 'SKU-1'],
+      ['change', 'SKU-2'],
+    ]);
+  });
+});
+
 describe('toCsv / withBom', () => {
   it('quotes fields containing commas, quotes, or newlines', () => {
     expect(toCsv([['a', 'b,c', 'say "hi"', 'line1\nline2']])).toBe('a,"b,c","say ""hi""","line1\nline2"\r\n');

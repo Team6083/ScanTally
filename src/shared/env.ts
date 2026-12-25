@@ -36,6 +36,14 @@ export interface Env {
   /** Optional Workers VPC service binding to part-finder; when bound, lookups go through it and PART_FINDER_URL may be plain http. */
   PART_FINDER?: Fetcher;
 
+  /** Optional base URL of a partbook server (without /api/v1) to import the SKU reference list from; needs the service account below. */
+  PARTBOOK_BASE_URL?: string;
+  /** Optional Workers VPC service binding to partbook; when bound, PARTBOOK_BASE_URL may be plain http. */
+  PARTBOOK?: Fetcher;
+  /** Client ID and secret of the service account for outbound calls (client credentials at OIDC_ISSUER). */
+  OIDC_SERVICE_CLIENT_ID?: string;
+  OIDC_SERVICE_CLIENT_SECRET?: string;
+
   OIDC_CLIENT_SECRET: string;
   SESSION_SIGNING_KEY: string;
   OAUTH_STATE_KEY: string;
@@ -199,19 +207,43 @@ const LOOPBACK_HOSTS = new Set(['localhost', '127.0.0.1', '[::1]']);
  * `viaVpc` (a VPC service binding carries the request over a private tunnel) also allows plain http.
  */
 export function parsePartFinderUrl(value: string | undefined, viaVpc = false): string | null {
+  return parseServiceUrl('PART_FINDER_URL', value, viaVpc);
+}
+
+export interface PartbookConfig {
+  baseUrl: string;
+  issuer: string;
+  clientId: string;
+  clientSecret: string;
+}
+
+/**
+ * The partbook import's settings, or null when it is off: no PARTBOOK_BASE_URL (same rules as
+ * PART_FINDER_URL), or no service account yet. The secret is set separately from the vars, so a
+ * missing one only turns the import off instead of failing every route.
+ */
+export function partbookConfig(
+  env: Pick<Env, 'PARTBOOK_BASE_URL' | 'PARTBOOK' | 'OIDC_ISSUER' | 'OIDC_SERVICE_CLIENT_ID' | 'OIDC_SERVICE_CLIENT_SECRET'>,
+): PartbookConfig | null {
+  const baseUrl = parseServiceUrl('PARTBOOK_BASE_URL', env.PARTBOOK_BASE_URL, !!env.PARTBOOK);
+  if (!baseUrl || !env.OIDC_SERVICE_CLIENT_ID || !env.OIDC_SERVICE_CLIENT_SECRET) return null;
+  return { baseUrl, issuer: env.OIDC_ISSUER, clientId: env.OIDC_SERVICE_CLIENT_ID, clientSecret: env.OIDC_SERVICE_CLIENT_SECRET };
+}
+
+function parseServiceUrl(key: string, value: string | undefined, viaVpc: boolean): string | null {
   const trimmed = value?.trim() ?? '';
   if (trimmed.length === 0) return null;
   let url: URL;
   try {
     url = new URL(trimmed);
   } catch {
-    throw new InvalidConfigError('PART_FINDER_URL', 'must be an absolute URL');
+    throw new InvalidConfigError(key, 'must be an absolute URL');
   }
   const secure =
     url.protocol === 'https:' || (url.protocol === 'http:' && (viaVpc || LOOPBACK_HOSTS.has(url.hostname)));
-  if (!secure) throw new InvalidConfigError('PART_FINDER_URL', 'must use https');
+  if (!secure) throw new InvalidConfigError(key, 'must use https');
   if (url.search || url.hash || url.username || url.password) {
-    throw new InvalidConfigError('PART_FINDER_URL', 'must not contain credentials, a query or a fragment');
+    throw new InvalidConfigError(key, 'must not contain credentials, a query or a fragment');
   }
   return url.toString().replace(/\/+$/, '');
 }
@@ -244,5 +276,6 @@ export function assertEnv(env: Env): void {
   parseClockSkewSeconds(env.OIDC_CLOCK_SKEW);
   parseCorsOrigins(env.CORS_ALLOWED_ORIGINS);
   parsePartFinderUrl(env.PART_FINDER_URL, !!env.PART_FINDER);
+  partbookConfig(env);
   warnUnrestricted(env);
 }

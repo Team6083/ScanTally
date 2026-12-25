@@ -66,6 +66,15 @@ OIDC back-channel logout (the IdP notifying ScanTally the moment a session ends)
 - Sessions created before the change keep their old role names until the next refresh (up to one access-token lifetime) and may be refused until then.
 - The login requests the scopes `openid profile email`.
 
+## Service account for outbound calls
+
+Needed only for the [partbook import](../README.md#sku-import-from-partbook-optional). ScanTally calls partbook as itself and never forwards a user's token.
+
+1. Create a confidential client, for example `scantally-svc`: **Service accounts** on, every other flow off, **Full scope allowed** off.
+2. In its dedicated scope add an **Audience** mapper for partbook's audience (`partbook-api` in partbook's documentation), added to the access token.
+3. If partbook sets `ALLOWED_ROLES`, give one of those roles to the service account and to the client's dedicated scope. ScanTally only reads: never give it a maintainer or admin role of partbook.
+4. Set `OIDC_SERVICE_CLIENT_ID` and the secret `OIDC_SERVICE_CLIENT_SECRET`.
+
 ## External systems (client credentials)
 
 1. Create a service-account client and give it the `inventory-api-read` role (`API_READ_ROLES`).

@@ -1,14 +1,15 @@
 import { useRef, useState } from 'react';
 import { Trans, useTranslation } from 'react-i18next';
 import i18next from '../i18n';
-import { Badge, Button, ButtonGroup, CloseButton, Dialog, HStack, Portal, Stack, Table, Text } from '@chakra-ui/react';
+import { Badge, Button, ButtonGroup, CloseButton, Dialog, HStack, Portal, Spinner, Stack, Table, Text } from '@chakra-ui/react';
 import { FilterBar } from '@team6083/ui';
-import { LuDownload, LuUpload } from 'react-icons/lu';
+import { LuBookOpen, LuDownload, LuUpload } from 'react-icons/lu';
 import PageHeader from '../components/PageHeader';
 import ResponsiveButton from '../components/ResponsiveButton';
 import GenericTable, { type Column } from '../components/GenericTable';
 import { QueryState } from '../components/QueryState';
-import { useCommitSkusImport, useSkusList } from '../hooks/useSkus';
+import { useSession } from '../hooks/useSession';
+import { useCommitPartbookSkus, useCommitSkusImport, usePartbookSkusPreview, useSkusList } from '../hooks/useSkus';
 import { exportSkusCsv, importSkusPreview } from '../api/skus';
 import type { SkuCsvDiffRow, SkuRefRow } from '../api/types';
 
@@ -26,7 +27,9 @@ export default function SkusPage() {
   const columns = useColumns();
   const [search, setSearch] = useState('');
   const { data, isLoading, error } = useSkusList(search);
+  const { data: session } = useSession();
   const [importOpen, setImportOpen] = useState(false);
+  const [partbookOpen, setPartbookOpen] = useState(false);
 
   return (
     <>
@@ -35,6 +38,9 @@ export default function SkusPage() {
         actions={
           <ButtonGroup size="sm">
             <ResponsiveButton variant="outline" icon={<LuDownload />} label={t('console.csv.export')} onClick={() => void exportSkusCsv()} />
+            {session?.isAdmin && session.features.partbookImport && (
+              <ResponsiveButton variant="outline" icon={<LuBookOpen />} label={t('console.skus.partbook.button')} onClick={() => setPartbookOpen(true)} />
+            )}
             <ResponsiveButton icon={<LuUpload />} label={t('console.csv.import')} onClick={() => setImportOpen(true)} />
           </ButtonGroup>
         }
@@ -53,6 +59,7 @@ export default function SkusPage() {
       </QueryState>
 
       <SkusImportDialog open={importOpen} onOpenChange={setImportOpen} />
+      <PartbookImportDialog open={partbookOpen} onOpenChange={setPartbookOpen} />
     </>
   );
 }
@@ -88,16 +95,6 @@ function SkusImportDialog({ open, onOpenChange }: { open: boolean; onOpenChange:
     }
   }
 
-  const counts = diff
-    ? {
-        add: diff.filter((r) => r.status === 'add').length,
-        change: diff.filter((r) => r.status === 'change').length,
-        unchanged: diff.filter((r) => r.status === 'unchanged').length,
-        rejected: diff.filter((r) => r.status === 'rejected').length,
-        remove: diff.filter((r) => r.status === 'remove').length,
-      }
-    : null;
-
   return (
     <Dialog.Root
       open={open}
@@ -132,57 +129,7 @@ function SkusImportDialog({ open, onOpenChange }: { open: boolean; onOpenChange:
                 {previewing && <Text fontSize="sm">{t('console.csv.previewing')}</Text>}
                 {previewError && <Text color="fg.error">{previewError}</Text>}
 
-                {diff && counts && (
-                  <Stack gap={3}>
-                    <HStack>
-                      <Badge colorPalette="green">{t('console.csv.countAdd', { count: counts.add })}</Badge>
-                      <Badge colorPalette="blue">{t('console.csv.countChange', { count: counts.change })}</Badge>
-                      <Badge colorPalette="gray">{t('console.csv.countUnchanged', { count: counts.unchanged })}</Badge>
-                      <Badge colorPalette="orange">{t('console.csv.countRemove', { count: counts.remove })}</Badge>
-                      <Badge colorPalette="red">{t('console.csv.countRejected', { count: counts.rejected })}</Badge>
-                    </HStack>
-                    <Table.ScrollArea borderWidth="1px" rounded="md" maxH="300px">
-                      <Table.Root size="sm">
-                        <Table.Header>
-                          <Table.Row>
-                            <Table.ColumnHeader>{t('console.fields.status')}</Table.ColumnHeader>
-                            <Table.ColumnHeader>{t('console.fields.sku')}</Table.ColumnHeader>
-                            <Table.ColumnHeader>{t('console.fields.detail')}</Table.ColumnHeader>
-                          </Table.Row>
-                        </Table.Header>
-                        <Table.Body>
-                          {diff.map((row, i) => (
-                            <Table.Row key={i}>
-                              <Table.Cell>
-                                <Badge
-                                  colorPalette={
-                                    row.status === 'add'
-                                      ? 'green'
-                                      : row.status === 'change'
-                                        ? 'blue'
-                                        : row.status === 'remove'
-                                          ? 'orange'
-                                          : row.status === 'rejected'
-                                            ? 'red'
-                                            : 'gray'
-                                  }
-                                >
-                                  {t(`console.csv.diffStatus.${row.status}`)}
-                                </Badge>
-                              </Table.Cell>
-                              <Table.Cell>{row.sku}</Table.Cell>
-                              <Table.Cell fontSize="xs" color="fg.muted">
-                                {row.status === 'change' && t('console.csv.wasName', { name: row.previousName })}
-                                {row.status === 'rejected' && row.reason}
-                                {(row.status === 'add' || row.status === 'remove') && row.name}
-                              </Table.Cell>
-                            </Table.Row>
-                          ))}
-                        </Table.Body>
-                      </Table.Root>
-                    </Table.ScrollArea>
-                  </Stack>
-                )}
+                {diff && <DiffPreview diff={diff} />}
               </Stack>
             </Dialog.Body>
             <Dialog.Footer>
@@ -196,6 +143,152 @@ function SkusImportDialog({ open, onOpenChange }: { open: boolean; onOpenChange:
                   onClick={() => {
                     if (!csvText) return;
                     commitImport.mutate(csvText, { onSuccess: () => onOpenChange(false) });
+                  }}
+                >
+                  {t('console.csv.commit')}
+                </Button>
+              </ButtonGroup>
+            </Dialog.Footer>
+            <Dialog.CloseTrigger asChild>
+              <CloseButton size="sm" />
+            </Dialog.CloseTrigger>
+          </Dialog.Content>
+        </Dialog.Positioner>
+      </Portal>
+    </Dialog.Root>
+  );
+}
+
+/** What an import would do: totals, then one row per SKU. */
+function DiffPreview({ diff }: { diff: SkuCsvDiffRow[] }) {
+  const { t } = useTranslation();
+  const count = (status: SkuCsvDiffRow['status']) => diff.filter((r) => r.status === status).length;
+  const counts = {
+    add: count('add'),
+    change: count('change'),
+    unchanged: count('unchanged'),
+    rejected: count('rejected'),
+    remove: count('remove'),
+  };
+
+  return (
+    <Stack gap={3}>
+      <HStack>
+        <Badge colorPalette="green">{t('console.csv.countAdd', { count: counts.add })}</Badge>
+        <Badge colorPalette="blue">{t('console.csv.countChange', { count: counts.change })}</Badge>
+        <Badge colorPalette="gray">{t('console.csv.countUnchanged', { count: counts.unchanged })}</Badge>
+        <Badge colorPalette="orange">{t('console.csv.countRemove', { count: counts.remove })}</Badge>
+        <Badge colorPalette="red">{t('console.csv.countRejected', { count: counts.rejected })}</Badge>
+      </HStack>
+      <Table.ScrollArea borderWidth="1px" rounded="md" maxH="300px">
+        <Table.Root size="sm">
+          <Table.Header>
+            <Table.Row>
+              <Table.ColumnHeader>{t('console.fields.status')}</Table.ColumnHeader>
+              <Table.ColumnHeader>{t('console.fields.sku')}</Table.ColumnHeader>
+              <Table.ColumnHeader>{t('console.fields.detail')}</Table.ColumnHeader>
+            </Table.Row>
+          </Table.Header>
+          <Table.Body>
+            {diff.map((row, i) => (
+              <Table.Row key={i}>
+                <Table.Cell>
+                  <Badge
+                    colorPalette={
+                      row.status === 'add'
+                        ? 'green'
+                        : row.status === 'change'
+                          ? 'blue'
+                          : row.status === 'remove'
+                            ? 'orange'
+                            : row.status === 'rejected'
+                              ? 'red'
+                              : 'gray'
+                    }
+                  >
+                    {t(`console.csv.diffStatus.${row.status}`)}
+                  </Badge>
+                </Table.Cell>
+                <Table.Cell>{row.sku}</Table.Cell>
+                <Table.Cell fontSize="xs" color="fg.muted">
+                  {row.status === 'change' && `${row.name} (${t('console.csv.wasName', { name: row.previousName })})`}
+                  {row.status === 'rejected' && row.reason}
+                  {(row.status === 'add' || row.status === 'remove') && row.name}
+                </Table.Cell>
+              </Table.Row>
+            ))}
+          </Table.Body>
+        </Table.Root>
+      </Table.ScrollArea>
+    </Stack>
+  );
+}
+
+function PartbookImportDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (open: boolean) => void }) {
+  const { t } = useTranslation();
+  const preview = usePartbookSkusPreview(open);
+  const commitImport = useCommitPartbookSkus();
+  // Reopening the dialog reads partbook again; hide the previous preview until that is done.
+  const data = preview.isFetching ? undefined : preview.data;
+  const hasChanges = data?.diff.some((r) => r.status === 'add' || r.status === 'change') ?? false;
+
+  return (
+    <Dialog.Root
+      open={open}
+      onOpenChange={(d) => {
+        onOpenChange(d.open);
+        if (!d.open) commitImport.reset();
+      }}
+      size="xl"
+    >
+      <Portal>
+        <Dialog.Backdrop />
+        <Dialog.Positioner>
+          <Dialog.Content>
+            <Dialog.Header>
+              <Dialog.Title>{t('console.skus.partbook.title')}</Dialog.Title>
+            </Dialog.Header>
+            <Dialog.Body>
+              <Stack gap={4}>
+                <Text fontSize="sm" color="fg.muted">
+                  <Trans i18nKey="console.skus.partbook.description" components={{ strong: <strong /> }} />
+                </Text>
+
+                {preview.isFetching && (
+                  <HStack gap={2}>
+                    <Spinner size="sm" />
+                    <Text fontSize="sm">{t('console.skus.partbook.loading')}</Text>
+                  </HStack>
+                )}
+                {!preview.isFetching && preview.error && (
+                  <HStack justify="space-between">
+                    <Text color="fg.error">{preview.error.message}</Text>
+                    <Button size="xs" variant="outline" onClick={() => void preview.refetch()}>
+                      {t('console.skus.partbook.retry')}
+                    </Button>
+                  </HStack>
+                )}
+
+                {data && data.diff.length === 0 && <Text fontSize="sm">{t('console.skus.partbook.empty')}</Text>}
+                {data && data.diff.length > 0 && <DiffPreview diff={data.diff} />}
+                {data && data.withoutSku > 0 && (
+                  <Text fontSize="xs" color="fg.muted">
+                    {t('console.skus.partbook.withoutSku', { count: data.withoutSku })}
+                  </Text>
+                )}
+                {commitImport.error && <Text color="fg.error">{commitImport.error.message}</Text>}
+              </Stack>
+            </Dialog.Body>
+            <Dialog.Footer>
+              <ButtonGroup size="sm">
+                <Button variant="outline" onClick={() => onOpenChange(false)}>
+                  {t('common.cancel')}
+                </Button>
+                <Button
+                  disabled={!data || !hasChanges}
+                  loading={commitImport.isPending}
+                  onClick={() => {
+                    if (data) commitImport.mutate(data.csv, { onSuccess: () => onOpenChange(false) });
                   }}
                 >
                   {t('console.csv.commit')}

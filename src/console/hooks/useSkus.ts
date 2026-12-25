@@ -11,3 +11,15 @@ export function useCommitSkusImport() {
     onSuccess: () => void qc.invalidateQueries({ queryKey: ['skus'] }),
   });
 }
+
+/** What partbook would change. Always stale, so it is read anew each time the dialog opens (`enabled` turns true). */
+export const usePartbookSkusPreview = (enabled: boolean) =>
+  useQuery({ queryKey: ['partbookSkus'], queryFn: api.previewPartbookSkus, enabled, retry: false, staleTime: 0, refetchOnReconnect: false });
+
+export function useCommitPartbookSkus() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (csvText: string) => api.mergeSkusCommit(csvText),
+    onSuccess: () => void qc.invalidateQueries({ queryKey: ['skus'] }),
+  });
+}

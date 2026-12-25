@@ -68,6 +68,16 @@ OIDC_AUDIENCE = "scantally-api"
 # binding = "PART_FINDER"
 # service_id = "REPLACE_WITH_YOUR_VPC_SERVICE_ID"
 
+# Optional: base URL of a partbook server (without /api/v1) to import the SKU reference list from (https).
+# ScanTally signs in to it with its own service account; its secret is OIDC_SERVICE_CLIENT_SECRET below.
+# The import stays off until all three are set.
+# PARTBOOK_BASE_URL = "https://partbook.example.com"
+# OIDC_SERVICE_CLIENT_ID = "scantally-svc"
+# As with part-finder, a private server can be reached through a Workers VPC service (plain http is then allowed).
+# [[vpc_services]]
+# binding = "PARTBOOK"
+# service_id = "REPLACE_WITH_YOUR_VPC_SERVICE_ID"
+
 # Optional. Clock skew tolerated when checking exp/nbf of every token, as "60s" or "2m". Default "60s".
 # OIDC_CLOCK_SKEW = "60s"
 
@@ -87,5 +97,6 @@ OIDC_AUDIENCE = "scantally-api"
 #   OIDC_CLIENT_SECRET  - console OIDC confidential client secret
 #   SESSION_SIGNING_KEY - HMAC key (base64, 32 bytes) signing the console session ID cookie
 #   OAUTH_STATE_KEY     - AES-GCM key (base64, 32 bytes) encrypting the short-lived st_oauth cookie
+#   OIDC_SERVICE_CLIENT_SECRET - optional, secret of the service account used for partbook
 #   TOKEN_ENC_KEY       - AES-GCM key (base64, 32 bytes) for scanner join tokens and for the IdP
 #                         refresh/access tokens stored in the `sessions` table
