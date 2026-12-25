@@ -7,6 +7,8 @@ const TEST_KID = 'test-key';
 const CONSOLE_CLIENT_ID = 'scantally-console';
 /** Must match PART_FINDER_API_KEY in vitest.config.ts. */
 const PART_FINDER_API_KEY = 'test-part-finder-key';
+/** What the mock IdP issues to the service account and the mock partbook accepts. */
+const SERVICE_TOKEN = 'mock-service-token';
 
 
 interface GlobalSetupContext {
@@ -146,8 +148,26 @@ export default async function setup({ provide }: GlobalSetupContext) {
       return;
     }
 
+    // A stand-in for partbook's GET /api/v1/supplier-parts, in two pages (see src/worker/partbook.ts).
+    if (url.pathname === '/partbook/api/v1/supplier-parts') {
+      if (req.headers.authorization !== `Bearer ${SERVICE_TOKEN}`) {
+        json(res, 401, { error: { code: 'unauthenticated', message: 'no' } });
+        return;
+      }
+      const item = (sku: string | null, name: string, status = 'active') => ({ id: 'x', sku, status: 'active', part: { id: 'p', name, status } });
+      json(res, 200, url.searchParams.get('cursor') === 'page2'
+        ? { items: [item('PB-2', 'Gear, 20T "steel"'), item('PB-3', 'Retired', 'inactive')], nextCursor: null }
+        : { items: [item('PB-1', 'New part name'), item(null, 'URL only')], nextCursor: 'page2' });
+      return;
+    }
+
     if (url.pathname === '/token' && req.method === 'POST') {
       const form = new URLSearchParams(await readBody(req));
+      if (form.get('grant_type') === 'client_credentials') {
+        const ok = form.get('client_id') === 'test-service-client' && form.get('client_secret') === btoa('test-service-secret');
+        json(res, ok ? 200 : 401, ok ? { access_token: SERVICE_TOKEN, token_type: 'Bearer', expires_in: 300 } : { error: 'invalid_client' });
+        return;
+      }
       if (form.get('grant_type') === 'authorization_code') {
         const [prefix, sub, rolesCsv, key, nonce] = (form.get('code') ?? '').split('|');
         if (prefix !== 'code' || !sub || !key) {

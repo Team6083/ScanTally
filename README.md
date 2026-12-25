@@ -108,6 +108,12 @@ The `[[ratelimits]]` bindings in `wrangler.example.toml` throttle `/api/scan/*` 
 
 The console can look up an unknown barcode on a [part-finder](https://github.com/Team6083/part-finder) server and fill the mapping dialog with the SKU it finds (part-finder covers UPC/EAN barcodes for goBILDA and REV Robotics, plus store SKUs). Set `PART_FINDER_URL` in `wrangler.toml` to the server's base URL (https only; plain http is accepted for `localhost`/`127.0.0.1`, or for any host when a Workers VPC service is bound as `PART_FINDER`, e.g. `[[vpc_services]] binding = "PART_FINDER" service_id = "..."`, in which case the Worker calls part-finder through that binding), and, if the server sets `PART_FINDER_API_KEY`, store the same value with `wrangler secret put PART_FINDER_API_KEY`. Leave `PART_FINDER_URL` unset to hide the button. The Worker calls part-finder itself, so the key never reaches the browser. A malformed `PART_FINDER_URL` is a configuration error like any other and makes every route return 500.
 
+### SKU import from partbook (optional)
+
+Admins can fill the SKU reference list from a [partbook](https://github.com/Team6083/partbook) server: **SKU reference → Import from partbook** lists the supplier SKUs of every active part, shows what would be added or renamed, and applies it after confirmation. Unlike the CSV import it never removes a SKU. Supplier parts without a SKU are left out, and when one SKU belongs to parts with different names, the first is used and the others are shown as rejected.
+
+Set `PARTBOOK_BASE_URL` (the server's root, without `/api/v1`; same URL rules as `PART_FINDER_URL`, with `PARTBOOK` as the optional VPC binding) and `OIDC_SERVICE_CLIENT_ID` in `wrangler.toml`, and store the client's secret with `wrangler secret put OIDC_SERVICE_CLIENT_SECRET`. The button appears once all three are set. The service account is described in [`docs/oidc-keycloak.md`](./docs/oidc-keycloak.md#service-account-for-outbound-calls).
+
 ### OIDC setup
 
 Full instructions, including how session revocation works, are in [`docs/oidc-keycloak.md`](./docs/oidc-keycloak.md). In short:

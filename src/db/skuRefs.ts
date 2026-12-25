@@ -26,7 +26,7 @@ export async function namesForSkus(db: Db, skus: string[]): Promise<Map<string, 
   return new Map(rows.map((r) => [r.sku, r.name]));
 }
 
-/** Applies a previously-previewed dry-run diff: the CSV wholesale replaces the table. */
+/** Applies the diff of a SKU import (diffSkuCsv); SKUs it does not mention are left alone. */
 export async function applySkuCsvImport(d1: D1Database, db: Db, diff: SkuCsvDiffRow[], actor: string, now: string): Promise<void> {
   const queries = [];
   for (const row of diff) {
