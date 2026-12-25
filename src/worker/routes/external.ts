@@ -1,6 +1,6 @@
 import { OpenAPIHono, createRoute, z } from '@hono/zod-openapi';
 import type { AppBindings } from '../app-context';
-import { requireApiRole } from '../externalAuth';
+import { requireApiRole, restrictUserCallers } from '../externalAuth';
 import { notFound } from '../errors';
 import { getJob, listJobsForExternalApi } from '../../db/jobs';
 import { computeLiveSummary } from '../../db/summary';
@@ -14,6 +14,9 @@ import { listGlobalRuleRows } from '../../db/conversionRules';
 import { loadEventConversion } from '../../db/conversionPreview';
 import { listChangesAfter } from '../../db/changeLogQueries';
 import type { JobsTable } from '../../db/schema';
+import { getShareLevel } from '../../db/jobShares';
+import { accessAtLeast, resolveAccess } from '../../domain/jobAccess';
+import type { Context } from 'hono';
 
 const errorSchema = z
   .object({
@@ -176,12 +179,14 @@ function jobDto(job: JobsTable) {
 
 const authResponses = {
   401: { content: { 'application/json': { schema: errorSchema } }, description: 'Missing or invalid bearer token' },
-  403: { content: { 'application/json': { schema: errorSchema } }, description: 'Missing the required API role' },
+  403: { content: { 'application/json': { schema: errorSchema } }, description: 'Missing the required role, or (for a person\'s token) an endpoint that needs an API read role' },
 };
 
 const listJobsRoute = createRoute({
   method: 'get',
   path: '/jobs',
+  description:
+    'Service callers (API read role) see every job. A person\'s own access token (member or admin, no API read role) lists only the jobs that person can see: their own, those shared with them, those with general access, and every job for admins.',
   request: {
     query: z.object({
       status: z.enum(['open', 'paused', 'closed']).optional(),
@@ -203,6 +208,8 @@ const listJobsRoute = createRoute({
 const getJobRoute = createRoute({
   method: 'get',
   path: '/jobs/{id}',
+  description:
+    'Service callers read any job. A person\'s own access token needs at least viewer access to the job; without it the answer is 404, the same as for a missing job.',
   request: { params: z.object({ id: z.string() }) },
   responses: {
     200: { content: { 'application/json': { schema: z.object({ job: jobSchema }) } }, description: 'Job metadata' },
@@ -214,6 +221,8 @@ const getJobRoute = createRoute({
 const getSummaryRoute = createRoute({
   method: 'get',
   path: '/jobs/{id}/summary',
+  description:
+    'Service callers read any job. A person\'s own access token needs at least viewer access to the job; without it the answer is 404, the same as for a missing job.',
   request: { params: z.object({ id: z.string() }) },
   responses: {
     200: {
@@ -228,6 +237,8 @@ const getSummaryRoute = createRoute({
 const getJobMappingsRoute = createRoute({
   method: 'get',
   path: '/jobs/{id}/mappings',
+  description:
+    'Needs an API read role; a person\'s own access token gets 403.',
   request: { params: z.object({ id: z.string() }) },
   responses: {
     200: {
@@ -242,6 +253,8 @@ const getJobMappingsRoute = createRoute({
 const getEventsRoute = createRoute({
   method: 'get',
   path: '/jobs/{id}/events',
+  description:
+    'Needs an API read role; a person\'s own access token gets 403.',
   request: {
     params: z.object({ id: z.string() }),
     query: z.object({ cursor: z.string().optional(), limit: z.string().optional() }),
@@ -259,6 +272,8 @@ const getEventsRoute = createRoute({
 const getConversionRulesRoute = createRoute({
   method: 'get',
   path: '/conversion-rules',
+  description:
+    'Needs an API read role; a person\'s own access token gets 403.',
   responses: {
     200: {
       content: { 'application/json': { schema: z.object({ rules: z.array(conversionRuleSchema) }) } },
@@ -271,6 +286,8 @@ const getConversionRulesRoute = createRoute({
 const getDeletionsRoute = createRoute({
   method: 'get',
   path: '/deletions',
+  description:
+    'Needs an API read role; a person\'s own access token gets 403.',
   request: { query: z.object({ since: z.string().optional() }) },
   responses: {
     200: { content: { 'application/json': { schema: z.object({ deletions: z.array(deletionSchema) }) } }, description: 'Tombstones' },
@@ -281,6 +298,8 @@ const getDeletionsRoute = createRoute({
 const getMappingsRoute = createRoute({
   method: 'get',
   path: '/mappings',
+  description:
+    'Needs an API read role; a person\'s own access token gets 403.',
   request: { query: z.object({ updatedSince: z.string().optional(), cursor: z.string().optional(), limit: z.string().optional() }) },
   responses: {
     200: {
@@ -294,6 +313,8 @@ const getMappingsRoute = createRoute({
 const getSkusRoute = createRoute({
   method: 'get',
   path: '/skus',
+  description:
+    'Needs an API read role; a person\'s own access token gets 403.',
   responses: {
     200: { content: { 'application/json': { schema: z.object({ skus: z.array(skuSchema) }) } }, description: 'SKU reference list' },
     ...authResponses,
@@ -303,6 +324,8 @@ const getSkusRoute = createRoute({
 const getChangesRoute = createRoute({
   method: 'get',
   path: '/changes',
+  description:
+    'Needs an API read role; a person\'s own access token gets 403.',
   request: { query: z.object({ afterSeq: z.string().optional(), limit: z.string().optional() }) },
   responses: {
     200: { content: { 'application/json': { schema: z.object({ changes: z.array(changeSchema) }) } }, description: 'Raw change_log feed' },
@@ -317,10 +340,33 @@ const externalApp = new OpenAPIHono<AppBindings>({
   },
 });
 externalApp.use('*', requireApiRole);
+externalApp.use('*', restrictUserCallers);
+
+/**
+ * The job, if this caller may read it. Service callers read every job. A user caller needs viewer
+ * access or more (admins act as owner); without it the answer is the same 404 as for a missing job.
+ */
+async function readableJob(c: Context<AppBindings>, id: string): Promise<JobsTable> {
+  const db = c.get('db');
+  const job = await getJob(db, id);
+  if (!job) throw notFound('Job not found');
+  const caller = c.get('apiCaller');
+  if (caller?.kind === 'user') {
+    const access = resolveAccess({
+      isAdmin: caller.isAdmin,
+      isOwner: job.owner_sub === caller.sub,
+      generalAccess: job.general_access,
+      shareLevel: await getShareLevel(db, job.id, caller.sub),
+    });
+    if (!accessAtLeast(access, 'viewer')) throw notFound('Job not found');
+  }
+  return job;
+}
 
 export const externalRoutes = externalApp
   .openapi(listJobsRoute, async (c) => {
     const q = c.req.valid('query');
+    const caller = c.get('apiCaller');
     const limit = Math.min(Number(q.limit ?? '200') || 200, 200);
     const { rows, nextCursor } = await listJobsForExternalApi(c.get('db'), {
       status: q.status,
@@ -328,20 +374,19 @@ export const externalRoutes = externalApp
       includeArchived: q.includeArchived === 'true',
       cursor: q.cursor,
       limit,
+      viewer: caller?.kind === 'user' ? { sub: caller.sub, isAdmin: caller.isAdmin } : undefined,
     });
     return c.json({ jobs: rows.map(jobDto), nextCursor }, 200);
   })
   .openapi(getJobRoute, async (c) => {
     const { id } = c.req.valid('param');
-    const job = await getJob(c.get('db'), id);
-    if (!job) throw notFound('Job not found');
+    const job = await readableJob(c, id);
     return c.json({ job: jobDto(job) }, 200);
   })
   .openapi(getSummaryRoute, async (c) => {
     const { id } = c.req.valid('param');
     const db = c.get('db');
-    const job = await getJob(db, id);
-    if (!job) throw notFound('Job not found');
+    const job = await readableJob(c, id);
     const lines =
       job.status === 'closed'
         ? (await getFrozenLines(db, job.id)).map(frozenLineToSummary)

@@ -1,5 +1,6 @@
 import type { Db } from '../db/client';
 import type { Env } from '../shared/env';
+import type { ApiCallerKind } from '../auth/roles';
 
 export interface ConsoleSession {
   sub: string;
@@ -7,6 +8,14 @@ export interface ConsoleSession {
   photoUrl?: string;
   roles: string[];
   csrfToken: string;
+}
+
+export interface ApiCaller {
+  sub: string;
+  roles: string[];
+  /** service: full read access. user: a person with their own token, scoped by job access. */
+  kind: ApiCallerKind;
+  isAdmin: boolean;
 }
 
 export interface Variables {
@@ -17,6 +26,8 @@ export interface Variables {
   sessionId?: string;
   /** Set by scanner auth once a token resolves to a job, so logs never carry the raw token. */
   logJobId?: string;
+  /** Set by external API auth. */
+  apiCaller?: ApiCaller;
 }
 
 export interface AppBindings {

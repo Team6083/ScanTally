@@ -4,12 +4,13 @@
  */
 
 import { createRemoteJWKSet, jwtVerify, type JWTVerifyGetKey } from 'jose';
-import { missingRole, unauthorized } from '../worker/errors';
-import { parseClockSkewSeconds, parseRoleList, type Env } from '../shared/env';
-import { extractRoles, hasAnyRole } from './roles';
+import { unauthorized } from '../worker/errors';
+import { parseClockSkewSeconds, type Env } from '../shared/env';
+import { extractRoles } from './roles';
 import { getDiscovery } from './discovery';
 import { allowedJwtAlgs, assertAllowedAlg } from './jwtPolicy';
 
+/** A caller whose credential is valid; what it may read depends on its roles (see `apiCallerKind`). */
 export interface AuthenticatedApiCaller {
   sub: string;
   roles: string[];
@@ -31,7 +32,7 @@ function jwksFor(url: string): JWTVerifyGetKey {
   return jwks;
 }
 
-type OidcBearerEnv = Pick<Env, 'OIDC_ISSUER' | 'OIDC_AUDIENCE' | 'API_READ_ROLES' | 'OIDC_JWT_ALGS' | 'OIDC_CLOCK_SKEW'>;
+type OidcBearerEnv = Pick<Env, 'OIDC_ISSUER' | 'OIDC_AUDIENCE' | 'OIDC_JWT_ALGS' | 'OIDC_CLOCK_SKEW'>;
 
 export class OidcBearerAuthenticator implements ApiAuthenticator {
   constructor(private readonly env: OidcBearerEnv) {}
@@ -65,9 +66,7 @@ export class OidcBearerAuthenticator implements ApiAuthenticator {
     }
     if (typeof payload.sub !== 'string') throw unauthorized('Token has no subject');
 
-    const roles = extractRoles(payload);
-    if (!hasAnyRole(roles, parseRoleList(this.env.API_READ_ROLES))) throw missingRole('Missing required API role');
-
-    return { sub: payload.sub, roles };
+    // Which routes the roles allow is decided by requireApiRole, not here.
+    return { sub: payload.sub, roles: extractRoles(payload) };
   }
 }
