@@ -44,7 +44,12 @@ export default function SummaryTab() {
   const skuColumns: DataColumn<ResolvedSummaryLine>[] = [
     ...locationColumns,
     { key: 'sku', header: t('console.fields.sku'), cell: (l) => l.sku },
-    { key: 'displayName', header: t('console.fields.name'), cell: (l) => l.displayName },
+    {
+      key: 'displayName',
+      header: t('console.fields.name'),
+      // Capped and wrapped, so a long name (even one without spaces) does not squeeze the other columns.
+      cell: (l) => l.displayName && <Text as="span" display="block" maxW={{ md: 'sm' }} overflowWrap="anywhere">{l.displayName}</Text>,
+    },
     { key: 'quantity', header: t('console.fields.quantity'), cell: (l) => l.quantity },
     {
       key: 'barcodes', header: t('console.summary.barcodes'), cell: (l) => <BarcodeContributions barcodes={l.barcodes} withRaw />,
