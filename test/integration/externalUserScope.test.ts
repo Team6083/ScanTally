@@ -27,6 +27,10 @@ async function get(path: string, token: string) {
   return SELF.fetch(`https://example.com/api/v1${path}`, { headers: { authorization: `Bearer ${token}` } });
 }
 
+async function send(method: string, path: string, token: string) {
+  return SELF.fetch(`https://example.com/api/v1${path}`, { method, headers: { authorization: `Bearer ${token}` } });
+}
+
 async function listIds(token: string, query = ''): Promise<string[]> {
   const res = await get(`/jobs${query}`, token);
   expect(res.status).toBe(200);
@@ -165,6 +169,100 @@ describe('external API with a person\'s own token', () => {
     const res = await get('/jobs', await mintToken(alice, ['some-other-role']));
     expect(res.status).toBe(403);
     expect((await res.json<{ error: { code: string } }>()).error.code).toBe('missing_role');
+  });
+
+  it('does not serve user callers through trailing-slash variants', async () => {
+    const jobs = await scenario();
+    const token = await mintToken(alice, [MEMBER()]);
+    for (const path of ['/jobs/', `/jobs/${jobs.own}/`, `/jobs/${jobs.own}/summary/`]) {
+      const res = await get(path, token);
+      expect(res.status, path).not.toBe(200);
+      expect(await res.text(), path).not.toContain(jobs.own);
+    }
+  });
+
+  it('allows HEAD on a visible job but only GET or HEAD for user callers', async () => {
+    const jobs = await scenario();
+    const token = await mintToken(alice, [MEMBER()]);
+    expect((await send('HEAD', `/jobs/${jobs.own}`, token)).status).toBe(200);
+    for (const method of ['POST', 'PUT', 'PATCH', 'DELETE']) {
+      for (const path of ['/jobs', `/jobs/${jobs.own}`, `/jobs/${jobs.own}/summary`]) {
+        const res = await send(method, path, token);
+        expect(res.status, `${method} ${path}`).toBe(403);
+        expect((await res.json<{ error: { code: string } }>()).error.code).toBe('missing_role');
+      }
+    }
+  });
+
+  it('answers an encoded path to a forbidden endpoint with 403', async () => {
+    const jobs = await scenario();
+    const token = await mintToken(alice, [MEMBER()]);
+    for (const path of [`/jobs/${jobs.own}/%65vents`, `/jobs/${jobs.own}/%73ummary%2f`, '/%6aobs/../skus']) {
+      const res = await get(path, token);
+      expect(res.status, path).not.toBe(200);
+      expect(await res.text(), path).not.toContain('"events"');
+    }
+    expect((await get(`/jobs/${jobs.own}/%65vents`, token)).status).toBe(403);
+  });
+
+  it('lists archived jobs the person can see only with includeArchived, and still reads them', async () => {
+    const jobs = await scenario();
+    await testDb().updateTable('jobs').set({ archived: 1 }).where('id', 'in', [jobs.own, jobs.shared, jobs.hidden]).execute();
+    const token = await mintToken(alice, [MEMBER()]);
+    const plain = await listIds(token);
+    expect(plain).not.toContain(jobs.own);
+    const all = await listIds(token, '?includeArchived=true');
+    expect(all).toContain(jobs.own);
+    expect(all).toContain(jobs.shared);
+    expect(all).not.toContain(jobs.hidden);
+    expect((await get(`/jobs/${jobs.own}`, token)).status).toBe(200);
+    expect((await get(`/jobs/${jobs.hidden}`, token)).status).toBe(404);
+  });
+
+  it('serves the frozen summary of a closed job to people with access, 404 otherwise', async () => {
+    const jobs = await scenario();
+    await testDb().updateTable('jobs').set({ status: 'closed' }).where('id', 'in', [jobs.shared, jobs.hidden]).execute();
+    const token = await mintToken(alice, [MEMBER()]);
+    const ok = await get(`/jobs/${jobs.shared}/summary`, token);
+    expect(ok.status).toBe(200);
+    expect(await ok.json()).toMatchObject({ frozen: true });
+    expect((await get(`/jobs/${jobs.hidden}/summary`, token)).status).toBe(404);
+  });
+
+  it('gives an editor share read access', async () => {
+    const tag = crypto.randomUUID().slice(0, 8);
+    const id = await seed(`editorShare-${tag}`, `other-${tag}`, 'off');
+    await share(id, alice, 'editor');
+    const token = await mintToken(alice, [MEMBER()]);
+    expect(await listIds(token)).toContain(id);
+    expect((await get(`/jobs/${id}`, token)).status).toBe(200);
+    expect((await get(`/jobs/${id}/summary`, token)).status).toBe(200);
+  });
+
+  it('lets a service token read a job and summary hidden from a person', async () => {
+    const jobs = await scenario();
+    const user = await mintToken(alice, [MEMBER()]);
+    const service = await mintToken('svc-sub', [SERVICE()]);
+    expect((await get(`/jobs/${jobs.hidden}`, user)).status).toBe(404);
+    expect((await get(`/jobs/${jobs.hidden}`, service)).status).toBe(200);
+    expect((await get(`/jobs/${jobs.hidden}/summary`, service)).status).toBe(200);
+  });
+
+  it('pages through the same set of jobs a single call returns', async () => {
+    await scenario();
+    await scenario();
+    const token = await mintToken(alice, [MEMBER()]);
+    const whole = await listIds(token);
+    const seen: string[] = [];
+    let cursor: string | null = null;
+    do {
+      const res = await get(`/jobs?limit=2${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ''}`, token);
+      const body: { jobs: Array<{ id: string }>; nextCursor: string | null } = await res.json();
+      seen.push(...body.jobs.map((j) => j.id));
+      cursor = body.nextCursor;
+    } while (cursor);
+    expect(new Set(seen)).toEqual(new Set(whole));
+    expect(seen.length).toBe(whole.length);
   });
 
   describe('with ALLOWED_ROLES unset', () => {
