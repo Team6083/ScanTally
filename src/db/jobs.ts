@@ -50,6 +50,8 @@ export interface ExternalJobFilters {
   includeArchived?: boolean;
   cursor?: string;
   limit: number;
+  /** Only jobs this person can see (admins see all). Unset: every job. */
+  viewer?: JobViewer;
 }
 
 export async function listJobsForExternalApi(
@@ -57,6 +59,10 @@ export async function listJobsForExternalApi(
   filters: ExternalJobFilters,
 ): Promise<{ rows: JobsTable[]; nextCursor: string | null }> {
   let query = db.selectFrom('jobs').selectAll();
+  const viewer = filters.viewer;
+  if (viewer && !viewer.isAdmin) {
+    query = query.where((eb) => eb.or([eb('owner_sub', '=', viewer.sub), sharedWithPredicate(viewer.sub)]));
+  }
   if (filters.status) query = query.where('status', '=', filters.status);
   if (!filters.includeArchived) query = query.where('archived', '=', 0);
   if (filters.updatedSince) query = query.where('updated_at', '>=', filters.updatedSince);

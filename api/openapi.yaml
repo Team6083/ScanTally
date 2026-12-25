@@ -468,6 +468,10 @@ components:
 paths:
   /jobs:
     get:
+      description: "Service callers (API read role) see every job. A person's own
+        access token (member or admin, no API read role) lists only the jobs
+        that person can see: their own, those shared with them, those with
+        general access, and every job for admins."
       parameters:
         - schema:
             type: string
@@ -527,13 +531,17 @@ paths:
               schema:
                 $ref: "#/components/schemas/Error"
         "403":
-          description: Missing the required API role
+          description: Missing the required role, or (for a person's token) an endpoint
+            that needs an API read role
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/Error"
   /jobs/{id}:
     get:
+      description: Service callers read any job. A person's own access token needs at
+        least viewer access to the job; without it the answer is 404, the same
+        as for a missing job.
       parameters:
         - schema:
             type: string
@@ -559,7 +567,8 @@ paths:
               schema:
                 $ref: "#/components/schemas/Error"
         "403":
-          description: Missing the required API role
+          description: Missing the required role, or (for a person's token) an endpoint
+            that needs an API read role
           content:
             application/json:
               schema:
@@ -572,6 +581,9 @@ paths:
                 $ref: "#/components/schemas/Error"
   /jobs/{id}/summary:
     get:
+      description: Service callers read any job. A person's own access token needs at
+        least viewer access to the job; without it the answer is 404, the same
+        as for a missing job.
       parameters:
         - schema:
             type: string
@@ -604,7 +616,8 @@ paths:
               schema:
                 $ref: "#/components/schemas/Error"
         "403":
-          description: Missing the required API role
+          description: Missing the required role, or (for a person's token) an endpoint
+            that needs an API read role
           content:
             application/json:
               schema:
@@ -617,6 +630,7 @@ paths:
                 $ref: "#/components/schemas/Error"
   /jobs/{id}/mappings:
     get:
+      description: Needs an API read role; a person's own access token gets 403.
       parameters:
         - schema:
             type: string
@@ -645,7 +659,8 @@ paths:
               schema:
                 $ref: "#/components/schemas/Error"
         "403":
-          description: Missing the required API role
+          description: Missing the required role, or (for a person's token) an endpoint
+            that needs an API read role
           content:
             application/json:
               schema:
@@ -658,6 +673,7 @@ paths:
                 $ref: "#/components/schemas/Error"
   /jobs/{id}/events:
     get:
+      description: Needs an API read role; a person's own access token gets 403.
       parameters:
         - schema:
             type: string
@@ -700,7 +716,8 @@ paths:
               schema:
                 $ref: "#/components/schemas/Error"
         "403":
-          description: Missing the required API role
+          description: Missing the required role, or (for a person's token) an endpoint
+            that needs an API read role
           content:
             application/json:
               schema:
@@ -713,6 +730,7 @@ paths:
                 $ref: "#/components/schemas/Error"
   /conversion-rules:
     get:
+      description: Needs an API read role; a person's own access token gets 403.
       responses:
         "200":
           description: Global conversion rules in the order they are applied (disabled
@@ -735,13 +753,15 @@ paths:
               schema:
                 $ref: "#/components/schemas/Error"
         "403":
-          description: Missing the required API role
+          description: Missing the required role, or (for a person's token) an endpoint
+            that needs an API read role
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/Error"
   /deletions:
     get:
+      description: Needs an API read role; a person's own access token gets 403.
       parameters:
         - schema:
             type: string
@@ -769,13 +789,15 @@ paths:
               schema:
                 $ref: "#/components/schemas/Error"
         "403":
-          description: Missing the required API role
+          description: Missing the required role, or (for a person's token) an endpoint
+            that needs an API read role
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/Error"
   /mappings:
     get:
+      description: Needs an API read role; a person's own access token gets 403.
       parameters:
         - schema:
             type: string
@@ -818,13 +840,15 @@ paths:
               schema:
                 $ref: "#/components/schemas/Error"
         "403":
-          description: Missing the required API role
+          description: Missing the required role, or (for a person's token) an endpoint
+            that needs an API read role
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/Error"
   /skus:
     get:
+      description: Needs an API read role; a person's own access token gets 403.
       responses:
         "200":
           description: SKU reference list
@@ -846,13 +870,15 @@ paths:
               schema:
                 $ref: "#/components/schemas/Error"
         "403":
-          description: Missing the required API role
+          description: Missing the required role, or (for a person's token) an endpoint
+            that needs an API read role
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/Error"
   /changes:
     get:
+      description: Needs an API read role; a person's own access token gets 403.
       parameters:
         - schema:
             type: string
@@ -885,7 +911,8 @@ paths:
               schema:
                 $ref: "#/components/schemas/Error"
         "403":
-          description: Missing the required API role
+          description: Missing the required role, or (for a person's token) an endpoint
+            that needs an API read role
           content:
             application/json:
               schema:

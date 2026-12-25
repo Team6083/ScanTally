@@ -57,7 +57,7 @@ OIDC back-channel logout (the IdP notifying ScanTally the moment a session ends)
 
 ## Roles
 
-`ALLOWED_ROLES` (who may use the console), `ADMIN_ROLES` (required) and `API_READ_ROLES` (external API) are comma-separated lists; a token with any one entry matches. They are matched against the **access token**:
+`ALLOWED_ROLES` (who may use the console), `ADMIN_ROLES` (required) and `API_READ_ROLES` (external API) are comma-separated lists; a token with any one entry matches. `API_READ_ROLES` makes a token a service caller with full read access to the external API. `ALLOWED_ROLES` and `ADMIN_ROLES` also decide which people may call the external API with their own token, scoped by job sharing; with `ALLOWED_ROLES` unset, no member can do so. Do not put one role in both `API_READ_ROLES` and `ALLOWED_ROLES`/`ADMIN_ROLES`: every holder would become a service caller (ScanTally logs a warning). They are matched against the **access token**:
 
 - `name` is a **realm role** (`realm_access.roles`); `client-id:name` is a **client role** (`resource_access.<client-id>.roles`). A plain name never matches a client role, and the other way round. Role names must not contain `,`; a realm role whose name contains `:` is indistinguishable from a client role.
 - Example for roles that are client roles of the console client: `ALLOWED_ROLES=scantally-console:inventory-member`, `ADMIN_ROLES=scantally-console:inventory-admin`.
@@ -70,7 +70,22 @@ OIDC back-channel logout (the IdP notifying ScanTally the moment a session ends)
 
 1. Create a service-account client and give it the `inventory-api-read` role (`API_READ_ROLES`).
 2. Add an audience mapper so its access tokens carry `aud = OIDC_AUDIENCE`.
-3. Fetch tokens with the client-credentials grant and send them as `Authorization: Bearer <token>`. Tokens without the API role get 403.
+3. Fetch tokens with the client-credentials grant and send them as `Authorization: Bearer <token>`. Tokens with this role are service callers and read everything.
+
+**Give `API_READ_ROLES` only to service-account clients**, ideally as a client role of that client: anyone whose token carries it reads every job, whatever the job sharing settings say. Do not add it to a realm default role or to a group people belong to.
+
+## People using their own token (browser apps)
+
+A front end (for example a procurement system) can call the external API as the signed-in person and read only what that person can see in ScanTally. The token must not carry an `API_READ_ROLES` role; the person is then a member (an `ALLOWED_ROLES` role, which must be set for this, or an `ADMIN_ROLES` role) and is scoped by job sharing.
+
+1. Create a **public** client for the app (Standard flow on, client authentication off) and require **PKCE** (`S256`). Set its redirect URIs and web origins to the app's own.
+2. Add an audience mapper so its access tokens carry `aud = OIDC_AUDIENCE`, and make sure the member role reaches the access token (client roles need the client's scope or a mapper).
+
+   **Warning:** put the audience mapper (`aud = OIDC_AUDIENCE`) only on the procurement/app client itself, never on a shared or realm-default client scope or on other clients. ScanTally does not check which client issued a person's token (`azp`), so every client whose tokens carry that audience and a member role can read that person's jobs.
+3. Add the app's origin to `CORS_ALLOWED_ORIGINS` (see [External API](../README.md#external-api)).
+4. The app sends the access token as `Authorization: Bearer <token>`. Only `GET /api/v1/jobs`, `GET /api/v1/jobs/{id}` and `GET /api/v1/jobs/{id}/summary` are open to people; other endpoints answer 403 `missing_role`, and a job the person cannot see answers 404.
+
+Role changes reach the API when the access token is next issued, so keep access token lifetimes short (the API does not check the IdP per request).
 
 ## Other OIDC providers
 

@@ -10,7 +10,7 @@ ScanTally is an open-source, Cloudflare-hosted web app for barcode-based stockta
 
 - Every scan is stored as an immutable event (barcode, quantity, device, scanner name, timestamp). Totals are computed from events; mistakes are fixed by adding `void` or `correction` events, never by editing.
 - Several devices can work on the same job at once. Each device is identified by a random ID kept in the browser, and admins can revoke a device.
-- **Jobs have an owner and can be shared**, like files in a cloud drive. Access is the higher of the job's **general access** (`off`, all members can view, all members can edit) and a per-user share (**viewer** or **editor**). New jobs are private (`off`); jobs that existed before sharing was introduced became "all members can edit" so nobody lost access. People are picked by name from a directory filled at login, so someone who has never signed in cannot be added yet. Sharing never grants more than the member role: without the role, all access is gone. Opening a job without access returns 404. The external API and the scanner join link are unaffected.
+- **Jobs have an owner and can be shared**, like files in a cloud drive. Access is the higher of the job's **general access** (`off`, all members can view, all members can edit) and a per-user share (**viewer** or **editor**). New jobs are private (`off`); jobs that existed before sharing was introduced became "all members can edit" so nobody lost access. People are picked by name from a directory filled at login, so someone who has never signed in cannot be added yet. Sharing never grants more than the member role: without the role, all access is gone. Opening a job without access returns 404. The scanner join link is unaffected. The external API follows the same rules for a person's own access token (jobs, one job and its summary only); tokens with an API read role keep reading everything.
 
   | | Viewer | Editor | Owner | Admin |
   |---|---|---|---|---|
@@ -65,7 +65,7 @@ cp wrangler.example.toml wrangler.toml     # wrangler.toml is git-ignored
 npx wrangler d1 create scantally           # put the returned database_id in wrangler.toml
 ```
 
-Edit `wrangler.toml`: set `PUBLIC_BASE_URL`, `OIDC_ISSUER`, `OIDC_CLIENT_ID`, `OIDC_AUDIENCE`, `ADMIN_ROLES` (required) and, if you want to restrict who may use the console or call the external API, `ALLOWED_ROLES` and `API_READ_ROLES` (see [roles](./docs/oidc-keycloak.md#roles)). `ROLE_MEMBER`, `ROLE_ADMIN`, `ROLE_API_READ`, `API_AUDIENCE` and `OIDC_ROLES_CLAIM` are no longer read. Never commit real account IDs, database IDs, domains or IdP details.
+Edit `wrangler.toml`: set `PUBLIC_BASE_URL`, `OIDC_ISSUER`, `OIDC_CLIENT_ID`, `OIDC_AUDIENCE`, `ADMIN_ROLES` (required) and, optionally, `ALLOWED_ROLES` and `API_READ_ROLES` (see [roles](./docs/oidc-keycloak.md#roles)). `API_READ_ROLES` marks service callers with full read access to the external API; `ALLOWED_ROLES` (restricting who may use the console) and `ADMIN_ROLES` also decide which people may call the external API with their own token, scoped by job sharing. With `ALLOWED_ROLES` unset, no member can call the external API as a user (admins and service callers still can). `ROLE_MEMBER`, `ROLE_ADMIN`, `ROLE_API_READ`, `API_AUDIENCE` and `OIDC_ROLES_CLAIM` are no longer read. Never commit real account IDs, database IDs, domains or IdP details.
 
 Secrets (set with `wrangler secret put <NAME>`; locally, put them in a `.dev.vars` file):
 
@@ -125,20 +125,26 @@ The scanner must act as a keyboard wedge: keyboard output enabled, **Enter** as 
 
 ## External API
 
-Authenticate with `Authorization: Bearer <access token>` obtained from your IdP via client-credentials. Errors use `{ "error": { "code", "message", "details" } }` (`details` only when there is extra data; field errors of a `400 invalid_request` are in `details.fields`); lists use opaque cursors. Query parameters and JSON fields are camelCase. Every response, errors included, carries `X-App-Version`, `X-App-Commit` and `X-Request-ID` (a caller-supplied `X-Request-ID` of up to 128 letters, digits, `.`, `_`, `-` is echoed back; otherwise one is generated).
+Authenticate with `Authorization: Bearer <access token>` from your IdP. Who is calling is decided by the token's roles:
+
+- **Service caller**: the token has an `API_READ_ROLES` role (a client-credentials service account). Full read access to every endpoint below. Give `API_READ_ROLES` only to service accounts: anyone holding it reads every job.
+- **User caller**: a person's own access token (e.g. a browser app using Authorization Code + PKCE) without an API read role, from an admin (`ADMIN_ROLES`) or, when `ALLOWED_ROLES` is set, a holder of an `ALLOWED_ROLES` role. Unlike the console, an unset `ALLOWED_ROLES` does not make everyone a member here. A user caller can read only `GET /jobs`, `GET /jobs/:id` and `GET /jobs/:id/summary`, and only for jobs they can see (owner, general access, a share; admins see all). A job they cannot see is `404 not_found`, like a missing one. Every other endpoint answers `403 missing_role`.
+- Any other token gets `403 missing_role`.
+
+Errors use `{ "error": { "code", "message", "details" } }` (`details` only when there is extra data; field errors of a `400 invalid_request` are in `details.fields`); lists use opaque cursors. Query parameters and JSON fields are camelCase. Every response, errors included, carries `X-App-Version`, `X-App-Commit` and `X-Request-ID` (a caller-supplied `X-Request-ID` of up to 128 letters, digits, `.`, `_`, `-` is echoed back; otherwise one is generated).
 
 CORS is off by default. Set `CORS_ALLOWED_ORIGINS` to a comma-separated list of exact origins (e.g. `https://app.example.com`; no path or trailing slash) to let browser pages on those origins call `/api/v1` with a bearer token, or to a lone `*` for any origin; subdomain wildcards such as `https://*.example.com` are not supported, and an empty entry (e.g. `https://a.example,`) is refused. Preflights are answered without a token, API error responses (401, 403, 400, 404 and handler errors) carry the CORS headers too, but a `500 config_error` from an invalid configuration does not (the configuration is checked before CORS runs). Credentials are never allowed. Only `/api/v1` is affected; the console, scanner and `/auth` routes never get CORS headers.
 
 | Endpoint | Purpose |
 | --- | --- |
-| `GET /api/v1/jobs` | Jobs ordered by `updatedAt` (`status`, `updatedSince`, `includeArchived`, `cursor`, `limit`) |
-| `GET /api/v1/jobs/:id` | Job info, including its switches (`skuResolution`, `locationSwitching`, `duplicateWarning`, `quantityInput`) |
+| `GET /api/v1/jobs` | Jobs ordered by `updatedAt` (`status`, `updatedSince`, `includeArchived`, `cursor`, `limit`); a user caller gets only the jobs they can see |
+| `GET /api/v1/jobs/:id` | Job info (viewer access or more for a user caller), including its switches (`skuResolution`, `locationSwitching`, `duplicateWarning`, `quantityInput`) |
 | `GET /api/v1/jobs/:id/summary` | Per-SKU and unknown-barcode totals (`lineType` `sku`, `unknown`, or `barcode` when SKU resolution is off), each barcode with its resolution source (`job_mapping`, `global_mapping`, `sku_ref`); `location` is set per line when the job has location switching, else `null`; `frozen: true` for closed jobs |
-| `GET /api/v1/jobs/:id/mappings` | Mappings that apply only to this job |
-| `GET /api/v1/jobs/:id/events` | Raw events (with their `location`), ordered by server receive time |
-| `GET /api/v1/deletions?since=` | Tombstones for deleted jobs |
-| `GET /api/v1/mappings`, `GET /api/v1/skus` | Global barcode mappings and SKU reference list |
-| `GET /api/v1/changes?afterSeq=` | Raw change log |
+| `GET /api/v1/jobs/:id/mappings` | Mappings that apply only to this job (service callers only) |
+| `GET /api/v1/jobs/:id/events` | Raw events (with their `location`), ordered by server receive time (service callers only) |
+| `GET /api/v1/deletions?since=` | Tombstones for deleted jobs (service callers only) |
+| `GET /api/v1/mappings`, `GET /api/v1/skus` | Global barcode mappings and SKU reference list (service callers only) |
+| `GET /api/v1/changes?afterSeq=` | Raw change log (service callers only) |
 
 Suggested sync loop: poll `/jobs?updatedSince=<last sync>` and `/deletions?since=<last sync>`, then fetch `/jobs/:id/summary` for each job that changed. `updatedSince` is inclusive, so de-duplicate by ID.
 

@@ -180,7 +180,14 @@ let warnedUnrestricted = false;
 function warnUnrestricted(env: Env): void {
   if (warnedUnrestricted) return;
   warnedUnrestricted = true;
-  if (roleConfig(env).allowed === null) console.warn('ALLOWED_ROLES is not set: every logged-in user can use the console');
+  const config = roleConfig(env);
+  if (config.allowed === null) console.warn('ALLOWED_ROLES is not set: every logged-in user can use the console');
+  const overlap = config.apiRead.filter((r) => config.allowed?.includes(r) || config.admin.includes(r));
+  if (overlap.length > 0) {
+    console.warn(
+      `API_READ_ROLES overlaps ALLOWED_ROLES/ADMIN_ROLES (${overlap.join(', ')}): every member holding such a role is a service caller and reads every job through the external API`,
+    );
+  }
 }
 
 const LOOPBACK_HOSTS = new Set(['localhost', '127.0.0.1', '[::1]']);

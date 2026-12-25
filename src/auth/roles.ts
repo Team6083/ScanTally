@@ -38,3 +38,25 @@ export function consoleRoles(roles: string[], env: RoleEnv): { isAdmin: boolean;
   const isAdmin = hasAnyRole(roles, config.admin);
   return { isAdmin, isMember: isAdmin || config.allowed === null || hasAnyRole(roles, config.allowed) };
 }
+
+export type ApiCallerKind = 'service' | 'user';
+
+/**
+ * Who is calling the external API, decided by the token's roles:
+ * - any API_READ_ROLES role: a `service` caller with full read access;
+ * - otherwise a member, which here is an admin or (only when ALLOWED_ROLES is configured) a holder of
+ *   an ALLOWED_ROLES role: a `user` caller, scoped by job access;
+ * - otherwise null (no role: 403).
+ * Unlike `consoleRoles`, an unset ALLOWED_ROLES does not make everyone a member: a token that only has
+ * the right audience must not start seeing jobs just because the console is open to all.
+ */
+export function apiCallerKind(
+  roles: string[],
+  env: RoleEnv,
+): { kind: ApiCallerKind; isAdmin: boolean } | null {
+  const config = roleConfig(env);
+  const isAdmin = hasAnyRole(roles, config.admin);
+  if (hasAnyRole(roles, config.apiRead)) return { kind: 'service', isAdmin };
+  if (isAdmin || (config.allowed !== null && hasAnyRole(roles, config.allowed))) return { kind: 'user', isAdmin };
+  return null;
+}
