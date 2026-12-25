@@ -47,8 +47,8 @@ export default function SummaryTab() {
     {
       key: 'displayName',
       header: t('console.fields.name'),
-      // Capped and wrapped, so a long name (even one without spaces) does not squeeze the other columns.
-      cell: (l) => l.displayName && <Text as="span" display="block" maxW={{ md: 'sm' }} overflowWrap="anywhere">{l.displayName}</Text>,
+      // Capped and wrapped, so a long name (even one without spaces) does not squeeze the other columns. The table's scroll area sets nowrap.
+      cell: (l) => l.displayName && <Text as="span" display="block" maxW={{ md: 'sm' }} whiteSpace="normal" overflowWrap="anywhere">{l.displayName}</Text>,
     },
     { key: 'quantity', header: t('console.fields.quantity'), cell: (l) => l.quantity },
     {
