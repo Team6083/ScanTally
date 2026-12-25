@@ -120,12 +120,19 @@ export type CorsOrigins = null | 'any' | string[];
  * origin (scheme, host, optional port; no path, query, fragment, userinfo or trailing slash).
  */
 export function parseCorsOrigins(value: string | undefined): CorsOrigins {
-  if (value === undefined) return null;
-  const entries = value.split(',').map((o) => o.trim()).filter((o) => o.length > 0);
-  if (entries.length === 0) return null;
+  if (value === undefined || value.trim() === '') return null;
+  const entries = value.split(',').map((o) => o.trim());
+  if (entries.some((o) => o === '')) {
+    throw new InvalidConfigError('CORS_ALLOWED_ORIGINS', 'contains an empty entry (check for a stray or doubled comma)');
+  }
   if (entries.includes('*')) {
     if (entries.length > 1) throw new InvalidConfigError('CORS_ALLOWED_ORIGINS', '"*" cannot be combined with other origins');
     return 'any';
+  }
+  for (const entry of entries) {
+    if (entry.includes('*')) {
+      throw new InvalidConfigError('CORS_ALLOWED_ORIGINS', `"${entry}": subdomain wildcards are not supported; list each origin exactly, or use a lone "*"`);
+    }
   }
   for (const entry of entries) {
     let origin: string | null = null;

@@ -88,6 +88,22 @@ describe('CORS on the external API', () => {
     expect(missing.headers.get('access-control-allow-origin')).toBe(ALLOWED);
   });
 
+  it('adds the headers to a HEAD request and to an unmatched route', async () => {
+    const token = await mintToken([env.API_READ_ROLES]);
+    const head = await SELF.fetch('https://example.com/api/v1/jobs', { method: 'HEAD', headers: { authorization: `Bearer ${token}`, origin: ALLOWED } });
+    expect(head.status).toBe(200);
+    expect(head.headers.get('access-control-allow-origin')).toBe(ALLOWED);
+
+    const missing = await SELF.fetch('https://example.com/api/v1/does-not-exist-route', { headers: { authorization: `Bearer ${token}`, origin: ALLOWED } });
+    expect(missing.status).toBe(404);
+    expect(missing.headers.get('access-control-allow-origin')).toBe(ALLOWED);
+  });
+
+  it('does not treat an OPTIONS request without Origin as a preflight', async () => {
+    const res = await SELF.fetch('https://example.com/api/v1/jobs', { method: 'OPTIONS' });
+    expect(accessControl(res)).toEqual([]);
+  });
+
   it('never adds CORS headers outside /api/v1', async () => {
     for (const path of ['/api/console/jobs', '/api/scan/session', '/auth/me']) {
       const get = await SELF.fetch(`https://example.com${path}`, { headers: { origin: ALLOWED }, redirect: 'manual' });

@@ -119,12 +119,13 @@ describe('CORS_ALLOWED_ORIGINS', () => {
   it('is disabled when unset or blank', () => {
     expect(parseCorsOrigins(undefined)).toBeNull();
     expect(parseCorsOrigins('')).toBeNull();
-    expect(parseCorsOrigins(' , ')).toBeNull();
+    expect(parseCorsOrigins('   ')).toBeNull();
   });
 
-  it('parses a trimmed list of exact origins and drops blank entries', () => {
+  it('parses a trimmed list of exact origins', () => {
     expect(parseCorsOrigins('https://a.example')).toEqual(['https://a.example']);
-    expect(parseCorsOrigins(' https://a.example , http://localhost:5173,, ')).toEqual(['https://a.example', 'http://localhost:5173']);
+    expect(parseCorsOrigins(' https://a.example , http://localhost:5173 ')).toEqual(['https://a.example', 'http://localhost:5173']);
+    expect(parseCorsOrigins('http://[::1]:5173')).toEqual(['http://[::1]:5173']);
   });
 
   it('accepts a lone *', () => {
@@ -143,9 +144,17 @@ describe('CORS_ALLOWED_ORIGINS', () => {
       'a.example',
       'https://ok.example,https://a.example/',
       '*,https://a.example',
+      'https://*.example.com',
+      '*.example.com',
+      'https://A.example',
+      'https://a.example:443',
+      'https://a.example,',
+      'https://a.example,,https://b.example',
+      ',https://a.example',
     ]) {
       expect(() => parseCorsOrigins(bad), bad).toThrow(/CORS_ALLOWED_ORIGINS/);
     }
+    expect(() => parseCorsOrigins('https://*.example.com')).toThrow(/subdomain wildcards are not supported/);
     expect(() => assertEnv(validEnv({ CORS_ALLOWED_ORIGINS: 'https://a.example/' }))).toThrow(MissingConfigError);
   });
 });

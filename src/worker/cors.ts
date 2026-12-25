@@ -18,11 +18,12 @@ export const externalCors: MiddlewareHandler<AppBindings> = async (c, next) => {
   if (allowed === null) return next();
 
   const origin = c.req.header('origin');
-  const grant = origin !== undefined && (allowed === 'any' || allowed.includes(origin));
+  // "*" mode always answers the same way (so nothing varies by Origin); list mode grants only matches.
+  const grant = allowed === 'any' || (origin !== undefined && allowed.includes(origin));
   const apply = (headers: Headers) => {
     if (allowed !== 'any') headers.append('Vary', 'Origin');
     if (grant) {
-      headers.set('Access-Control-Allow-Origin', allowed === 'any' ? '*' : origin);
+      headers.set('Access-Control-Allow-Origin', allowed === 'any' ? '*' : origin!);
       headers.set('Access-Control-Expose-Headers', EXPOSE_HEADERS);
     }
   };
