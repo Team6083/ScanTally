@@ -24,6 +24,8 @@ export interface Env {
   API_READ_ROLES?: string;
   /** Clock skew tolerated when checking exp/nbf, e.g. "60s" or "2m". Defaults to 60s. */
   OIDC_CLOCK_SKEW?: string;
+  /** Optional comma-separated exact origins (or a lone "*") allowed to call the external API (/api/v1) from a browser; unset = CORS off. */
+  CORS_ALLOWED_ORIGINS?: string;
   /** Optional comma-separated JWT signature algorithm allow-list (asymmetric only); defaults to RS256. */
   OIDC_JWT_ALGS?: string;
 
@@ -109,6 +111,47 @@ export function parseClockSkewSeconds(value: string | undefined): number {
   return Number(match[1]) * (match[2] === 'm' ? 60 : 1);
 }
 
+/** Result of parsing CORS_ALLOWED_ORIGINS: null = CORS disabled, 'any' = "*", otherwise the exact origins. */
+export type CorsOrigins = null | 'any' | string[];
+
+/**
+ * Parses CORS_ALLOWED_ORIGINS strictly: unset/empty disables CORS; a lone "*" allows any origin
+ * (safe because credentials are never allowed); otherwise every entry must be an exact http(s)
+ * origin (scheme, host, optional port; no path, query, fragment, userinfo or trailing slash).
+ */
+export function parseCorsOrigins(value: string | undefined): CorsOrigins {
+  if (value === undefined || value.trim() === '') return null;
+  const entries = value.split(',').map((o) => o.trim());
+  if (entries.some((o) => o === '')) {
+    throw new InvalidConfigError('CORS_ALLOWED_ORIGINS', 'contains an empty entry (check for a stray or doubled comma)');
+  }
+  if (entries.includes('*')) {
+    if (entries.length > 1) throw new InvalidConfigError('CORS_ALLOWED_ORIGINS', '"*" cannot be combined with other origins');
+    return 'any';
+  }
+  for (const entry of entries) {
+    if (entry.includes('*')) {
+      throw new InvalidConfigError('CORS_ALLOWED_ORIGINS', `"${entry}": subdomain wildcards are not supported; list each origin exactly, or use a lone "*"`);
+    }
+  }
+  for (const entry of entries) {
+    let origin: string | null = null;
+    try {
+      const url = new URL(entry);
+      if (url.protocol === 'http:' || url.protocol === 'https:') origin = url.origin;
+    } catch {
+      // falls through to the error below
+    }
+    if (origin !== entry) {
+      throw new InvalidConfigError(
+        'CORS_ALLOWED_ORIGINS',
+        `"${entry}" must be an exact http(s) origin such as "https://app.example.com" (no path, trailing slash or credentials)`,
+      );
+    }
+  }
+  return [...new Set(entries)];
+}
+
 /** Splits a comma-separated role list; blank entries are dropped. */
 export function parseRoleList(value: string | undefined): string[] {
   return (value ?? '').split(',').map((r) => r.trim()).filter((r) => r.length > 0);
@@ -192,6 +235,7 @@ export function assertEnv(env: Env): void {
   }
   parseJwtAlgs(env.OIDC_JWT_ALGS);
   parseClockSkewSeconds(env.OIDC_CLOCK_SKEW);
+  parseCorsOrigins(env.CORS_ALLOWED_ORIGINS);
   parsePartFinderUrl(env.PART_FINDER_URL, !!env.PART_FINDER);
   warnUnrestricted(env);
 }

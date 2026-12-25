@@ -31,6 +31,7 @@ export default defineConfig({
                 PART_FINDER_API_KEY: 'test-part-finder-key',
                 APP_VERSION: '9.9.9-test',
                 APP_COMMIT: 'abc1234test',
+                CORS_ALLOWED_ORIGINS: 'https://allowed.example',
               },
             },
           })),
