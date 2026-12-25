@@ -10,6 +10,7 @@ import { scanRateLimit } from './rate-limit';
 import { authRoutes } from './routes/auth';
 import { scannerRoutes } from './routes/scanner';
 import { consoleRoutes } from './routes/console';
+import { externalCors } from './cors';
 import { externalRoutes } from './routes/external';
 
 const app = new Hono<AppBindings>();
@@ -24,6 +25,9 @@ app.use('*', async (c, next) => {
 
 app.use('/api/scan/*', scannerRouteHeaders);
 app.use('/api/scan/*', scanRateLimit);
+
+// Opt-in CORS for the external API only; registered before the route so preflights need no token.
+app.use('/api/v1/*', externalCors);
 
 app.route('/auth', authRoutes);
 app.route('/api/scan', scannerRoutes);
