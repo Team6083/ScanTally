@@ -1,7 +1,7 @@
 import { OpenAPIHono, createRoute, z } from '@hono/zod-openapi';
 import type { AppBindings } from '../app-context';
 import { requireApiRole, restrictUserCallers } from '../externalAuth';
-import { notFound } from '../errors';
+import { notFound, unauthorized } from '../errors';
 import { getJob, listJobsForExternalApi } from '../../db/jobs';
 import { computeLiveSummary } from '../../db/summary';
 import { frozenLineToSummary, getFrozenLines } from '../../db/jobResultLines';
@@ -342,6 +342,13 @@ const externalApp = new OpenAPIHono<AppBindings>({
 externalApp.use('*', requireApiRole);
 externalApp.use('*', restrictUserCallers);
 
+/** The resolved caller; fails closed (401) if the auth middleware did not set one. */
+function requireCaller(c: Context<AppBindings>) {
+  const caller = c.get('apiCaller');
+  if (!caller) throw unauthorized('Not authenticated');
+  return caller;
+}
+
 /**
  * The job, if this caller may read it. Service callers read every job. A user caller needs viewer
  * access or more (admins act as owner); without it the answer is the same 404 as for a missing job.
@@ -350,8 +357,8 @@ async function readableJob(c: Context<AppBindings>, id: string): Promise<JobsTab
   const db = c.get('db');
   const job = await getJob(db, id);
   if (!job) throw notFound('Job not found');
-  const caller = c.get('apiCaller');
-  if (caller?.kind === 'user') {
+  const caller = requireCaller(c);
+  if (caller.kind !== 'service') {
     const access = resolveAccess({
       isAdmin: caller.isAdmin,
       isOwner: job.owner_sub === caller.sub,
@@ -366,7 +373,7 @@ async function readableJob(c: Context<AppBindings>, id: string): Promise<JobsTab
 export const externalRoutes = externalApp
   .openapi(listJobsRoute, async (c) => {
     const q = c.req.valid('query');
-    const caller = c.get('apiCaller');
+    const caller = requireCaller(c);
     const limit = Math.min(Number(q.limit ?? '200') || 200, 200);
     const { rows, nextCursor } = await listJobsForExternalApi(c.get('db'), {
       status: q.status,
@@ -374,7 +381,7 @@ export const externalRoutes = externalApp
       includeArchived: q.includeArchived === 'true',
       cursor: q.cursor,
       limit,
-      viewer: caller?.kind === 'user' ? { sub: caller.sub, isAdmin: caller.isAdmin } : undefined,
+      viewer: caller.kind === 'service' ? undefined : { sub: caller.sub, isAdmin: caller.isAdmin },
     });
     return c.json({ jobs: rows.map(jobDto), nextCursor }, 200);
   })

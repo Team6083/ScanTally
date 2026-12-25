@@ -87,6 +87,27 @@ describe('role and audience configuration', () => {
     expect(lines).toEqual([expect.stringContaining('ALLOWED_ROLES is not set')]);
   });
 
+  it('warns once when a role is in both API_READ_ROLES and ALLOWED_ROLES or ADMIN_ROLES', async () => {
+    vi.resetModules();
+    const fresh = await import('../../src/shared/env');
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    fresh.assertEnv(validEnv({ ALLOWED_ROLES: 'member', ADMIN_ROLES: 'root', API_READ_ROLES: 'svc,member' }));
+    fresh.assertEnv(validEnv({ ALLOWED_ROLES: 'member', ADMIN_ROLES: 'root', API_READ_ROLES: 'svc,member' }));
+    const lines = warn.mock.calls.map((c) => String(c[0]));
+    warn.mockRestore();
+    expect(lines).toEqual([expect.stringMatching(/API_READ_ROLES overlaps.*member/)]);
+  });
+
+  it('stays silent about overlap when the role lists are disjoint', async () => {
+    vi.resetModules();
+    const fresh = await import('../../src/shared/env');
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    fresh.assertEnv(validEnv({ ALLOWED_ROLES: 'member', ADMIN_ROLES: 'root', API_READ_ROLES: 'svc' }));
+    const lines = warn.mock.calls.map((c) => String(c[0]));
+    warn.mockRestore();
+    expect(lines).toEqual([]);
+  });
+
   it('stays silent when ALLOWED_ROLES is set', async () => {
     vi.resetModules();
     const fresh = await import('../../src/shared/env');
