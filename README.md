@@ -65,7 +65,7 @@ cp wrangler.example.toml wrangler.toml     # wrangler.toml is git-ignored
 npx wrangler d1 create scantally           # put the returned database_id in wrangler.toml
 ```
 
-Edit `wrangler.toml`: set `PUBLIC_BASE_URL`, `OIDC_ISSUER`, `OIDC_CLIENT_ID`, `OIDC_AUDIENCE`, `ADMIN_ROLES` (required) and, if you want to restrict who may use the console or call the external API, `ALLOWED_ROLES` and `API_READ_ROLES` (see [roles](./docs/oidc-keycloak.md#roles)). `ROLE_MEMBER`, `ROLE_ADMIN`, `ROLE_API_READ`, `API_AUDIENCE` and `OIDC_ROLES_CLAIM` are no longer read. Never commit real account IDs, database IDs, domains or IdP details.
+Edit `wrangler.toml`: set `PUBLIC_BASE_URL`, `OIDC_ISSUER`, `OIDC_CLIENT_ID`, `OIDC_AUDIENCE`, `ADMIN_ROLES` (required) and, optionally, `ALLOWED_ROLES` and `API_READ_ROLES` (see [roles](./docs/oidc-keycloak.md#roles)). `API_READ_ROLES` marks service callers with full read access to the external API; `ALLOWED_ROLES` (restricting who may use the console) and `ADMIN_ROLES` also decide which people may call the external API with their own token, scoped by job sharing. With `ALLOWED_ROLES` unset, no member can call the external API as a user (admins and service callers still can). `ROLE_MEMBER`, `ROLE_ADMIN`, `ROLE_API_READ`, `API_AUDIENCE` and `OIDC_ROLES_CLAIM` are no longer read. Never commit real account IDs, database IDs, domains or IdP details.
 
 Secrets (set with `wrangler secret put <NAME>`; locally, put them in a `.dev.vars` file):
 
