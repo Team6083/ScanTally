@@ -115,6 +115,7 @@ Full instructions, including how session revocation works, are in [`docs/oidc-ke
 - **Console**: a confidential client (Authorization Code + PKCE) with redirect URI `<PUBLIC_BASE_URL>/auth/callback`, roles `inventory-member` / `inventory-admin` in the access token, and **refresh tokens allowed**. The access token lifetime sets how long a revocation or role change can take to reach ScanTally; 5 minutes is recommended.
 - **External systems**: a service-account client with the `inventory-api-read` role and an audience mapper so tokens carry `aud = OIDC_AUDIENCE`.
 - **Token checks**: the console login validates the ID token (signature, `iss`, `aud` contains `OIDC_CLIENT_ID`, `azp`, `exp`, `nonce`) and the access token (signature, `iss`, `exp`, `azp` = `OIDC_CLIENT_ID`, same `sub`). External API tokens must have a valid signature, exact `iss`, `aud` = `OIDC_AUDIENCE`, `exp`/`nbf`, a `sub`, and `typ` exactly `Bearer`. `iss` must match `OIDC_ISSUER` exactly (including any trailing slash). `OIDC_CLOCK_SKEW` (optional, `60s` by default, also `2m`) sets the clock skew tolerated for `exp`/`nbf`; an invalid value makes every route return `500 config_error`.
+- **`CORS_ALLOWED_ORIGINS`** (optional): see [External API](#external-api). An invalid value makes every route return `500 config_error`.
 - **`OIDC_JWT_ALGS`** (optional): comma-separated signature algorithms accepted for those tokens. Unset or empty means `RS256`. Setting it **replaces** the default list, so a realm with keys of several algorithms must list every one (e.g. `RS256,ES256`). Valid values are `RS256/384/512`, `PS256/384/512`, `ES256/384/512` and `EdDSA`; anything else (`none`, `HS*`, a typo, wrong case, or an empty entry such as `RS256,`) is refused instead of silently ignored.
   > **Warning:** an invalid value makes the Worker return `500 config_error` on **every** route that validates config (the whole app, not just login). Check the value before deploying.
 
@@ -125,6 +126,8 @@ The scanner must act as a keyboard wedge: keyboard output enabled, **Enter** as 
 ## External API
 
 Authenticate with `Authorization: Bearer <access token>` obtained from your IdP via client-credentials. Errors use `{ "error": { "code", "message", "details" } }` (`details` only when there is extra data; field errors of a `400 invalid_request` are in `details.fields`); lists use opaque cursors. Query parameters and JSON fields are camelCase. Every response, errors included, carries `X-App-Version`, `X-App-Commit` and `X-Request-ID` (a caller-supplied `X-Request-ID` of up to 128 letters, digits, `.`, `_`, `-` is echoed back; otherwise one is generated).
+
+CORS is off by default. Set `CORS_ALLOWED_ORIGINS` to a comma-separated list of exact origins (e.g. `https://app.example.com`; no path or trailing slash) to let browser pages on those origins call `/api/v1` with a bearer token, or to a lone `*` for any origin. Preflights are answered without a token, error responses carry the CORS headers too, and credentials are never allowed. Only `/api/v1` is affected; the console, scanner and `/auth` routes never get CORS headers.
 
 | Endpoint | Purpose |
 | --- | --- |

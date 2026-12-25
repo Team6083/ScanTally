@@ -78,6 +78,11 @@ OIDC_AUDIENCE = "scantally-api"
 # wrong case) makes the Worker answer 500 config_error naming the bad entry.
 # OIDC_JWT_ALGS = "RS256"
 
+# Optional. Browser (CORS) access to the external API (/api/v1) only; the console and scanner never get
+# CORS headers. Comma-separated exact origins (scheme://host[:port], no path or trailing slash), or a
+# lone "*" for any origin (credentials are never allowed). Unset/empty = CORS off. Invalid = 500 config_error.
+# CORS_ALLOWED_ORIGINS = "https://app.example.com"
+
 # Secrets (set with `wrangler secret put <NAME>`, never store these as [vars]):
 #   OIDC_CLIENT_SECRET  - console OIDC confidential client secret
 #   SESSION_SIGNING_KEY - HMAC key (base64, 32 bytes) signing the console session ID cookie
