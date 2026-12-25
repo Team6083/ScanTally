@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { consoleRoles, extractRoles, hasAnyRole } from '../../src/auth/roles';
+import { apiCallerKind, consoleRoles, extractRoles, hasAnyRole } from '../../src/auth/roles';
 
 const payload = {
   realm_access: { roles: ['staff', 'offline_access'] },
@@ -61,5 +61,37 @@ describe('consoleRoles', () => {
     expect(consoleRoles(extractRoles({ resource_access: { app: { roles: ['member'] } } }), env)).toEqual({ isAdmin: false, isMember: true });
     expect(consoleRoles(extractRoles({ resource_access: { other: { roles: ['member'] } } }), env).isMember).toBe(false);
     expect(consoleRoles(extractRoles({ realm_access: { roles: ['member'] } }), env).isMember).toBe(false);
+  });
+});
+
+describe('apiCallerKind', () => {
+  const base = { ADMIN_ROLES: 'adm', API_READ_ROLES: 'svc' };
+  const withAllowed = { ...base, ALLOWED_ROLES: 'member' };
+
+  it('treats any API read role as a service caller, even next to member or admin roles', () => {
+    expect(apiCallerKind(['svc'], withAllowed)).toEqual({ kind: 'service', isAdmin: false });
+    expect(apiCallerKind(['svc', 'member'], withAllowed)).toEqual({ kind: 'service', isAdmin: false });
+    expect(apiCallerKind(['svc', 'adm'], withAllowed)).toEqual({ kind: 'service', isAdmin: true });
+  });
+
+  it('treats a member or admin without an API read role as a user caller', () => {
+    expect(apiCallerKind(['member'], withAllowed)).toEqual({ kind: 'user', isAdmin: false });
+    expect(apiCallerKind(['adm'], withAllowed)).toEqual({ kind: 'user', isAdmin: true });
+    expect(apiCallerKind(['adm'], base)).toEqual({ kind: 'user', isAdmin: true });
+  });
+
+  it('refuses a token with none of the roles', () => {
+    expect(apiCallerKind(['other'], withAllowed)).toBeNull();
+    expect(apiCallerKind([], withAllowed)).toBeNull();
+  });
+
+  it('does not make everyone a member when ALLOWED_ROLES is unset or blank', () => {
+    expect(apiCallerKind(['other'], base)).toBeNull();
+    expect(apiCallerKind(['member'], base)).toBeNull();
+    expect(apiCallerKind(['other'], { ...base, ALLOWED_ROLES: '  ' })).toBeNull();
+  });
+
+  it('does not treat a role as a member role just because API_READ_ROLES is unset', () => {
+    expect(apiCallerKind(['svc'], { ADMIN_ROLES: 'adm', ALLOWED_ROLES: 'member' })).toBeNull();
   });
 });
