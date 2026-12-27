@@ -655,6 +655,16 @@ export const consoleNs = {
     importTitle: 'Import SKU reference CSV',
     importDescription:
       'Header row required: <code>sku,name</code>. This <strong>replaces the whole list</strong> — SKUs not in the file are removed.',
+    partbook: {
+      button: 'Import from partbook',
+      title: 'Import SKU reference from partbook',
+      description:
+        'Adds the supplier SKUs of every active part in partbook, with the part name, and updates names that differ. <strong>Nothing is removed</strong>: SKUs that are not in partbook stay.',
+      loading: 'Reading partbook…',
+      retry: 'Try again',
+      empty: 'partbook has no supplier SKUs.',
+      withoutSku: 'Left out because partbook has no SKU for them: {count}',
+    },
   },
   settings: {
     title: 'Settings',

@@ -85,7 +85,15 @@ export interface MeResponse {
   isAdmin: boolean;
   csrfToken: string;
   /** Optional features this deployment has configured. */
-  features: { partLookup: boolean };
+  features: { partLookup: boolean; partbookImport: boolean };
+}
+
+/** GET /skus/partbook: the preview, and the CSV that commits exactly it. */
+export interface PartbookSkusResponse {
+  csv: string;
+  diff: SkuCsvDiffRow[];
+  /** Supplier parts partbook has no SKU for. */
+  withoutSku: number;
 }
 
 export interface PartMatch {

@@ -29,6 +29,10 @@ export default defineConfig({
                 // The mock part-finder lives on the same local server as the mock IdP.
                 PART_FINDER_URL: `${ctx.inject('mockOidcIssuer')}/part-finder`,
                 PART_FINDER_API_KEY: 'test-part-finder-key',
+                // The mock partbook too; its service account is checked by the mock IdP.
+                PARTBOOK_BASE_URL: `${ctx.inject('mockOidcIssuer')}/partbook`,
+                OIDC_SERVICE_CLIENT_ID: 'test-service-client',
+                OIDC_SERVICE_CLIENT_SECRET: btoa('test-service-secret'),
                 APP_VERSION: '9.9.9-test',
                 APP_COMMIT: 'abc1234test',
                 CORS_ALLOWED_ORIGINS: 'https://allowed.example',

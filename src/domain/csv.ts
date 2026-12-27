@@ -202,7 +202,12 @@ export function diffMappingCsv(
   });
 }
 
-// --- SKU reference import (wholesale replace) ----------------------------------------------
+// --- SKU reference import ------------------------------------------------------------------
+
+export interface SkuNamePair {
+  sku: string;
+  name: string;
+}
 
 export interface SkuCsvRow {
   rowNumber: number;
@@ -243,7 +248,10 @@ export type SkuCsvDiffRow =
   | { status: 'rejected'; rowNumber: number; sku: string; reason: 'missing_sku' | 'missing_name' | 'duplicate_sku' }
   | { status: 'remove'; sku: string; name: string };
 
-export function diffSkuCsv(rows: SkuCsvRow[], existing: ExistingSkuRef[]): SkuCsvDiffRow[] {
+/** 'replace' removes the SKUs the file does not have; 'merge' only adds and renames. */
+export type SkuImportMode = 'replace' | 'merge';
+
+export function diffSkuCsv(rows: SkuCsvRow[], existing: ExistingSkuRef[], mode: SkuImportMode = 'replace'): SkuCsvDiffRow[] {
   const existingBySku = new Map(existing.map((s) => [s.sku, s]));
   const seen = new Set<string>();
   const diff: SkuCsvDiffRow[] = [];
@@ -278,6 +286,7 @@ export function diffSkuCsv(rows: SkuCsvRow[], existing: ExistingSkuRef[]): SkuCs
     }
   }
 
+  if (mode === 'merge') return diff;
   for (const s of existing) {
     if (!seen.has(s.sku)) diff.push({ status: 'remove', sku: s.sku, name: s.name });
   }
