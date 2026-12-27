@@ -45,7 +45,7 @@
     "zod": "^4.6.6"
   },
   "devDependencies": {
-    "@cloudflare/vitest-plugin": "^1.11.3",
+    "@cloudflare/vitest-plugin": "^1.13.2",
     "@cloudflare/workers-types": "^5.20261208.1",
     "@eslint/js": "^10.0.1",
     "@types/node": "^26.6.6",
