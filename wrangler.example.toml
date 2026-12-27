@@ -73,6 +73,8 @@ OIDC_AUDIENCE = "scantally-api"
 # The import stays off until all three are set.
 # PARTBOOK_BASE_URL = "https://partbook.example.com"
 # OIDC_SERVICE_CLIENT_ID = "scantally-svc"
+# Limit of each HTTP call of the import, as "5s" or "500ms". Default "5s".
+# PARTBOOK_TIMEOUT = "5s"
 # As with part-finder, a private server can be reached through a Workers VPC service (plain http is then allowed).
 # [[vpc_services]]
 # binding = "PARTBOOK"

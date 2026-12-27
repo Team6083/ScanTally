@@ -112,7 +112,7 @@ The console can look up an unknown barcode on a [part-finder](https://github.com
 
 Admins can fill the SKU reference list from a [partbook](https://github.com/Team6083/partbook) server: **SKU reference → Import from partbook** lists the supplier SKUs of every active part, shows what would be added or renamed, and applies it after confirmation. Unlike the CSV import it never removes a SKU. Supplier parts without a SKU are left out, and when one SKU belongs to parts with different names, the first is used and the others are shown as rejected.
 
-Set `PARTBOOK_BASE_URL` (the server's root, without `/api/v1`; same URL rules as `PART_FINDER_URL`, with `PARTBOOK` as the optional VPC binding) and `OIDC_SERVICE_CLIENT_ID` in `wrangler.toml`, and store the client's secret with `wrangler secret put OIDC_SERVICE_CLIENT_SECRET`. The button appears once all three are set. The service account is described in [`docs/oidc-keycloak.md`](./docs/oidc-keycloak.md#service-account-for-outbound-calls).
+Set `PARTBOOK_BASE_URL` (the server's root, without `/api/v1`; same URL rules as `PART_FINDER_URL`, with `PARTBOOK` as the optional VPC binding) and `OIDC_SERVICE_CLIENT_ID` in `wrangler.toml`, and store the client's secret with `wrangler secret put OIDC_SERVICE_CLIENT_SECRET`. The button appears once all three are set. `PARTBOOK_TIMEOUT` limits each HTTP call of the import (default `5s`). The service account is described in [`docs/oidc-keycloak.md`](./docs/oidc-keycloak.md#service-account-for-outbound-calls).
 
 ### OIDC setup
 

@@ -164,7 +164,7 @@ export default async function setup({ provide }: GlobalSetupContext) {
     if (url.pathname === '/token' && req.method === 'POST') {
       const form = new URLSearchParams(await readBody(req));
       if (form.get('grant_type') === 'client_credentials') {
-        const ok = form.get('client_id') === 'test-service-client' && form.get('client_secret') === btoa('test-service-secret');
+        const ok = req.headers.authorization === `Basic ${btoa(`test-service-client:${encodeURIComponent(btoa('test-service-secret'))}`)}`;
         json(res, ok ? 200 : 401, ok ? { access_token: SERVICE_TOKEN, token_type: 'Bearer', expires_in: 300 } : { error: 'invalid_client' });
         return;
       }

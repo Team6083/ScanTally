@@ -38,6 +38,8 @@ export interface Env {
 
   /** Optional base URL of a partbook server (without /api/v1) to import the SKU reference list from; needs the service account below. */
   PARTBOOK_BASE_URL?: string;
+  /** Limit of each HTTP call of the partbook import, e.g. "5s" or "500ms". Defaults to 5s. */
+  PARTBOOK_TIMEOUT?: string;
   /** Optional Workers VPC service binding to partbook; when bound, PARTBOOK_BASE_URL may be plain http. */
   PARTBOOK?: Fetcher;
   /** Client ID and secret of the service account for outbound calls (client credentials at OIDC_ISSUER). */
@@ -215,6 +217,18 @@ export interface PartbookConfig {
   issuer: string;
   clientId: string;
   clientSecret: string;
+  timeoutMs: number;
+}
+
+export const DEFAULT_PARTBOOK_TIMEOUT_MS = 5_000;
+
+/** Parses PARTBOOK_TIMEOUT ("500ms", "5s", "1m") into milliseconds; unset/empty means 5s. */
+function parsePartbookTimeout(value: string | undefined): number {
+  if (value === undefined || value.trim() === '') return DEFAULT_PARTBOOK_TIMEOUT_MS;
+  const match = /^(\d+)(ms|s|m)$/.exec(value.trim());
+  const ms = match ? Number(match[1]) * { ms: 1, s: 1_000, m: 60_000 }[match[2] as 'ms' | 's' | 'm'] : 0;
+  if (ms < 1 || ms > 600_000) throw new InvalidConfigError('PARTBOOK_TIMEOUT', `must look like "5s" or "500ms" and be at most 10m, got "${value}"`);
+  return ms;
 }
 
 /**
@@ -223,11 +237,18 @@ export interface PartbookConfig {
  * missing one only turns the import off instead of failing every route.
  */
 export function partbookConfig(
-  env: Pick<Env, 'PARTBOOK_BASE_URL' | 'PARTBOOK' | 'OIDC_ISSUER' | 'OIDC_SERVICE_CLIENT_ID' | 'OIDC_SERVICE_CLIENT_SECRET'>,
+  env: Pick<Env, 'PARTBOOK_BASE_URL' | 'PARTBOOK_TIMEOUT' | 'PARTBOOK' | 'OIDC_ISSUER' | 'OIDC_SERVICE_CLIENT_ID' | 'OIDC_SERVICE_CLIENT_SECRET'>,
 ): PartbookConfig | null {
   const baseUrl = parseServiceUrl('PARTBOOK_BASE_URL', env.PARTBOOK_BASE_URL, !!env.PARTBOOK);
+  const timeoutMs = parsePartbookTimeout(env.PARTBOOK_TIMEOUT);
   if (!baseUrl || !env.OIDC_SERVICE_CLIENT_ID || !env.OIDC_SERVICE_CLIENT_SECRET) return null;
-  return { baseUrl, issuer: env.OIDC_ISSUER, clientId: env.OIDC_SERVICE_CLIENT_ID, clientSecret: env.OIDC_SERVICE_CLIENT_SECRET };
+  return {
+    baseUrl,
+    issuer: env.OIDC_ISSUER,
+    clientId: env.OIDC_SERVICE_CLIENT_ID,
+    clientSecret: env.OIDC_SERVICE_CLIENT_SECRET,
+    timeoutMs,
+  };
 }
 
 function parseServiceUrl(key: string, value: string | undefined, viaVpc: boolean): string | null {

@@ -228,16 +228,25 @@ function PartbookImportDialog({ open, onOpenChange }: { open: boolean; onOpenCha
   const { t } = useTranslation();
   const preview = usePartbookSkusPreview(open);
   const commitImport = useCommitPartbookSkus();
-  // Reopening the dialog reads partbook again; hide the previous preview until that is done.
-  const data = preview.isFetching ? undefined : preview.data;
+  // Reopening the dialog reads partbook again; the previous preview must not be shown or imported
+  // while that runs, nor after it failed (the query keeps its last data then).
+  const data = preview.isFetching || preview.isError ? undefined : preview.data;
   const hasChanges = data?.diff.some((r) => r.status === 'add' || r.status === 'change') ?? false;
+
+  const close = () => {
+    commitImport.reset();
+    onOpenChange(false);
+  };
+  // A running import finishes regardless, so the dialog stays until its outcome is known.
+  const cancel = () => {
+    if (!commitImport.isPending) close();
+  };
 
   return (
     <Dialog.Root
       open={open}
       onOpenChange={(d) => {
-        onOpenChange(d.open);
-        if (!d.open) commitImport.reset();
+        if (!d.open) cancel();
       }}
       size="xl"
     >
@@ -281,14 +290,14 @@ function PartbookImportDialog({ open, onOpenChange }: { open: boolean; onOpenCha
             </Dialog.Body>
             <Dialog.Footer>
               <ButtonGroup size="sm">
-                <Button variant="outline" onClick={() => onOpenChange(false)}>
+                <Button variant="outline" disabled={commitImport.isPending} onClick={cancel}>
                   {t('common.cancel')}
                 </Button>
                 <Button
                   disabled={!data || !hasChanges}
                   loading={commitImport.isPending}
                   onClick={() => {
-                    if (data) commitImport.mutate(data.csv, { onSuccess: () => onOpenChange(false) });
+                    if (data) commitImport.mutate(data.csv, { onSuccess: close });
                   }}
                 >
                   {t('console.csv.commit')}
@@ -296,7 +305,7 @@ function PartbookImportDialog({ open, onOpenChange }: { open: boolean; onOpenCha
               </ButtonGroup>
             </Dialog.Footer>
             <Dialog.CloseTrigger asChild>
-              <CloseButton size="sm" />
+              <CloseButton size="sm" disabled={commitImport.isPending} />
             </Dialog.CloseTrigger>
           </Dialog.Content>
         </Dialog.Positioner>
