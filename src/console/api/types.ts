@@ -103,6 +103,8 @@ export interface PartMatch {
   inStock: boolean | null;
   stockStatus: string;
   url: string | null;
+  fetchedAt: string | null;
+  stale: boolean;
 }
 
 export interface PartLookupResponse {

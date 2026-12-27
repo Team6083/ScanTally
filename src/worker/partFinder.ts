@@ -13,18 +13,25 @@ import { upstreamError, upstreamTimeout } from './errors';
  */
 export const PART_FINDER_TIMEOUT_MS = 45_000;
 
-/** What one item of part-finder's GET /api/v1/lookup response may contain; unknown fields are ignored. */
-const lookupItem = z.object({
-  status: z.string(),
-  name: z.string().optional().default(''),
-  sku: z.string().optional().default(''),
-  price: z.string().optional().default(''),
-  in_stock: z.boolean().nullable().optional().default(null),
-  stock_status: z.string().optional().default(''),
-  url: z.string().optional().default(''),
-  error: z.string().optional().default(''),
+/** What GET /api/v1/lookup answers on success (part-finder's api/openapi.yaml); unknown fields are ignored. */
+const lookupResponse = z.object({
+  items: z.array(
+    z.object({
+      status: z.string(),
+      name: z.string().optional().default(''),
+      sku: z.string().optional().default(''),
+      price: z.string().optional().default(''),
+      inStock: z.boolean().nullable().optional().default(null),
+      stockStatus: z.string().optional().default(''),
+      url: z.string().optional().default(''),
+      fetchedAt: z.string().nullable().optional().default(null),
+      stale: z.boolean().optional().default(false),
+    }),
+  ),
 });
-const lookupResponse = z.array(lookupItem);
+
+/** A failed lookup is an HTTP error with this body. */
+const errorResponse = z.object({ error: z.object({ code: z.string() }) });
 
 export interface PartMatch {
   sku: string;
@@ -34,6 +41,10 @@ export interface PartMatch {
   stockStatus: string;
   /** Product page; only http(s) URLs are passed on, so the console can link it safely. */
   url: string | null;
+  /** When part-finder read price and stock from the store (ISO 8601). */
+  fetchedAt: string | null;
+  /** The store could not be reached, so price and stock are an older answer, as of `fetchedAt`. */
+  stale: boolean;
 }
 
 export type PartLookupOutcome = 'found' | 'not_found' | 'unsupported';
@@ -61,8 +72,9 @@ function safeHttpUrl(value: string): string | null {
 
 
 /**
- * Looks one barcode up. A miss is an empty result, not an error; part-finder's own failures
- * ("upstream error", 5xx, bad JSON) become 502 and a timeout 504, so the console can say "try again".
+ * Looks one barcode up. part-finder answers a miss with 404 and input no store handles with 400; both
+ * are outcomes here, not errors. Its other failures (5xx, 401, bad JSON) become 502 and a timeout,
+ * ours or the store's, 504, so the console can say "try again".
  */
 export async function lookupPart(
   config: PartFinderConfig,
@@ -89,8 +101,14 @@ export async function lookupPart(
     throw upstreamError(LOOKUP_FAILED);
   }
   if (!res.ok) {
+    // Go by part-finder's own error code, so a 404 from a proxy in between is not taken for a miss.
+    const body = errorResponse.safeParse(await res.json().catch(() => null));
+    const code = body.success ? body.data.error.code : null;
+    if (res.status === 404 && code === 'not_found') return { outcome: 'not_found', matches: [] };
+    if (res.status === 400 && code === 'invalid_request') return { outcome: 'unsupported', matches: [] };
     // 401 means PART_FINDER_API_KEY is wrong or missing: an operator problem, surfaced the same way.
-    logLookupFailure({ reason: 'status', status: res.status });
+    logLookupFailure({ reason: 'status', status: res.status, code });
+    if (res.status === 504 && code === 'upstream_timeout') throw upstreamTimeout('The store did not answer in time');
     throw upstreamError(LOOKUP_FAILED);
   }
 
@@ -102,23 +120,17 @@ export async function lookupPart(
     throw upstreamError(LOOKUP_FAILED);
   }
 
-  const matches: PartMatch[] = parsed
+  const matches: PartMatch[] = parsed.items
     .filter((item) => item.status === 'ok' && item.sku.trim().length > 0)
     .map((item) => ({
       sku: item.sku.trim(),
       name: item.name,
       price: item.price,
-      inStock: item.in_stock,
-      stockStatus: item.stock_status,
+      inStock: item.inStock,
+      stockStatus: item.stockStatus,
       url: safeHttpUrl(item.url),
+      fetchedAt: item.fetchedAt,
+      stale: item.stale,
     }));
-  if (matches.length > 0) return { outcome: 'found', matches };
-
-  const errors = parsed.filter((item) => item.status !== 'ok').map((item) => item.error);
-  if (errors.includes('upstream error')) {
-    logLookupFailure({ reason: 'upstream_error' });
-    throw upstreamError(LOOKUP_FAILED);
-  }
-  if (errors.length > 0 && errors.every((e) => e === 'unsupported input')) return { outcome: 'unsupported', matches: [] };
-  return { outcome: 'not_found', matches: [] };
+  return { outcome: matches.length > 0 ? 'found' : 'not_found', matches };
 }

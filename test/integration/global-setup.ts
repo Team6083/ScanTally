@@ -129,21 +129,25 @@ export default async function setup({ provide }: GlobalSetupContext) {
     // A stand-in for part-finder's GET /api/v1/lookup (see src/worker/partFinder.ts).
     if (url.pathname === '/part-finder/api/v1/lookup') {
       if (req.headers['x-api-key'] !== PART_FINDER_API_KEY) {
-        json(res, 401, { detail: 'invalid or missing API key' });
+        json(res, 401, { error: { code: 'unauthenticated', message: 'A valid API key is required.', details: {} } });
         return;
       }
       const q = url.searchParams.get('q') ?? '';
       if (q === '722787604379') {
-        json(res, 200, [
-          { status: 'ok', name: 'Hyper Hub', sku: '1310-0016-0008', price: '6.99', in_stock: true, stock_status: 'in_stock', source: 'bigcommerce', url: 'https://www.gobilda.com/hyper-hub/', error: '' },
-          { status: 'ok', name: 'Bad link', sku: 'X-1', price: '', in_stock: null, stock_status: '', source: 'x', url: 'javascript:alert(1)', error: '' },
-        ]);
+        const item = { query: q, status: 'ok', fetchedAt: '2026-12-27T08:00:00Z', stale: false, error: null };
+        json(res, 200, {
+          items: [
+            { ...item, name: 'Hyper Hub', sku: '1310-0016-0008', price: '6.99', inStock: true, stockStatus: 'in_stock', source: 'bigcommerce', url: 'https://www.gobilda.com/hyper-hub/' },
+            { ...item, name: 'Bad link', sku: 'X-1', price: '', inStock: null, stockStatus: 'unknown', source: 'x', url: 'javascript:alert(1)', stale: true },
+          ],
+        });
       } else if (q === '500000000000') {
-        json(res, 200, [{ status: 'error', url: q, error: 'upstream error' }]);
+        json(res, 503, { error: { code: 'upstream_unavailable', message: 'upstream unavailable', details: {} } });
       } else if (/^\d{12,14}$/.test(q)) {
-        json(res, 200, [{ status: 'error', url: q, error: 'not found' }]);
+        json(res, 404, { error: { code: 'not_found', message: 'not found', details: {} } });
       } else {
-        json(res, 200, [{ status: 'error', url: q, error: 'unsupported input' }]);
+        const fields = [{ field: 'q', code: 'invalid', message: 'Unsupported input.' }];
+        json(res, 400, { error: { code: 'invalid_request', message: 'The request is invalid.', details: { fields } } });
       }
       return;
     }
