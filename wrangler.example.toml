@@ -63,7 +63,7 @@ OIDC_AUDIENCE = "scantally-api"
 # PART_FINDER_URL = "https://part-finder.example.com"
 # If part-finder is private, reach it through a Workers VPC service instead (`wrangler vpc service list`
 # for the ID). PART_FINDER_URL is then the internal base URL and may be plain http.
-# PART_FINDER_URL = "http://part-finder.internal:8000"
+# PART_FINDER_URL = "http://part-finder.internal:8080"
 # [[vpc_services]]
 # binding = "PART_FINDER"
 # service_id = "REPLACE_WITH_YOUR_VPC_SERVICE_ID"

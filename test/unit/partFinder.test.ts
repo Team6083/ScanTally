@@ -12,6 +12,9 @@ function fakeFetch(response: Response | Error) {
   }) as unknown as typeof fetch & ReturnType<typeof vi.fn>;
 }
 
+/** A failed lookup as part-finder answers it. */
+const apiError = (status: number, code: string) => Response.json({ error: { code, message: 'm', details: {} } }, { status });
+
 describe('parsePartFinderUrl', () => {
   it('treats unset or blank as disabled', () => {
     expect(parsePartFinderUrl(undefined)).toBeNull();
@@ -23,12 +26,12 @@ describe('parsePartFinderUrl', () => {
   });
 
   it('allows plain http only on loopback', () => {
-    expect(parsePartFinderUrl('http://127.0.0.1:8000')).toBe('http://127.0.0.1:8000');
+    expect(parsePartFinderUrl('http://127.0.0.1:8080')).toBe('http://127.0.0.1:8080');
     expect(() => parsePartFinderUrl('http://pf.example.com')).toThrow(/https/);
   });
 
   it('allows plain http on any host when reached through a VPC binding', () => {
-    expect(parsePartFinderUrl('http://part-finder.internal:8000', true)).toBe('http://part-finder.internal:8000');
+    expect(parsePartFinderUrl('http://part-finder.internal:8080', true)).toBe('http://part-finder.internal:8080');
     expect(() => parsePartFinderUrl('ftp://part-finder.internal', true)).toThrow();
   });
 
@@ -39,7 +42,7 @@ describe('parsePartFinderUrl', () => {
 
 describe('lookupPart', () => {
   it('calls the versioned endpoint with the encoded query and API key, without following redirects', async () => {
-    const f = fakeFetch(Response.json([]));
+    const f = fakeFetch(Response.json({ items: [] }));
     await lookupPart(config, 'a b&c', { fetchImpl: f });
     const [url, init] = f.mock.calls[0] as [string, RequestInit];
     expect(url).toBe('https://pf.example.com/api/v1/lookup?q=a%20b%26c');
@@ -48,7 +51,7 @@ describe('lookupPart', () => {
   });
 
   it('omits the API key header when none is configured', async () => {
-    const f = fakeFetch(Response.json([]));
+    const f = fakeFetch(Response.json({ items: [] }));
     await lookupPart({ baseUrl: config.baseUrl }, 'x', { fetchImpl: f });
     const [, init] = f.mock.calls[0] as [string, RequestInit];
     expect(init.headers).not.toHaveProperty('X-API-Key');
@@ -56,16 +59,18 @@ describe('lookupPart', () => {
 
   it('keeps ok items with a SKU and ignores the rest', async () => {
     const f = fakeFetch(
-      Response.json([
-        { status: 'ok', sku: ' REV-11-2159 ', name: 'Hub', price: '1', in_stock: false, stock_status: 'out_of_stock', url: 'https://rev.example/x' },
-        { status: 'ok', sku: '', name: 'No SKU' },
-        { status: 'error', error: 'not found' },
-      ]),
+      Response.json({
+        items: [
+          { query: 'x', status: 'ok', sku: ' REV-11-2159 ', name: 'Hub', price: '1', inStock: false, stockStatus: 'out_of_stock', url: 'https://rev.example/x', fetchedAt: '2026-12-20T01:02:03Z', stale: true, error: null },
+          { query: 'x', status: 'ok', sku: '', name: 'No SKU' },
+          { query: 'x', status: 'error', error: { code: 'not_found', message: 'not found' } },
+        ],
+      }),
     );
     const result = await lookupPart(config, 'x', { fetchImpl: f });
     expect(result).toEqual({
       outcome: 'found',
-      matches: [{ sku: 'REV-11-2159', name: 'Hub', price: '1', inStock: false, stockStatus: 'out_of_stock', url: 'https://rev.example/x' }],
+      matches: [{ sku: 'REV-11-2159', name: 'Hub', price: '1', inStock: false, stockStatus: 'out_of_stock', url: 'https://rev.example/x', fetchedAt: '2026-12-20T01:02:03Z', stale: true }],
     });
   });
 
@@ -74,7 +79,9 @@ describe('lookupPart', () => {
     ['a redirect', new Response(null, { status: 302, headers: { location: 'https://elsewhere' } })],
     ['a body that is not JSON', new Response('<html>')],
     ['an unexpected shape', Response.json({ status: 'ok' })],
-    ['an upstream error item', Response.json([{ status: 'error', error: 'upstream error' }])],
+    ['the bare array of older part-finder versions', Response.json([{ status: 'ok', sku: 'X-1' }])],
+    ['a store failure', apiError(503, 'upstream_unavailable')],
+    ["a 404 that is not part-finder's own", new Response('<html>', { status: 404 })],
     ['a network failure', new TypeError('connection refused')],
   ])('maps %s to 502 upstream_error', async (_label, response) => {
     const err = await lookupPart(config, 'x', { fetchImpl: fakeFetch(response) }).catch((e: unknown) => e);
@@ -83,15 +90,11 @@ describe('lookupPart', () => {
     expect((err as AppError).code).toBe('upstream_error');
   });
 
-  it('classifies all-unsupported as unsupported and any other mix of errors as not_found', async () => {
-    const unsupported = Response.json([{ status: 'error', error: 'unsupported input' }]);
-    expect((await lookupPart(config, 'x', { fetchImpl: fakeFetch(unsupported) })).outcome).toBe('unsupported');
-    const mixed = Response.json([
-      { status: 'error', error: 'unsupported input' },
-      { status: 'error', error: 'not found' },
-    ]);
-    expect((await lookupPart(config, 'x', { fetchImpl: fakeFetch(mixed) })).outcome).toBe('not_found');
-    expect((await lookupPart(config, 'x', { fetchImpl: fakeFetch(Response.json([])) })).outcome).toBe('not_found');
+  it('reports a 404 as not_found, a 400 as unsupported and no usable item as not_found', async () => {
+    const outcome = async (response: Response) => (await lookupPart(config, 'x', { fetchImpl: fakeFetch(response) })).outcome;
+    expect(await outcome(apiError(404, 'not_found'))).toBe('not_found');
+    expect(await outcome(apiError(400, 'invalid_request'))).toBe('unsupported');
+    expect(await outcome(Response.json({ items: [] }))).toBe('not_found');
   });
 
   it('logs failures with the request id and never the API key', async () => {
@@ -103,9 +106,11 @@ describe('lookupPart', () => {
     expect(line).not.toContain(config.apiKey);
   });
 
-  it('maps a timeout to 504', async () => {
-    const timeout = new DOMException('timed out', 'TimeoutError');
-    const err = await lookupPart(config, 'x', { fetchImpl: fakeFetch(timeout as unknown as Error) }).catch((e: unknown) => e);
+  it.each([
+    ['our own timeout', new DOMException('timed out', 'TimeoutError') as unknown as Error],
+    ["part-finder's upstream_timeout", apiError(504, 'upstream_timeout')],
+  ])('maps %s to 504', async (_label, response) => {
+    const err = await lookupPart(config, 'x', { fetchImpl: fakeFetch(response) }).catch((e: unknown) => e);
     expect((err as AppError).status).toBe(504);
   });
 });

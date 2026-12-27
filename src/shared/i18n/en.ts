@@ -332,6 +332,7 @@ export const consoleNs = {
       price: '${price}',
       inStock: 'In stock',
       outOfStock: 'Out of stock',
+      stale: 'Store unreachable; price and stock as of {time}',
       openProduct: 'Product page',
     },
     source: {

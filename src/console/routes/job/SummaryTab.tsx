@@ -196,6 +196,11 @@ function PartLookupPanel({ barcode, onUse }: { barcode: string; onUse: (match: P
                   </Link>
                 )}
               </HStack>
+              {m.stale && m.fetchedAt && (
+                <Text fontSize="xs" color="fg.warning">
+                  {t('console.summary.partLookup.stale', { time: new Date(m.fetchedAt).toLocaleString() })}
+                </Text>
+              )}
             </Stack>
             <Button size="xs" onClick={() => onUse(m)}>
               {t('console.summary.partLookup.use')}

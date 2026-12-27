@@ -28,8 +28,8 @@ describe('console part lookup', () => {
     const body = await res.json<{ outcome: string; matches: Array<{ sku: string; name: string; inStock: boolean | null; url: string | null }> }>();
     expect(body.outcome).toBe('found');
     expect(body.matches).toEqual([
-      { sku: '1310-0016-0008', name: 'Hyper Hub', price: '6.99', inStock: true, stockStatus: 'in_stock', url: 'https://www.gobilda.com/hyper-hub/' },
-      { sku: 'X-1', name: 'Bad link', price: '', inStock: null, stockStatus: '', url: null },
+      { sku: '1310-0016-0008', name: 'Hyper Hub', price: '6.99', inStock: true, stockStatus: 'in_stock', url: 'https://www.gobilda.com/hyper-hub/', fetchedAt: '2026-12-27T08:00:00Z', stale: false },
+      { sku: 'X-1', name: 'Bad link', price: '', inStock: null, stockStatus: 'unknown', url: null, fetchedAt: '2026-12-27T08:00:00Z', stale: true },
     ]);
   });
 
@@ -39,7 +39,7 @@ describe('console part lookup', () => {
     expect(await (await lookup('hello', session.cookieHeader)).json()).toEqual({ outcome: 'unsupported', matches: [] });
   });
 
-  it("turns part-finder's upstream error into 502 upstream_error", async () => {
+  it("turns part-finder's 503 into 502 upstream_error", async () => {
     const session = await member();
     const res = await lookup('500000000000', session.cookieHeader);
     expect(res.status).toBe(502);
