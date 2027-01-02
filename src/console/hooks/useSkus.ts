@@ -4,6 +4,17 @@ import * as api from '../api/skus';
 export const useSkusList = (search: string) =>
   useQuery({ queryKey: ['skus', search], queryFn: () => api.listSkus(search || undefined) });
 
+/** Keep the CSV paired with its diff. Only the latest selection can become committable. */
+export const usePreviewSkusImport = () =>
+  useMutation({
+    mutationFn: async (file: File) => {
+      const csvText = await file.text();
+      const { diff } = await api.importSkusPreview(csvText);
+      return { csvText, diff };
+    },
+    gcTime: 0,
+  });
+
 export function useCommitSkusImport() {
   const qc = useQueryClient();
   return useMutation({

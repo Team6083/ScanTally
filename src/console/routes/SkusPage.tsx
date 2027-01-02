@@ -1,6 +1,5 @@
 import { useRef, useState } from 'react';
 import { Trans, useTranslation } from 'react-i18next';
-import i18next from '../i18n';
 import { Badge, Button, ButtonGroup, CloseButton, Dialog, HStack, Portal, Spinner, Stack, Table, Text } from '@chakra-ui/react';
 import { FilterBar } from '@team6083/ui';
 import { LuBookOpen, LuDownload, LuUpload } from 'react-icons/lu';
@@ -9,8 +8,8 @@ import ResponsiveButton from '../components/ResponsiveButton';
 import GenericTable, { type Column } from '../components/GenericTable';
 import { QueryState } from '../components/QueryState';
 import { useSession } from '../hooks/useSession';
-import { useCommitPartbookSkus, useCommitSkusImport, usePartbookSkusPreview, useSkusList } from '../hooks/useSkus';
-import { exportSkusCsv, importSkusPreview } from '../api/skus';
+import { useCommitPartbookSkus, useCommitSkusImport, usePartbookSkusPreview, usePreviewSkusImport, useSkusList } from '../hooks/useSkus';
+import { exportSkusCsv } from '../api/skus';
 import type { SkuCsvDiffRow, SkuRefRow } from '../api/types';
 
 function useColumns(): Column<SkuRefRow>[] {
@@ -67,40 +66,24 @@ export default function SkusPage() {
 function SkusImportDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (open: boolean) => void }) {
   const { t } = useTranslation();
   const fileRef = useRef<HTMLInputElement>(null);
-  const [csvText, setCsvText] = useState<string | null>(null);
-  const [diff, setDiff] = useState<SkuCsvDiffRow[] | null>(null);
-  const [previewing, setPreviewing] = useState(false);
-  const [previewError, setPreviewError] = useState<string | null>(null);
+  const preview = usePreviewSkusImport();
   const commitImport = useCommitSkusImport();
 
-  const reset = () => {
-    setCsvText(null);
-    setDiff(null);
-    setPreviewError(null);
+  const close = () => {
+    preview.reset();
+    commitImport.reset();
     if (fileRef.current) fileRef.current.value = '';
+    onOpenChange(false);
   };
-
-  async function handleFile(file: File) {
-    const text = await file.text();
-    setCsvText(text);
-    setPreviewing(true);
-    setPreviewError(null);
-    try {
-      const res = await importSkusPreview(text);
-      setDiff(res.diff);
-    } catch (err) {
-      setPreviewError(err instanceof Error ? err.message : i18next.t('console.errors.previewFailed'));
-    } finally {
-      setPreviewing(false);
-    }
-  }
+  const cancel = () => {
+    if (!commitImport.isPending) close();
+  };
 
   return (
     <Dialog.Root
       open={open}
       onOpenChange={(d) => {
-        onOpenChange(d.open);
-        if (!d.open) reset();
+        if (!d.open) cancel();
       }}
       size="xl"
     >
@@ -118,31 +101,34 @@ function SkusImportDialog({ open, onOpenChange }: { open: boolean; onOpenChange:
                 </Text>
                 <input
                   ref={fileRef}
+                  disabled={commitImport.isPending}
                   type="file"
                   accept=".csv,text/csv"
                   onChange={(e) => {
                     const file = e.target.files?.[0];
-                    if (file) void handleFile(file);
+                    commitImport.reset();
+                    if (file) preview.mutate(file);
+                    else preview.reset();
                   }}
                 />
 
-                {previewing && <Text fontSize="sm">{t('console.csv.previewing')}</Text>}
-                {previewError && <Text color="fg.error">{previewError}</Text>}
+                {preview.isPending && <Text fontSize="sm">{t('console.csv.previewing')}</Text>}
+                {preview.isError && <Text color="fg.error">{preview.error.message || t('console.errors.previewFailed')}</Text>}
+                {commitImport.error && <Text color="fg.error">{commitImport.error.message}</Text>}
 
-                {diff && <DiffPreview diff={diff} />}
+                {preview.data && <DiffPreview diff={preview.data.diff} />}
               </Stack>
             </Dialog.Body>
             <Dialog.Footer>
               <ButtonGroup size="sm">
-                <Button variant="outline" onClick={() => onOpenChange(false)}>
+                <Button variant="outline" disabled={commitImport.isPending} onClick={cancel}>
                   {t('common.cancel')}
                 </Button>
                 <Button
-                  disabled={!csvText || !diff}
+                  disabled={!preview.data?.csvText}
                   loading={commitImport.isPending}
                   onClick={() => {
-                    if (!csvText) return;
-                    commitImport.mutate(csvText, { onSuccess: () => onOpenChange(false) });
+                    if (preview.data) commitImport.mutate(preview.data.csvText, { onSuccess: close });
                   }}
                 >
                   {t('console.csv.commit')}
@@ -150,7 +136,7 @@ function SkusImportDialog({ open, onOpenChange }: { open: boolean; onOpenChange:
               </ButtonGroup>
             </Dialog.Footer>
             <Dialog.CloseTrigger asChild>
-              <CloseButton size="sm" />
+              <CloseButton size="sm" disabled={commitImport.isPending} />
             </Dialog.CloseTrigger>
           </Dialog.Content>
         </Dialog.Positioner>
